@@ -40,7 +40,16 @@ export function DownloadProvider({ children }) {
     if (downloads[item.Id]?.status === 'done') return;
     await ensureDir();
 
-    const url = api.streamUrl(auth.server, auth.token, item.Id);
+    // Conteneur du fichier d'origine : s'il n'est pas lisible par iOS (ex. MKV),
+    // le serveur convertit en MP4 pendant le téléchargement.
+    let container = item.MediaSources?.[0]?.Container || item.Container || null;
+    if (!container) {
+      try {
+        const full = await api.getItem(auth.server, auth.token, auth.userId, item.Id);
+        container = full?.MediaSources?.[0]?.Container || full?.Container || null;
+      } catch (e) {}
+    }
+    const url = api.downloadUrl(auth.server, auth.token, item.Id, container);
     const fileUri = `${DL_DIR}${item.Id}.mp4`;
 
     setActive((a) => ({ ...a, [item.Id]: 0 }));
@@ -48,6 +57,9 @@ export function DownloadProvider({ children }) {
     const resumable = FileSystem.createDownloadResumable(url, fileUri, {}, (p) => {
       if (p.totalBytesExpectedToWrite > 0) {
         setActive((a) => ({ ...a, [item.Id]: p.totalBytesWritten / p.totalBytesExpectedToWrite }));
+      } else {
+        // Taille finale inconnue (conversion serveur en cours) : progression indéterminée.
+        setActive((a) => ({ ...a, [item.Id]: -1 }));
       }
     });
 

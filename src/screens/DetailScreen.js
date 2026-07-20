@@ -171,7 +171,9 @@ export default function DetailScreen({ route, navigation }) {
             const dl = isDownloaded(ep.Id);
             const prog = active[ep.Id];
             let badge = dl ? '⤓ Téléchargé' : undefined;
-            if (prog !== undefined) badge = `Téléchargement ${Math.round(prog * 100)}%`;
+            if (prog !== undefined) {
+              badge = prog >= 0 ? `Téléchargement ${Math.round(prog * 100)}%` : 'Téléchargement en cours…';
+            }
             return (
               <View key={ep.Id}>
                 <MediaCard

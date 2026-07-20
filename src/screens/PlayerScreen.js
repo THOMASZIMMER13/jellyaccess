@@ -42,10 +42,13 @@ export default function PlayerScreen({ route, navigation }) {
   const [ready, setReady] = useState(false);
   const [nextEpisode, setNextEpisode] = useState(null);
   const [showSpeeds, setShowSpeeds] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const sleepTimerRef = useRef(null);
   const progressReportRef = useRef(null);
+  const playSessionRef = useRef(null);
 
-  // Prépare la source : fichier local si téléchargé, sinon flux réseau.
+  // Prépare la source : fichier local si téléchargé, sinon négociation avec le
+  // serveur (lecture directe pour MP4, remux HLS pour MKV et autres).
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -57,7 +60,26 @@ export default function PlayerScreen({ route, navigation }) {
       if (isDownloaded(itemId)) {
         setSource({ uri: localUriFor(itemId) });
       } else {
-        setSource({ uri: api.streamUrl(auth.server, auth.token, itemId) });
+        try {
+          // Piste audiodescription choisie côté serveur si l'option est active.
+          const adIndex = settings.preferAudioDescription
+            ? api.findAudioDescriptionIndex(it)
+            : null;
+          const pb = await api.resolvePlayback(auth.server, auth.token, auth.userId, itemId, {
+            audioStreamIndex: adIndex,
+          });
+          if (!alive) return;
+          playSessionRef.current = pb.playSessionId;
+          setSource({ uri: pb.uri });
+          if (adIndex != null) {
+            AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
+          }
+        } catch (e) {
+          if (!alive) return;
+          setLoadError(e.message || 'Lecture impossible.');
+          AccessibilityInfo.announceForAccessibility('Erreur : ' + (e.message || 'lecture impossible'));
+          return;
+        }
       }
       // Cherche l'épisode suivant pour l'enchaînement automatique.
       if (it.Type === 'Episode' && it.SeriesId && it.SeasonId) {
@@ -110,18 +132,18 @@ export default function PlayerScreen({ route, navigation }) {
   // Rapport de progression au serveur toutes les ~15 s.
   useEffect(() => {
     if (!ready || !item) return;
-    api.reportStart(auth.server, auth.token, item.Id);
+    api.reportStart(auth.server, auth.token, item.Id, playSessionRef.current);
     progressReportRef.current = setInterval(() => {
       try {
         const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
-        api.reportProgress(auth.server, auth.token, item.Id, ticks, !player.playing);
+        api.reportProgress(auth.server, auth.token, item.Id, ticks, !player.playing, playSessionRef.current);
       } catch (e) {}
     }, 15000);
     return () => {
       clearInterval(progressReportRef.current);
       try {
         const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
-        api.reportStopped(auth.server, auth.token, item.Id, ticks);
+        api.reportStopped(auth.server, auth.token, item.Id, ticks, playSessionRef.current);
       } catch (e) {}
     };
   }, [ready, item]);
@@ -178,6 +200,16 @@ export default function PlayerScreen({ route, navigation }) {
     update({ sleepTimerMinutes: minutes });
     AccessibilityInfo.announceForAccessibility(
       minutes > 0 ? `Minuteur réglé sur ${minutes} minutes` : 'Minuteur désactivé'
+    );
+  }
+
+  if (loadError) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.errorText} accessibilityLiveRegion="assertive">
+          {loadError}
+        </Text>
+      </View>
     );
   }
 
@@ -315,6 +347,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   loadingText: { color: colors.textDim, marginTop: spacing.md },
+  errorText: { color: colors.danger, fontSize: 16, textAlign: 'center', padding: spacing.xl },
   video: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 12 },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
   sub: { color: colors.textDim, fontSize: 15, marginTop: 2 },

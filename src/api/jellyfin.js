@@ -109,32 +109,133 @@ export function imageUrl(server, itemId, tag, type = 'Primary') {
 }
 
 export function streamUrl(server, token, itemId) {
-  // Lecture directe du fichier d'origine (pas de transcodage — le NAS n'en fait pas).
+  // Lecture directe du fichier d'origine (uniquement pour les conteneurs lisibles par iOS).
   return `${server.replace(/\/$/, '')}/Videos/${itemId}/stream?static=true&api_key=${token}`;
 }
 
+// Conteneurs que le lecteur iOS (AVPlayer) sait ouvrir directement.
+const IOS_CONTAINERS = /^(mp4|m4v|mov)$/i;
+
+// Profil d'appareil déclaré à Jellyfin : ce que l'iPhone lit nativement, et
+// comment ré-emballer le reste (HLS fMP4 en copie de flux → quasi zéro CPU
+// sur le NAS, qui n'a pas de transcodage matériel).
+const DEVICE_PROFILE = {
+  MaxStreamingBitrate: 120000000,
+  DirectPlayProfiles: [
+    {
+      Container: 'mp4,m4v,mov',
+      Type: 'Video',
+      VideoCodec: 'h264,hevc',
+      AudioCodec: 'aac,mp3,ac3,eac3,flac,alac',
+    },
+  ],
+  TranscodingProfiles: [
+    {
+      Container: 'mp4',
+      Type: 'Video',
+      VideoCodec: 'hevc,h264',
+      AudioCodec: 'aac,mp3,ac3,eac3',
+      Protocol: 'hls',
+      Context: 'Streaming',
+      MinSegments: 1,
+      BreakOnNonKeyFrames: true,
+    },
+  ],
+  CodecProfiles: [],
+  SubtitleProfiles: [],
+};
+
+// Négocie avec le serveur la meilleure façon de lire un élément.
+// Renvoie { uri, mediaSource, playSessionId }.
+export async function resolvePlayback(server, token, userId, itemId, { audioStreamIndex } = {}) {
+  const base = server.replace(/\/$/, '');
+  const body = {
+    UserId: userId,
+    DeviceProfile: DEVICE_PROFILE,
+    AutoOpenLiveStream: true,
+    MaxStreamingBitrate: DEVICE_PROFILE.MaxStreamingBitrate,
+  };
+  if (audioStreamIndex != null) body.AudioStreamIndex = audioStreamIndex;
+  const info = await request(base, `/Items/${itemId}/PlaybackInfo?UserId=${userId}`, {
+    method: 'POST',
+    token,
+    body,
+  });
+  const ms = info?.MediaSources?.[0];
+  if (!ms) throw new Error('Aucune source de lecture renvoyée par le serveur.');
+  let uri;
+  if (ms.SupportsDirectPlay && IOS_CONTAINERS.test(ms.Container || '')) {
+    uri = `${base}/Videos/${itemId}/stream?static=true&mediaSourceId=${ms.Id}&api_key=${token}`;
+  } else if (ms.TranscodingUrl) {
+    // Remux/transcodage HLS décidé par le serveur (MKV & co).
+    uri = `${base}${ms.TranscodingUrl}`;
+  } else {
+    uri = `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
+  }
+  return { uri, mediaSource: ms, playSessionId: info.PlaySessionId };
+}
+
+// Repère la piste audiodescription dans les MediaStreams d'un élément.
+export function findAudioDescriptionIndex(item) {
+  const streams = item?.MediaStreams || [];
+  const ad = streams.find(
+    (s) =>
+      s.Type === 'Audio' &&
+      /audiodescription|audio.?description|malvoyant|\bad\b/i.test(
+        `${s.DisplayTitle || ''} ${s.Title || ''}`
+      )
+  );
+  return ad ? ad.Index : null;
+}
+
+// URL de téléchargement : fichier d'origine si iOS sait le lire, sinon
+// conversion en MP4 par le serveur (copie des flux compatibles → CPU léger).
+export function downloadUrl(server, token, itemId, container) {
+  const base = server.replace(/\/$/, '');
+  if (IOS_CONTAINERS.test(container || '')) {
+    return `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
+  }
+  const params = new URLSearchParams({
+    api_key: token,
+    DeviceId: 'jellyaccess-ios',
+    VideoCodec: 'hevc,h264',
+    AudioCodec: 'aac,mp3',
+    AllowVideoStreamCopy: 'true',
+    AllowAudioStreamCopy: 'true',
+    static: 'false',
+  });
+  return `${base}/Videos/${itemId}/stream.mp4?${params.toString()}`;
+}
+
 // Suivi de la progression côté serveur (reprendre plus tard, sur tous les appareils).
-export function reportStart(server, token, itemId) {
+// PlaySessionId permet aussi au serveur d'arrêter son ffmpeg à la fin d'un remux.
+export function reportStart(server, token, itemId, playSessionId) {
   return request(server, '/Sessions/Playing', {
     method: 'POST',
     token,
-    body: { ItemId: itemId, PlayMethod: 'DirectPlay' },
+    body: { ItemId: itemId, PlayMethod: 'DirectPlay', PlaySessionId: playSessionId },
   }).catch(() => {});
 }
 
-export function reportProgress(server, token, itemId, positionTicks, isPaused) {
+export function reportProgress(server, token, itemId, positionTicks, isPaused, playSessionId) {
   return request(server, '/Sessions/Playing/Progress', {
     method: 'POST',
     token,
-    body: { ItemId: itemId, PositionTicks: positionTicks, IsPaused: !!isPaused, PlayMethod: 'DirectPlay' },
+    body: {
+      ItemId: itemId,
+      PositionTicks: positionTicks,
+      IsPaused: !!isPaused,
+      PlayMethod: 'DirectPlay',
+      PlaySessionId: playSessionId,
+    },
   }).catch(() => {});
 }
 
-export function reportStopped(server, token, itemId, positionTicks) {
+export function reportStopped(server, token, itemId, positionTicks, playSessionId) {
   return request(server, '/Sessions/Playing/Stopped', {
     method: 'POST',
     token,
-    body: { ItemId: itemId, PositionTicks: positionTicks },
+    body: { ItemId: itemId, PositionTicks: positionTicks, PlaySessionId: playSessionId },
   }).catch(() => {});
 }
 
