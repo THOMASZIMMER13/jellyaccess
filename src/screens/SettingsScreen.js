@@ -1,0 +1,147 @@
+import React from 'react';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
+import { colors, spacing } from '../theme';
+
+function Row({ label, hint, children }) {
+  return (
+    <View style={styles.row}>
+      <View style={styles.rowText}>
+        <Text style={styles.rowLabel}>{label}</Text>
+        {hint ? <Text style={styles.rowHint}>{hint}</Text> : null}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+export default function SettingsScreen() {
+  const { auth, logout } = useAuth();
+  const { settings, update } = useSettings();
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Text style={styles.header} accessibilityRole="header">
+        Réglages
+      </Text>
+
+      <Text style={styles.section} accessibilityRole="header">Compte</Text>
+      <Text style={styles.account}>
+        Connecté en tant que {auth?.userName}
+      </Text>
+      <Text style={styles.accountDim}>{auth?.server}</Text>
+
+      <Text style={styles.section} accessibilityRole="header">Lecture</Text>
+
+      <Row
+        label="Audiodescription automatique"
+        hint="Choisir la piste audiodescription quand elle existe"
+      >
+        <Switch
+          value={settings.preferAudioDescription}
+          onValueChange={(v) => update({ preferAudioDescription: v })}
+          accessibilityLabel="Audiodescription automatique"
+          trackColor={{ true: colors.accent, false: colors.border }}
+        />
+      </Row>
+
+      <Row label="Épisode suivant automatique" hint="Enchaîner sans toucher l'écran">
+        <Switch
+          value={settings.autoPlayNext}
+          onValueChange={(v) => update({ autoPlayNext: v })}
+          accessibilityLabel="Épisode suivant automatique"
+          trackColor={{ true: colors.accent, false: colors.border }}
+        />
+      </Row>
+
+      <Text style={styles.section} accessibilityRole="header">Saut avant / arrière</Text>
+      <Row label="Reculer">
+        <View style={styles.chipRow}>
+          {[10, 15, 30].map((s) => (
+            <Pressable
+              key={s}
+              style={[styles.chip, settings.skipBackwardSeconds === s && styles.chipActive]}
+              onPress={() => update({ skipBackwardSeconds: s })}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={`Reculer de ${s} secondes`}
+              accessibilityState={{ selected: settings.skipBackwardSeconds === s }}
+            >
+              <Text style={styles.chipText} accessible={false}>{s}s</Text>
+            </Pressable>
+          ))}
+        </View>
+      </Row>
+      <Row label="Avancer">
+        <View style={styles.chipRow}>
+          {[15, 30, 60].map((s) => (
+            <Pressable
+              key={s}
+              style={[styles.chip, settings.skipForwardSeconds === s && styles.chipActive]}
+              onPress={() => update({ skipForwardSeconds: s })}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={`Avancer de ${s} secondes`}
+              accessibilityState={{ selected: settings.skipForwardSeconds === s }}
+            >
+              <Text style={styles.chipText} accessible={false}>{s}s</Text>
+            </Pressable>
+          ))}
+        </View>
+      </Row>
+
+      <Pressable
+        style={styles.logout}
+        onPress={logout}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel="Se déconnecter"
+      >
+        <Text style={styles.logoutText} accessible={false}>Se déconnecter</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { backgroundColor: colors.bg },
+  content: { padding: spacing.lg },
+  header: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: spacing.md },
+  section: { color: colors.accent, fontSize: 15, fontWeight: '700', marginTop: spacing.xl, marginBottom: spacing.sm, textTransform: 'uppercase', letterSpacing: 0.5 },
+  account: { color: colors.text, fontSize: 17 },
+  accountDim: { color: colors.textDim, fontSize: 14, marginTop: 2 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  rowText: { flex: 1, marginRight: spacing.md },
+  rowLabel: { color: colors.text, fontSize: 17 },
+  rowHint: { color: colors.textDim, fontSize: 13, marginTop: 2 },
+  chipRow: { flexDirection: 'row', gap: spacing.sm },
+  chip: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minHeight: 40,
+    justifyContent: 'center',
+  },
+  chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  logout: {
+    marginTop: spacing.xl * 2,
+    padding: spacing.md,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    alignItems: 'center',
+  },
+  logoutText: { color: colors.danger, fontSize: 17, fontWeight: '700' },
+});

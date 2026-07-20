@@ -1,0 +1,362 @@
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  Pressable,
+  StyleSheet,
+  ActivityIndicator,
+  AccessibilityInfo,
+  ScrollView,
+} from 'react-native';
+import { VideoView, useVideoPlayer } from 'expo-video';
+import { useEvent } from 'expo';
+import { useKeepAwake } from 'expo-keep-awake';
+import { useAuth } from '../context/AuthContext';
+import { useDownloads } from '../context/DownloadContext';
+import { useSettings } from '../context/SettingsContext';
+import * as api from '../api/jellyfin';
+import { colors, spacing } from '../theme';
+
+const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
+
+function formatTime(sec) {
+  if (!sec || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
+  return `${m}:${ss}`;
+}
+
+export default function PlayerScreen({ route, navigation }) {
+  const { auth } = useAuth();
+  const { localUriFor, isDownloaded } = useDownloads();
+  const { settings, update } = useSettings();
+  useKeepAwake();
+
+  const { itemId } = route.params;
+  const [item, setItem] = useState(null);
+  const [source, setSource] = useState(null);
+  const [startSeconds, setStartSeconds] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [nextEpisode, setNextEpisode] = useState(null);
+  const [showSpeeds, setShowSpeeds] = useState(false);
+  const sleepTimerRef = useRef(null);
+  const progressReportRef = useRef(null);
+
+  // Prépare la source : fichier local si téléchargé, sinon flux réseau.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const it = await api.getItem(auth.server, auth.token, auth.userId, itemId);
+      if (!alive) return;
+      setItem(it);
+      const resumeTicks = it.UserData?.PlaybackPositionTicks || 0;
+      setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
+      if (isDownloaded(itemId)) {
+        setSource({ uri: localUriFor(itemId) });
+      } else {
+        setSource({ uri: api.streamUrl(auth.server, auth.token, itemId) });
+      }
+      // Cherche l'épisode suivant pour l'enchaînement automatique.
+      if (it.Type === 'Episode' && it.SeriesId && it.SeasonId) {
+        try {
+          const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, it.SeriesId, it.SeasonId);
+          const idx = eps.findIndex((e) => e.Id === it.Id);
+          if (idx >= 0 && idx < eps.length - 1) setNextEpisode(eps[idx + 1]);
+        } catch (e) {}
+      }
+    })().catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [itemId, auth]);
+
+  const player = useVideoPlayer(source, (p) => {
+    if (!source) return;
+    p.staysActiveInBackground = true; // audio continue écran verrouillé
+    p.allowsExternalPlayback = true; // AirPlay
+    p.showNowPlayingNotification = true; // contrôles sur l'écran verrouillé
+    p.playbackRate = settings.playbackSpeed;
+    p.timeUpdateEventInterval = 5;
+    if (startSeconds > 0) p.currentTime = startSeconds;
+    p.play();
+  });
+
+  const { status } = useEvent(player, 'statusChange', { status: player?.status });
+  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
+
+  // Sélectionne la piste audiodescription si l'option est active.
+  useEffect(() => {
+    if (status !== 'readyToPlay' || !player) return;
+    setReady(true);
+    if (settings.preferAudioDescription) {
+      try {
+        const tracks = player.availableAudioTracks || [];
+        const ad = tracks.find((t) =>
+          /audiodescription|audio.?description|description|ad\b|malvoyant/i.test(
+            `${t.label || ''} ${t.language || ''}`
+          )
+        );
+        if (ad) {
+          player.audioTrack = ad;
+          AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
+        }
+      } catch (e) {}
+    }
+  }, [status, player]);
+
+  // Rapport de progression au serveur toutes les ~15 s.
+  useEffect(() => {
+    if (!ready || !item) return;
+    api.reportStart(auth.server, auth.token, item.Id);
+    progressReportRef.current = setInterval(() => {
+      try {
+        const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
+        api.reportProgress(auth.server, auth.token, item.Id, ticks, !player.playing);
+      } catch (e) {}
+    }, 15000);
+    return () => {
+      clearInterval(progressReportRef.current);
+      try {
+        const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
+        api.reportStopped(auth.server, auth.token, item.Id, ticks);
+      } catch (e) {}
+    };
+  }, [ready, item]);
+
+  // Timer de sommeil.
+  useEffect(() => {
+    if (settings.sleepTimerMinutes > 0 && ready) {
+      sleepTimerRef.current = setTimeout(() => {
+        try {
+          player.pause();
+        } catch (e) {}
+        AccessibilityInfo.announceForAccessibility('Minuteur de sommeil : lecture en pause');
+      }, settings.sleepTimerMinutes * 60000);
+      return () => clearTimeout(sleepTimerRef.current);
+    }
+  }, [settings.sleepTimerMinutes, ready]);
+
+  // Fin de lecture → épisode suivant automatique.
+  const { currentTime } = useEvent(player, 'timeUpdate', { currentTime: 0, currentLiveTimestamp: 0, currentOffsetFromLive: 0, bufferedPosition: 0 });
+  useEffect(() => {
+    if (!ready || !player?.duration) return;
+    if (settings.autoPlayNext && nextEpisode && currentTime > 0 && player.duration - currentTime < 1.5) {
+      AccessibilityInfo.announceForAccessibility('Épisode suivant');
+      navigation.replace('Player', { itemId: nextEpisode.Id });
+    }
+  }, [currentTime]);
+
+  function togglePlay() {
+    if (player.playing) {
+      player.pause();
+      AccessibilityInfo.announceForAccessibility('Pause');
+    } else {
+      player.play();
+      AccessibilityInfo.announceForAccessibility('Lecture');
+    }
+  }
+
+  function skip(seconds) {
+    const target = Math.max(0, (player.currentTime || 0) + seconds);
+    player.currentTime = target;
+    AccessibilityInfo.announceForAccessibility(
+      `${seconds > 0 ? 'Avance' : 'Recul'} à ${formatTime(target)}`
+    );
+  }
+
+  function setSpeed(rate) {
+    player.playbackRate = rate;
+    update({ playbackSpeed: rate });
+    setShowSpeeds(false);
+    AccessibilityInfo.announceForAccessibility(`Vitesse ${rate}×`);
+  }
+
+  function startSleepTimer(minutes) {
+    update({ sleepTimerMinutes: minutes });
+    AccessibilityInfo.announceForAccessibility(
+      minutes > 0 ? `Minuteur réglé sur ${minutes} minutes` : 'Minuteur désactivé'
+    );
+  }
+
+  if (!source || !item) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.accent} size="large" />
+        <Text style={styles.loadingText}>Préparation de la lecture…</Text>
+      </View>
+    );
+  }
+
+  const duration = player?.duration || 0;
+  const pos = currentTime || 0;
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <VideoView
+        style={styles.video}
+        player={player}
+        allowsFullscreen
+        allowsPictureInPicture
+        startsPictureInPictureAutomatically
+        nativeControls={false}
+        accessibilityLabel={`Vidéo : ${item.Name}`}
+      />
+
+      <Text style={styles.title} accessibilityRole="header">
+        {item.Name}
+      </Text>
+      {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
+
+      <Text
+        style={styles.time}
+        accessibilityLabel={`Position ${formatTime(pos)} sur ${formatTime(duration)}`}
+        accessibilityLiveRegion="polite"
+      >
+        {formatTime(pos)} / {formatTime(duration)}
+      </Text>
+
+      <View style={styles.controls}>
+        <Pressable
+          style={styles.ctrl}
+          onPress={() => skip(-settings.skipBackwardSeconds)}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={`Reculer de ${settings.skipBackwardSeconds} secondes`}
+        >
+          <Text style={styles.ctrlText} accessible={false}>⏪ {settings.skipBackwardSeconds}s</Text>
+        </Pressable>
+
+        <Pressable
+          style={[styles.ctrl, styles.ctrlMain]}
+          onPress={togglePlay}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={isPlaying ? 'Pause' : 'Lecture'}
+        >
+          <Text style={styles.ctrlMainText} accessible={false}>{isPlaying ? '⏸' : '▶'}</Text>
+        </Pressable>
+
+        <Pressable
+          style={styles.ctrl}
+          onPress={() => skip(settings.skipForwardSeconds)}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={`Avancer de ${settings.skipForwardSeconds} secondes`}
+        >
+          <Text style={styles.ctrlText} accessible={false}>{settings.skipForwardSeconds}s ⏩</Text>
+        </Pressable>
+      </View>
+
+      {nextEpisode ? (
+        <Pressable
+          style={styles.secondaryBtn}
+          onPress={() => navigation.replace('Player', { itemId: nextEpisode.Id })}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={`Épisode suivant : ${nextEpisode.Name}`}
+        >
+          <Text style={styles.secondaryBtnText} accessible={false}>⏭  Épisode suivant</Text>
+        </Pressable>
+      ) : null}
+
+      <Pressable
+        style={styles.secondaryBtn}
+        onPress={() => setShowSpeeds((v) => !v)}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel={`Vitesse de lecture, actuellement ${settings.playbackSpeed} fois`}
+        accessibilityState={{ expanded: showSpeeds }}
+      >
+        <Text style={styles.secondaryBtnText} accessible={false}>Vitesse : {settings.playbackSpeed}×</Text>
+      </Pressable>
+      {showSpeeds ? (
+        <View style={styles.speedRow}>
+          {SPEEDS.map((r) => (
+            <Pressable
+              key={r}
+              style={[styles.speedChip, settings.playbackSpeed === r && styles.speedChipActive]}
+              onPress={() => setSpeed(r)}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={`Vitesse ${r} fois`}
+              accessibilityState={{ selected: settings.playbackSpeed === r }}
+            >
+              <Text style={styles.speedChipText} accessible={false}>{r}×</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      <Text style={styles.sectionLabel} accessibilityRole="header">Minuteur de sommeil</Text>
+      <View style={styles.speedRow}>
+        {[0, 15, 30, 45, 60].map((m) => (
+          <Pressable
+            key={m}
+            style={[styles.speedChip, settings.sleepTimerMinutes === m && styles.speedChipActive]}
+            onPress={() => startSleepTimer(m)}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={m === 0 ? 'Minuteur désactivé' : `Minuteur ${m} minutes`}
+            accessibilityState={{ selected: settings.sleepTimerMinutes === m }}
+          >
+            <Text style={styles.speedChipText} accessible={false}>{m === 0 ? 'Off' : `${m}min`}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { backgroundColor: colors.bg },
+  content: { padding: spacing.lg },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
+  loadingText: { color: colors.textDim, marginTop: spacing.md },
+  video: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 12 },
+  title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
+  sub: { color: colors.textDim, fontSize: 15, marginTop: 2 },
+  time: { color: colors.textDim, fontSize: 16, marginTop: spacing.md, textAlign: 'center' },
+  controls: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.md, gap: spacing.md },
+  ctrl: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    minHeight: 56,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  ctrlText: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  ctrlMain: { backgroundColor: colors.accent, borderColor: colors.accent, minWidth: 80, alignItems: 'center' },
+  ctrlMainText: { color: colors.bg, fontSize: 26, fontWeight: '800' },
+  secondaryBtn: {
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: 10,
+    padding: spacing.md,
+    alignItems: 'center',
+    marginTop: spacing.md,
+    minHeight: 48,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  secondaryBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
+  speedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  speedChip: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  speedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  speedChipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  sectionLabel: { color: colors.text, fontSize: 18, fontWeight: '700', marginTop: spacing.lg },
+});

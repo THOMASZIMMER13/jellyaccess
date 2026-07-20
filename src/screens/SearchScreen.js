@@ -1,0 +1,97 @@
+import React, { useState, useRef } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  FlatList,
+  StyleSheet,
+  ActivityIndicator,
+  AccessibilityInfo,
+} from 'react-native';
+import { useAuth } from '../context/AuthContext';
+import * as api from '../api/jellyfin';
+import MediaCard from '../components/MediaCard';
+import { colors, spacing } from '../theme';
+
+export default function SearchScreen({ navigation }) {
+  const { auth } = useAuth();
+  const [term, setTerm] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const debounce = useRef(null);
+
+  function onChange(text) {
+    setTerm(text);
+    clearTimeout(debounce.current);
+    if (text.trim().length < 2) {
+      setResults([]);
+      return;
+    }
+    debounce.current = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const r = await api.search(auth.server, auth.token, auth.userId, text.trim());
+        setResults(r);
+        AccessibilityInfo.announceForAccessibility(`${r.length} résultats`);
+      } catch (e) {
+      } finally {
+        setLoading(false);
+      }
+    }, 400);
+  }
+
+  function openItem(item) {
+    if (item.Type === 'Movie' || item.Type === 'Episode') {
+      navigation.navigate('Player', { itemId: item.Id });
+    } else {
+      navigation.navigate('Detail', { itemId: item.Id, title: item.Name });
+    }
+  }
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.searchBar}>
+        <TextInput
+          style={styles.input}
+          value={term}
+          onChangeText={onChange}
+          placeholder="Rechercher un film, une série…"
+          placeholderTextColor={colors.textDim}
+          accessibilityLabel="Champ de recherche"
+          autoCorrect={false}
+          autoFocus
+          returnKeyType="search"
+        />
+      </View>
+      {loading ? <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.lg }} /> : null}
+      <FlatList
+        contentContainerStyle={styles.content}
+        data={results}
+        keyExtractor={(item) => item.Id}
+        renderItem={({ item }) => <MediaCard item={item} onPress={() => openItem(item)} />}
+        ListEmptyComponent={
+          !loading && term.length >= 2 ? (
+            <Text style={styles.empty}>Aucun résultat.</Text>
+          ) : null
+        }
+        keyboardShouldPersistTaps="handled"
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg },
+  searchBar: { padding: spacing.lg, paddingBottom: spacing.sm },
+  input: {
+    backgroundColor: colors.surface,
+    color: colors.text,
+    borderRadius: 10,
+    padding: spacing.md,
+    fontSize: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  empty: { color: colors.textDim, textAlign: 'center', marginTop: spacing.xl, fontSize: 16 },
+});

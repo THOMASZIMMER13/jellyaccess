@@ -1,13 +1,18 @@
 {
   "expo": {
-    "name": "jellyfin-app",
+    "name": "JellyAccess",
     "slug": "jellyfin-app",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tzimmer.jellyaccess",
+      "infoPlist": {
+        "UIBackgroundModes": ["audio"],
+        "CFBundleDisplayName": "JellyAccess"
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -19,6 +24,15 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": true,
+          "supportsPictureInPicture": true
+        }
+      ]
+    ]
   }
 }

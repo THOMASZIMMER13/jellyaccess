@@ -1,0 +1,136 @@
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as api from '../api/jellyfin';
+import { useAuth } from './AuthContext';
+
+const DownloadContext = createContext(null);
+const KEY = 'jellyaccess.downloads';
+
+// Dossier local où sont stockées les vidéos téléchargées.
+const DL_DIR = FileSystem.documentDirectory + 'downloads/';
+
+async function ensureDir() {
+  try {
+    const info = await FileSystem.getInfoAsync(DL_DIR);
+    if (!info.exists) await FileSystem.makeDirectoryAsync(DL_DIR, { intermediates: true });
+  } catch (e) {}
+}
+
+export function DownloadProvider({ children }) {
+  const { auth } = useAuth();
+  // downloads : { [itemId]: { item, localUri, sizeBytes, status } }
+  const [downloads, setDownloads] = useState({});
+  const [active, setActive] = useState({}); // { [itemId]: progress 0..1 }
+
+  useEffect(() => {
+    ensureDir();
+    AsyncStorage.getItem(KEY).then((raw) => {
+      if (raw) setDownloads(JSON.parse(raw));
+    });
+  }, []);
+
+  function persist(next) {
+    setDownloads(next);
+    AsyncStorage.setItem(KEY, JSON.stringify(next));
+  }
+
+  async function downloadItem(item) {
+    if (!auth) throw new Error('Non connecté');
+    if (downloads[item.Id]?.status === 'done') return;
+    await ensureDir();
+
+    const url = api.streamUrl(auth.server, auth.token, item.Id);
+    const fileUri = `${DL_DIR}${item.Id}.mp4`;
+
+    setActive((a) => ({ ...a, [item.Id]: 0 }));
+
+    const resumable = FileSystem.createDownloadResumable(url, fileUri, {}, (p) => {
+      if (p.totalBytesExpectedToWrite > 0) {
+        setActive((a) => ({ ...a, [item.Id]: p.totalBytesWritten / p.totalBytesExpectedToWrite }));
+      }
+    });
+
+    try {
+      const result = await resumable.downloadAsync();
+      const info = await FileSystem.getInfoAsync(result.uri);
+      const next = {
+        ...downloads,
+        [item.Id]: {
+          item: {
+            Id: item.Id,
+            Name: item.Name,
+            Type: item.Type,
+            SeriesName: item.SeriesName,
+            SeasonName: item.SeasonName,
+            IndexNumber: item.IndexNumber,
+            RunTimeTicks: item.RunTimeTicks,
+            ImageTags: item.ImageTags,
+          },
+          localUri: result.uri,
+          sizeBytes: info.size || 0,
+          status: 'done',
+        },
+      };
+      persist(next);
+    } finally {
+      setActive((a) => {
+        const c = { ...a };
+        delete c[item.Id];
+        return c;
+      });
+    }
+  }
+
+  // Télécharger une liste (saison ou série entière), en série pour ne pas saturer le réseau.
+  async function downloadMany(items) {
+    for (const it of items) {
+      try {
+        await downloadItem(it);
+      } catch (e) {
+        // On continue même si un épisode échoue.
+      }
+    }
+  }
+
+  async function removeDownload(itemId) {
+    const entry = downloads[itemId];
+    if (entry) {
+      try {
+        await FileSystem.deleteAsync(entry.localUri, { idempotent: true });
+      } catch (e) {}
+    }
+    const next = { ...downloads };
+    delete next[itemId];
+    persist(next);
+  }
+
+  function isDownloaded(itemId) {
+    return downloads[itemId]?.status === 'done';
+  }
+
+  function localUriFor(itemId) {
+    return downloads[itemId]?.localUri || null;
+  }
+
+  const totalBytes = Object.values(downloads).reduce((s, d) => s + (d.sizeBytes || 0), 0);
+
+  return (
+    <DownloadContext.Provider
+      value={{
+        downloads,
+        active,
+        downloadItem,
+        downloadMany,
+        removeDownload,
+        isDownloaded,
+        localUriFor,
+        totalBytes,
+      }}
+    >
+      {children}
+    </DownloadContext.Provider>
+  );
+}
+
+export const useDownloads = () => useContext(DownloadContext);

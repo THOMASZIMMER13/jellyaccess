@@ -1,20 +1,158 @@
+import React from 'react';
+import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { SettingsProvider } from './src/context/SettingsContext';
+import { DownloadProvider } from './src/context/DownloadContext';
+
+import LoginScreen from './src/screens/LoginScreen';
+import HomeScreen from './src/screens/HomeScreen';
+import LibraryScreen from './src/screens/LibraryScreen';
+import LibraryItemsScreen from './src/screens/LibraryItemsScreen';
+import DetailScreen from './src/screens/DetailScreen';
+import SearchScreen from './src/screens/SearchScreen';
+import DownloadsScreen from './src/screens/DownloadsScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
+import PlayerScreen from './src/screens/PlayerScreen';
+import { colors } from './src/theme';
+
+const Tab = createBottomTabNavigator();
+const Stack = createNativeStackNavigator();
+
+const navTheme = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: colors.accent,
+    background: colors.bg,
+    card: colors.surface,
+    text: colors.text,
+    border: colors.border,
+    notification: colors.accent,
+  },
+};
+
+const screenOptions = {
+  headerStyle: { backgroundColor: colors.surface },
+  headerTintColor: colors.text,
+  contentStyle: { backgroundColor: colors.bg },
+};
+
+// Chaque onglet est une pile pour permettre d'aller vers Detail / Player.
+function HomeStack() {
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      <Stack.Screen name="HomeMain" component={HomeScreen} options={{ title: 'Accueil' }} />
+      <Stack.Screen name="LibraryItems" component={LibraryItemsScreen} />
+      <Stack.Screen name="Detail" component={DetailScreen} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+    </Stack.Navigator>
+  );
+}
+
+function LibraryStack() {
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      <Stack.Screen name="LibraryMain" component={LibraryScreen} options={{ title: 'Bibliothèque' }} />
+      <Stack.Screen name="LibraryItems" component={LibraryItemsScreen} />
+      <Stack.Screen name="Detail" component={DetailScreen} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+    </Stack.Navigator>
+  );
+}
+
+function SearchStack() {
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      <Stack.Screen name="SearchMain" component={SearchScreen} options={{ title: 'Recherche' }} />
+      <Stack.Screen name="Detail" component={DetailScreen} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+    </Stack.Navigator>
+  );
+}
+
+function DownloadsStack() {
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      <Stack.Screen name="DownloadsMain" component={DownloadsScreen} options={{ title: 'Téléchargements' }} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+    </Stack.Navigator>
+  );
+}
+
+function Tabs() {
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+        tabBarActiveTintColor: colors.accent,
+        tabBarInactiveTintColor: colors.textDim,
+      }}
+    >
+      <Tab.Screen
+        name="Accueil"
+        component={HomeStack}
+        options={{ tabBarAccessibilityLabel: 'Accueil, onglet' }}
+      />
+      <Tab.Screen
+        name="Bibliothèque"
+        component={LibraryStack}
+        options={{ tabBarAccessibilityLabel: 'Bibliothèque, onglet' }}
+      />
+      <Tab.Screen
+        name="Recherche"
+        component={SearchStack}
+        options={{ tabBarAccessibilityLabel: 'Recherche, onglet' }}
+      />
+      <Tab.Screen
+        name="Téléchargements"
+        component={DownloadsStack}
+        options={{ tabBarAccessibilityLabel: 'Téléchargements, onglet' }}
+      />
+      <Tab.Screen
+        name="Réglages"
+        component={SettingsScreen}
+        options={{ tabBarAccessibilityLabel: 'Réglages, onglet' }}
+      />
+    </Tab.Navigator>
+  );
+}
+
+function Root() {
+  const { auth, loading } = useAuth();
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.accent} size="large" />
+      </View>
+    );
+  }
+  return auth ? <Tabs /> : <LoginScreen />;
+}
 
 export default function App() {
   return (
-    <View style={styles.container}>
-      <Text>Open up App.js to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <SettingsProvider>
+          <DownloadProvider>
+            <NavigationContainer theme={navTheme}>
+              <StatusBar style="light" />
+              <Root />
+            </NavigationContainer>
+          </DownloadProvider>
+        </SettingsProvider>
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
 });

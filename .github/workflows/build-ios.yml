@@ -1,0 +1,79 @@
+name: Build iOS (unsigned IPA)
+
+# Compile un .ipa NON SIGNÉ sur un runner macOS gratuit de GitHub.
+# À installer ensuite via SideStore (qui le signe avec ton identifiant Apple gratuit).
+# Déclenchement : manuel (bouton "Run workflow") ou à chaque push sur main.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Installer les dépendances JS
+        run: npm ci
+
+      - name: Générer le projet natif iOS (prebuild)
+        run: npx expo prebuild --platform ios --no-install
+        env:
+          CI: 1
+
+      - name: Installer les pods CocoaPods
+        working-directory: ios
+        run: pod install
+
+      - name: Détecter workspace et scheme
+        id: xc
+        run: |
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -1)
+          SCHEME=$(basename "$(find ios -maxdepth 1 -name "*.xcodeproj" | head -1)" .xcodeproj)
+          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
+          echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
+          echo "Workspace: $WORKSPACE  |  Scheme: $SCHEME"
+
+      - name: Archiver l'app SANS signature
+        run: |
+          xcodebuild \
+            -workspace "${{ steps.xc.outputs.workspace }}" \
+            -scheme "${{ steps.xc.outputs.scheme }}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET=15.1
+
+      - name: Empaqueter en .ipa
+        run: |
+          APP_PATH=$(find "$RUNNER_TEMP/App.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
+          echo "App : $APP_PATH"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -r -y JellyAccess.ipa Payload > /dev/null
+          echo "IPA créé : $RUNNER_TEMP/JellyAccess.ipa"
+          ls -lh "$RUNNER_TEMP/JellyAccess.ipa"
+
+      - name: Publier l'IPA (artefact téléchargeable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: JellyAccess-ipa
+          path: ${{ runner.temp }}/JellyAccess.ipa
+          if-no-files-found: error
