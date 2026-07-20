@@ -71,6 +71,65 @@ export default function DetailScreen({ route, navigation }) {
     }, [auth, itemId])
   );
 
+  // Marquer vu / non vu et favori — l'état est mis à jour localement tout de suite
+  // pour que VoiceOver annonce le résultat sans attendre le serveur.
+  async function toggleWatched() {
+    const next = !item.UserData?.Played;
+    setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: next } }));
+    AccessibilityInfo.announceForAccessibility(next ? 'Marqué comme vu' : 'Marqué comme non vu');
+    try {
+      await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, next);
+    } catch (e) {
+      setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: !next } }));
+      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+    }
+  }
+
+  async function toggleFavorite() {
+    const next = !item.UserData?.IsFavorite;
+    setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, IsFavorite: next } }));
+    AccessibilityInfo.announceForAccessibility(next ? 'Ajouté aux favoris' : 'Retiré des favoris');
+    try {
+      await api.setFavorite(auth.server, auth.token, auth.userId, item.Id, next);
+    } catch (e) {
+      setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, IsFavorite: !next } }));
+      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+    }
+  }
+
+  function StatusButtons() {
+    const played = !!item.UserData?.Played;
+    const fav = !!item.UserData?.IsFavorite;
+    return (
+      <View style={styles.statusRow}>
+        <Pressable
+          style={[styles.statusBtn, played && styles.statusBtnActive]}
+          onPress={toggleWatched}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={played ? 'Marquer comme non vu' : 'Marquer comme vu'}
+          accessibilityState={{ selected: played }}
+        >
+          <Text style={[styles.statusText, played && styles.statusTextActive]} accessible={false}>
+            {played ? 'Vu' : 'Marquer vu'}
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.statusBtn, fav && styles.statusBtnActive]}
+          onPress={toggleFavorite}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+          accessibilityState={{ selected: fav }}
+        >
+          <Text style={[styles.statusText, fav && styles.statusTextActive]} accessible={false}>
+            {fav ? 'Favori' : 'Ajouter aux favoris'}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   async function pickSeason(season) {
     setSelectedSeason(season);
     setEpisodes([]);
@@ -122,6 +181,7 @@ export default function DetailScreen({ route, navigation }) {
           label={isDownloaded(item.Id) ? 'Déjà téléchargé' : 'Télécharger ce film'}
           onPress={() => !isDownloaded(item.Id) && downloadItem(item)}
         />
+        <StatusButtons />
       </ScrollView>
     );
   }
@@ -133,6 +193,7 @@ export default function DetailScreen({ route, navigation }) {
       {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
 
       <DownloadButton label="Télécharger la série entière" onPress={downloadSeries} />
+      <StatusButtons />
 
       <Text style={styles.subHeader} accessibilityRole="header">Saisons</Text>
       <View style={styles.seasonRow}>
@@ -244,4 +305,19 @@ const styles = StyleSheet.create({
   seasonChipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   seasonChipTextActive: { color: colors.bg },
   seasonHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  statusRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  statusBtn: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    padding: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  statusBtnActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  statusText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  statusTextActive: { color: colors.bg },
 });

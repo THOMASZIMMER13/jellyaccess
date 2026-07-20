@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, Switch, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { useAuth } from '../context/AuthContext';
-import { useSettings } from '../context/SettingsContext';
+import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { colors, spacing } from '../theme';
 
 function Row({ label, hint, children }) {
@@ -54,6 +54,27 @@ export default function SettingsScreen() {
           trackColor={{ true: colors.accent, false: colors.border }}
         />
       </Row>
+
+      <Text style={styles.section} accessibilityRole="header">Qualité de lecture</Text>
+      <Text style={styles.sectionHint}>
+        « Origine » lit le fichier tel quel, sans effort pour le NAS. Un plafond réduit les
+        coupures en 4G mais fait travailler le serveur.
+      </Text>
+      <View style={styles.chipRowWrap}>
+        {BITRATE_OPTIONS.map((o) => (
+          <Pressable
+            key={o.value}
+            style={[styles.chip, settings.maxBitrate === o.value && styles.chipActive]}
+            onPress={() => update({ maxBitrate: o.value })}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={o.a11y}
+            accessibilityState={{ selected: settings.maxBitrate === o.value }}
+          >
+            <Text style={styles.chipText} accessible={false}>{o.label}</Text>
+          </Pressable>
+        ))}
+      </View>
 
       <Text style={styles.section} accessibilityRole="header">Saut avant / arrière</Text>
       <Row label="Reculer">
@@ -123,6 +144,8 @@ const styles = StyleSheet.create({
   rowLabel: { color: colors.text, fontSize: 17 },
   rowHint: { color: colors.textDim, fontSize: 13, marginTop: 2 },
   chipRow: { flexDirection: 'row', gap: spacing.sm },
+  chipRowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  sectionHint: { color: colors.textDim, fontSize: 13, lineHeight: 19 },
   chip: {
     backgroundColor: colors.surface,
     borderRadius: 16,

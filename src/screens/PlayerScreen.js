@@ -15,6 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import { useSettings } from '../context/SettingsContext';
 import * as api from '../api/jellyfin';
+import SeekBar from '../components/SeekBar';
 import { colors, spacing } from '../theme';
 
 const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -43,9 +44,11 @@ export default function PlayerScreen({ route, navigation }) {
   const [nextEpisode, setNextEpisode] = useState(null);
   const [showSpeeds, setShowSpeeds] = useState(false);
   const [loadError, setLoadError] = useState(null);
+  const [segments, setSegments] = useState([]);
   const sleepTimerRef = useRef(null);
   const progressReportRef = useRef(null);
   const playSessionRef = useRef(null);
+  const announcedSegmentRef = useRef(null);
 
   // Prépare la source : fichier local si téléchargé, sinon négociation avec le
   // serveur (lecture directe pour MP4, remux HLS pour MKV et autres).
@@ -57,8 +60,16 @@ export default function PlayerScreen({ route, navigation }) {
       setItem(it);
       const resumeTicks = it.UserData?.PlaybackPositionTicks || 0;
       setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
+      // Métadonnées affichées et annoncées sur l'écran verrouillé / les AirPods.
+      const metadata = {
+        title: it.Name,
+        artist:
+          it.Type === 'Episode'
+            ? `${it.SeriesName || ''}${it.IndexNumber ? ` — épisode ${it.IndexNumber}` : ''}`.trim()
+            : 'JellyAccess',
+      };
       if (isDownloaded(itemId)) {
-        setSource({ uri: localUriFor(itemId) });
+        setSource({ uri: localUriFor(itemId), metadata });
       } else {
         try {
           // Piste audiodescription choisie côté serveur si l'option est active.
@@ -67,10 +78,11 @@ export default function PlayerScreen({ route, navigation }) {
             : null;
           const pb = await api.resolvePlayback(auth.server, auth.token, auth.userId, itemId, {
             audioStreamIndex: adIndex,
+            maxBitrate: settings.maxBitrate,
           });
           if (!alive) return;
           playSessionRef.current = pb.playSessionId;
-          setSource({ uri: pb.uri });
+          setSource({ uri: pb.uri, metadata });
           if (adIndex != null) {
             AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
           }
@@ -81,6 +93,10 @@ export default function PlayerScreen({ route, navigation }) {
           return;
         }
       }
+      // Marqueurs intro / générique (si le serveur les fournit).
+      api.getMediaSegments(auth.server, auth.token, itemId).then((segs) => {
+        if (alive) setSegments(segs);
+      });
       // Cherche l'épisode suivant pour l'enchaînement automatique.
       if (it.Type === 'Episode' && it.SeriesId && it.SeasonId) {
         try {
@@ -189,6 +205,50 @@ export default function PlayerScreen({ route, navigation }) {
     );
   }
 
+  function seekTo(seconds) {
+    try {
+      player.currentTime = seconds;
+    } catch (e) {}
+  }
+
+  // Segment (intro / générique) en cours à la position actuelle.
+  const activeSegment = segments.find((s) => {
+    const start = (s.StartTicks || 0) / api.TICKS_PER_SECOND;
+    const end = (s.EndTicks || 0) / api.TICKS_PER_SECOND;
+    return currentTime >= start && currentTime < end - 0.5;
+  });
+
+  const SEGMENT_LABELS = {
+    Intro: "Passer l'introduction",
+    Outro: 'Passer le générique',
+    Recap: 'Passer le résumé',
+    Preview: "Passer l'aperçu",
+  };
+
+  function skipSegment() {
+    if (!activeSegment) return;
+    const end = (activeSegment.EndTicks || 0) / api.TICKS_PER_SECOND;
+    seekTo(end);
+    AccessibilityInfo.announceForAccessibility(
+      `${SEGMENT_LABELS[activeSegment.Type] || 'Segment'} passé`
+    );
+  }
+
+  // Annonce le segment dès qu'on y entre, pour que le bouton soit repéré sans le chercher.
+  useEffect(() => {
+    if (!activeSegment) {
+      announcedSegmentRef.current = null;
+      return;
+    }
+    const key = `${activeSegment.Type}-${activeSegment.StartTicks}`;
+    if (announcedSegmentRef.current !== key) {
+      announcedSegmentRef.current = key;
+      AccessibilityInfo.announceForAccessibility(
+        `${SEGMENT_LABELS[activeSegment.Type] || 'Segment'} disponible`
+      );
+    }
+  }, [activeSegment]);
+
   function setSpeed(rate) {
     player.playbackRate = rate;
     update({ playbackSpeed: rate });
@@ -226,7 +286,13 @@ export default function PlayerScreen({ route, navigation }) {
   const pos = currentTime || 0;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+    // onMagicTap : geste VoiceOver « double tap à deux doigts » → lecture/pause.
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+      onMagicTap={togglePlay}
+      accessibilityViewIsModal={false}
+    >
       <VideoView
         style={styles.video}
         player={player}
@@ -234,7 +300,9 @@ export default function PlayerScreen({ route, navigation }) {
         allowsPictureInPicture
         startsPictureInPictureAutomatically
         nativeControls={false}
+        accessible={true}
         accessibilityLabel={`Vidéo : ${item.Name}`}
+        onMagicTap={togglePlay}
       />
 
       <Text style={styles.title} accessibilityRole="header">
@@ -242,13 +310,21 @@ export default function PlayerScreen({ route, navigation }) {
       </Text>
       {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
 
-      <Text
-        style={styles.time}
-        accessibilityLabel={`Position ${formatTime(pos)} sur ${formatTime(duration)}`}
-        accessibilityLiveRegion="polite"
-      >
-        {formatTime(pos)} / {formatTime(duration)}
-      </Text>
+      <SeekBar position={pos} duration={duration} onSeek={seekTo} step={settings.skipForwardSeconds} />
+
+      {activeSegment ? (
+        <Pressable
+          style={styles.skipSegmentBtn}
+          onPress={skipSegment}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={SEGMENT_LABELS[activeSegment.Type] || 'Passer ce segment'}
+        >
+          <Text style={styles.skipSegmentText} accessible={false}>
+            {SEGMENT_LABELS[activeSegment.Type] || 'Passer ce segment'}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <View style={styles.controls}>
         <Pressable
@@ -268,7 +344,7 @@ export default function PlayerScreen({ route, navigation }) {
           accessibilityRole="button"
           accessibilityLabel={isPlaying ? 'Pause' : 'Lecture'}
         >
-          <Text style={styles.ctrlMainText} accessible={false}>{isPlaying ? '⏸' : '▶'}</Text>
+          <Text style={styles.ctrlMainText} accessible={false}>{isPlaying ? 'Pause' : 'Lire'}</Text>
         </Pressable>
 
         <Pressable
@@ -365,7 +441,17 @@ const styles = StyleSheet.create({
   },
   ctrlText: { color: colors.text, fontSize: 16, fontWeight: '600' },
   ctrlMain: { backgroundColor: colors.accent, borderColor: colors.accent, minWidth: 80, alignItems: 'center' },
-  ctrlMainText: { color: colors.bg, fontSize: 26, fontWeight: '800' },
+  ctrlMainText: { color: colors.bg, fontSize: 20, fontWeight: '800' },
+  skipSegmentBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: 10,
+    padding: spacing.md,
+    alignItems: 'center',
+    marginTop: spacing.md,
+    minHeight: 52,
+    justifyContent: 'center',
+  },
+  skipSegmentText: { color: colors.bg, fontSize: 17, fontWeight: '700' },
   secondaryBtn: {
     backgroundColor: colors.surfaceAlt,
     borderRadius: 10,

@@ -11,7 +11,16 @@ const DEFAULTS = {
   sleepTimerMinutes: 0, // 0 = désactivé
   skipForwardSeconds: 30,
   skipBackwardSeconds: 15,
+  maxBitrate: 0, // 0 = qualité d'origine (lecture directe, aucun transcodage)
 };
+
+// Plafonds de débit proposés, en bits par seconde.
+export const BITRATE_OPTIONS = [
+  { value: 0, label: 'Origine', a11y: "Qualité d'origine, lecture directe" },
+  { value: 8000000, label: '8 Mb/s', a11y: '8 mégabits par seconde, haute qualité' },
+  { value: 4000000, label: '4 Mb/s', a11y: '4 mégabits par seconde, qualité moyenne' },
+  { value: 2000000, label: '2 Mb/s', a11y: '2 mégabits par seconde, économie de données' },
+];
 
 export function SettingsProvider({ children }) {
   const [settings, setSettings] = useState(DEFAULTS);

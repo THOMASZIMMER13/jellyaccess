@@ -93,6 +93,31 @@ export function getItem(server, token, userId, itemId) {
   return request(server, `/Users/${userId}/Items/${itemId}`, { token });
 }
 
+// Marqueurs intro / générique de fin (plugin Media Segments de Jellyfin).
+// Renvoie [] si le serveur ou le plugin ne les fournit pas — jamais d'erreur bloquante.
+export function getMediaSegments(server, token, itemId) {
+  const q = new URLSearchParams({ includeSegmentTypes: 'Intro,Outro,Recap,Preview' }).toString();
+  return request(server, `/MediaSegments/${itemId}?${q}`, { token })
+    .then((r) => r?.Items || [])
+    .catch(() => []);
+}
+
+// Marquer vu / non vu.
+export function setPlayed(server, token, userId, itemId, played) {
+  return request(server, `/Users/${userId}/PlayedItems/${itemId}`, {
+    token,
+    method: played ? 'POST' : 'DELETE',
+  });
+}
+
+// Ajouter / retirer des favoris.
+export function setFavorite(server, token, userId, itemId, favorite) {
+  return request(server, `/Users/${userId}/FavoriteItems/${itemId}`, {
+    token,
+    method: favorite ? 'POST' : 'DELETE',
+  });
+}
+
 export function search(server, token, userId, term) {
   return getItems(server, token, userId, {
     searchTerm: term,
@@ -147,13 +172,24 @@ const DEVICE_PROFILE = {
 
 // Négocie avec le serveur la meilleure façon de lire un élément.
 // Renvoie { uri, mediaSource, playSessionId }.
-export async function resolvePlayback(server, token, userId, itemId, { audioStreamIndex } = {}) {
+export async function resolvePlayback(
+  server,
+  token,
+  userId,
+  itemId,
+  { audioStreamIndex, maxBitrate } = {}
+) {
   const base = server.replace(/\/$/, '');
+  const bitrate = maxBitrate > 0 ? maxBitrate : DEVICE_PROFILE.MaxStreamingBitrate;
+  const profile = { ...DEVICE_PROFILE, MaxStreamingBitrate: bitrate };
+  // Un plafond de débit impose un vrai transcodage : on retire la lecture
+  // directe pour que le serveur respecte la limite.
+  if (maxBitrate > 0) profile.DirectPlayProfiles = [];
   const body = {
     UserId: userId,
-    DeviceProfile: DEVICE_PROFILE,
+    DeviceProfile: profile,
     AutoOpenLiveStream: true,
-    MaxStreamingBitrate: DEVICE_PROFILE.MaxStreamingBitrate,
+    MaxStreamingBitrate: bitrate,
   };
   if (audioStreamIndex != null) body.AudioStreamIndex = audioStreamIndex;
   const info = await request(base, `/Items/${itemId}/PlaybackInfo?UserId=${userId}`, {
@@ -164,7 +200,9 @@ export async function resolvePlayback(server, token, userId, itemId, { audioStre
   const ms = info?.MediaSources?.[0];
   if (!ms) throw new Error('Aucune source de lecture renvoyée par le serveur.');
   let uri;
-  if (ms.SupportsDirectPlay && IOS_CONTAINERS.test(ms.Container || '')) {
+  if (maxBitrate > 0 && ms.TranscodingUrl) {
+    uri = `${base}${ms.TranscodingUrl}`;
+  } else if (ms.SupportsDirectPlay && IOS_CONTAINERS.test(ms.Container || '')) {
     uri = `${base}/Videos/${itemId}/stream?static=true&mediaSourceId=${ms.Id}&api_key=${token}`;
   } else if (ms.TranscodingUrl) {
     // Remux/transcodage HLS décidé par le serveur (MKV & co).
