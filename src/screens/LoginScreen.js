@@ -27,9 +27,9 @@ export default function LoginScreen() {
       await login(server.trim(), username.trim(), password);
       AccessibilityInfo.announceForAccessibility('Connexion réussie');
     } catch (e) {
-      const msg = 'Échec de la connexion. Vérifie l\'adresse, l\'identifiant et le mot de passe.';
+      const msg = e.message || 'Échec de la connexion.';
       setError(msg);
-      AccessibilityInfo.announceForAccessibility(msg);
+      AccessibilityInfo.announceForAccessibility('Échec : ' + msg);
     } finally {
       setBusy(false);
     }

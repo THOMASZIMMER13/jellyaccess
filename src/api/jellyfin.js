@@ -17,13 +17,28 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
     'Content-Type': 'application/json',
     'X-Emby-Authorization': authHeader(token),
   };
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // Timeout manuel : sans ça, une adresse injoignable fait tourner l'app indéfiniment.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    if (e.name === 'AbortError') {
+      throw new Error(`Délai dépassé (20 s) en joignant ${url}. Serveur injoignable depuis ce réseau.`);
+    }
+    throw new Error(`Réseau : impossible de joindre ${url} (${e.message}).`);
+  }
+  clearTimeout(timer);
   if (!res.ok) {
-    throw new Error(`Jellyfin ${res.status} : ${res.statusText}`);
+    if (res.status === 401) throw new Error('Identifiant ou mot de passe incorrect (401).');
+    throw new Error(`Serveur a répondu ${res.status} ${res.statusText || ''}.`.trim());
   }
   const text = await res.text();
   return text ? JSON.parse(text) : null;
