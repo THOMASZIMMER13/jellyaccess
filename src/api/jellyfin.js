@@ -47,17 +47,24 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
 
 export async function authenticate(server, username, password) {
   const base = server.replace(/\/$/, '');
-  // SONDE : requête la plus simple possible (GET nu, aucun en-tête), comme Safari.
-  // Sert à isoler un problème réseau/iOS d'un problème dans la requête d'authentification.
+  // DIAG A : l'app a-t-elle un accès réseau TOUT COURT ? (site public archi-fiable)
+  try {
+    await fetch('https://www.apple.com/library/test/success.html');
+  } catch (e) {
+    throw new Error(
+      `DIAG A : l'app n'a AUCUN accès réseau — même apple.com échoue (${e.message}). Le problème est l'app elle-même (permissions/build), pas ton serveur.`
+    );
+  }
+  // DIAG B : l'app joint-elle TON serveur ? (GET nu, comme Safari)
   try {
     const probe = await fetch(`${base}/System/Info/Public`);
     if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
   } catch (e) {
     throw new Error(
-      `Sonde échouée : même un simple GET sur /System/Info/Public échoue (${e.message}). Le blocage est réseau/iOS, pas la requête d'auth.`
+      `DIAG B : accès internet OK (apple.com joint) mais TON serveur injoignable depuis l'app (${e.message}). Spécifique à la façon dont l'app joint ce serveur.`
     );
   }
-  // AUTH réelle (POST avec en-tête Authorization + corps JSON).
+  // AUTH réelle.
   const data = await request(base, '/Users/AuthenticateByName', {
     method: 'POST',
     body: { Username: username, Pw: password },
