@@ -11,7 +11,10 @@
       "bundleIdentifier": "com.tzimmer.jellyaccess",
       "infoPlist": {
         "UIBackgroundModes": ["audio"],
-        "CFBundleDisplayName": "JellyAccess"
+        "CFBundleDisplayName": "JellyAccess",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
       }
     },
     "android": {
