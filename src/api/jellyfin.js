@@ -15,7 +15,8 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
   const url = `${server.replace(/\/$/, '')}${path}`;
   const headers = {
     'Content-Type': 'application/json',
-    'X-Emby-Authorization': authHeader(token),
+    // En-tête standard des clients Jellyfin modernes (schéma MediaBrowser).
+    Authorization: authHeader(token),
   };
   // Timeout manuel : sans ça, une adresse injoignable fait tourner l'app indéfiniment.
   const controller = new AbortController();
@@ -45,7 +46,19 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
 }
 
 export async function authenticate(server, username, password) {
-  const data = await request(server, '/Users/AuthenticateByName', {
+  const base = server.replace(/\/$/, '');
+  // SONDE : requête la plus simple possible (GET nu, aucun en-tête), comme Safari.
+  // Sert à isoler un problème réseau/iOS d'un problème dans la requête d'authentification.
+  try {
+    const probe = await fetch(`${base}/System/Info/Public`);
+    if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
+  } catch (e) {
+    throw new Error(
+      `Sonde échouée : même un simple GET sur /System/Info/Public échoue (${e.message}). Le blocage est réseau/iOS, pas la requête d'auth.`
+    );
+  }
+  // AUTH réelle (POST avec en-tête Authorization + corps JSON).
+  const data = await request(base, '/Users/AuthenticateByName', {
     method: 'POST',
     body: { Username: username, Pw: password },
   });
