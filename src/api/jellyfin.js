@@ -32,9 +32,11 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
   } catch (e) {
     clearTimeout(timer);
     if (e.name === 'AbortError') {
-      throw new Error(`Délai dépassé (20 s) en joignant ${url}. Serveur injoignable depuis ce réseau.`);
+      throw new Error('Délai dépassé (20 s). Serveur injoignable depuis ce réseau.');
     }
-    throw new Error(`Réseau : impossible de joindre ${url} (${e.message}).`);
+    throw new Error(
+      'Connexion réseau impossible. Si LocalDevVPN est connecté, déconnecte-le puis réessaie (il bloque le réseau des apps SideStore).'
+    );
   }
   clearTimeout(timer);
   if (!res.ok) {
@@ -47,24 +49,6 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
 
 export async function authenticate(server, username, password) {
   const base = server.replace(/\/$/, '');
-  // DIAG A : l'app a-t-elle un accès réseau TOUT COURT ? (site public archi-fiable)
-  try {
-    await fetch('https://www.apple.com/library/test/success.html');
-  } catch (e) {
-    throw new Error(
-      `DIAG A : l'app n'a AUCUN accès réseau — même apple.com échoue (${e.message}). Le problème est l'app elle-même (permissions/build), pas ton serveur.`
-    );
-  }
-  // DIAG B : l'app joint-elle TON serveur ? (GET nu, comme Safari)
-  try {
-    const probe = await fetch(`${base}/System/Info/Public`);
-    if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
-  } catch (e) {
-    throw new Error(
-      `DIAG B : accès internet OK (apple.com joint) mais TON serveur injoignable depuis l'app (${e.message}). Spécifique à la façon dont l'app joint ce serveur.`
-    );
-  }
-  // AUTH réelle.
   const data = await request(base, '/Users/AuthenticateByName', {
     method: 'POST',
     body: { Username: username, Pw: password },
