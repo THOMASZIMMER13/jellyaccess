@@ -111,16 +111,32 @@ export default function PlayerScreen({ route, navigation }) {
     };
   }, [itemId, auth]);
 
-  const player = useVideoPlayer(source, (p) => {
-    if (!source) return;
-    p.staysActiveInBackground = true; // audio continue écran verrouillé
-    p.allowsExternalPlayback = true; // AirPlay
-    p.showNowPlayingNotification = true; // contrôles sur l'écran verrouillé
-    p.playbackRate = settings.playbackSpeed;
-    p.timeUpdateEventInterval = 5;
-    if (startSeconds > 0) p.currentTime = startSeconds;
-    p.play();
-  });
+  const player = useVideoPlayer(source);
+
+  // La configuration DOIT être appliquée ici et non dans le callback de
+  // useVideoPlayer : au premier rendu `source` est null, et ce callback ne
+  // rejoue pas quand la source arrive — les réglages étaient donc perdus.
+  // C'est showNowPlayingNotification qui enregistre l'app comme « En cours de
+  // lecture » : sans lui, ni écran verrouillé ni magic tap VoiceOver.
+  const configuredRef = useRef(false);
+  useEffect(() => {
+    if (!player || !source || configuredRef.current) return;
+    configuredRef.current = true;
+    try {
+      player.staysActiveInBackground = true; // audio continue écran verrouillé
+      player.allowsExternalPlayback = true; // AirPlay
+      player.showNowPlayingNotification = true; // contrôles + magic tap
+      player.playbackRate = settings.playbackSpeed;
+      player.timeUpdateEventInterval = 5;
+      if (startSeconds > 0) player.currentTime = startSeconds;
+      player.play();
+    } catch (e) {}
+  }, [player, source, startSeconds]);
+
+  // Nouvelle source (épisode suivant) → reconfigurer.
+  useEffect(() => {
+    configuredRef.current = false;
+  }, [itemId]);
 
   const { status } = useEvent(player, 'statusChange', { status: player?.status });
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
