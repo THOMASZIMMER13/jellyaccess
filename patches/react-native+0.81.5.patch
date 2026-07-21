@@ -1,0 +1,16 @@
+diff --git a/node_modules/react-native/Libraries/NativeComponent/BaseViewConfig.ios.js b/node_modules/react-native/Libraries/NativeComponent/BaseViewConfig.ios.js
+index 5c96dde..3e64a08 100644
+--- a/node_modules/react-native/Libraries/NativeComponent/BaseViewConfig.ios.js
++++ b/node_modules/react-native/Libraries/NativeComponent/BaseViewConfig.ios.js
+@@ -186,6 +186,11 @@ const directEventTypes = {
+ const validAttributesForNonEventProps = {
+   // View Props
+   accessible: true,
++  // Correctif JellyAccess : le C++ (AccessibilityProps) lit une prop booleenne
++  // nommee « onAccessibilityMagicTap », que le JS n'envoyait jamais (il n'expose
++  // que « onMagicTap »). Sans elle, accessibilityPerformMagicTap renvoie
++  // toujours NO et le geste VoiceOver « double tap a deux doigts » est ignore.
++  onAccessibilityMagicTap: true,
+   accessibilityActions: true,
+   accessibilityLabel: true,
+   accessibilityHint: true,

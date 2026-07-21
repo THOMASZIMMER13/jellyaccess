@@ -303,11 +303,13 @@ export default function PlayerScreen({ route, navigation }) {
 
   return (
     // onMagicTap : geste VoiceOver « double tap à deux doigts » → lecture/pause.
+    // onAccessibilityMagicTap active le drapeau natif (voir patches/react-native),
+    // onMagicTap reçoit l'événement émis en retour.
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      onAccessibilityMagicTap={true}
       onMagicTap={togglePlay}
-      accessibilityViewIsModal={false}
     >
       <VideoView
         style={styles.video}
@@ -318,6 +320,7 @@ export default function PlayerScreen({ route, navigation }) {
         nativeControls={false}
         accessible={true}
         accessibilityLabel={`Vidéo : ${item.Name}`}
+        onAccessibilityMagicTap={true}
         onMagicTap={togglePlay}
       />
 
