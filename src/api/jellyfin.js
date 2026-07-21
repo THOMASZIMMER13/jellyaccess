@@ -118,6 +118,25 @@ export function setFavorite(server, token, userId, itemId, favorite) {
   });
 }
 
+// Retire un élément de « Reprendre la lecture » en remettant la progression à
+// zéro — sans le marquer comme vu. Deux routes selon la version de Jellyfin.
+export async function removeFromResume(server, token, userId, itemId) {
+  const body = { PlaybackPositionTicks: 0, PlayedPercentage: 0, Played: false };
+  try {
+    await request(server, `/UserItems/${itemId}/UserData?userId=${userId}`, {
+      token,
+      method: 'POST',
+      body,
+    });
+    return;
+  } catch (e) {}
+  await request(server, `/Users/${userId}/Items/${itemId}/UserData`, {
+    token,
+    method: 'POST',
+    body,
+  });
+}
+
 export function search(server, token, userId, term) {
   return getItems(server, token, userId, {
     searchTerm: term,
