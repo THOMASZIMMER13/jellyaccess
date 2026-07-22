@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
+import { useItemActions } from '../hooks/useItemActions';
 import { colors, spacing } from '../theme';
 
 const PAGE_SIZE = 60;
@@ -32,6 +33,9 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const loadingRef = useRef(false);
+  // Après un favori ou un téléchargement, on recharge pour que les statuts
+  // annoncés par VoiceOver restent justes.
+  const { actionsFor, hintFor } = useItemActions(() => setReloadKey((k) => k + 1));
 
   useLayoutEffect(() => {
     // Le nom du dossier parcouru sert d'en-tête, quel qu'il soit.
@@ -232,7 +236,14 @@ export default function LibraryItemsScreen({ route, navigation }) {
           </View>
         ) : null
       }
-      renderItem={({ item }) => <MediaCard item={item} onPress={() => openItem(item)} />}
+      renderItem={({ item }) => (
+        <MediaCard
+          item={item}
+          onPress={() => openItem(item)}
+          hint={hintFor(item)}
+          actions={actionsFor(item)}
+        />
+      )}
     />
   );
 }

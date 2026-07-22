@@ -1,0 +1,134 @@
+import { Alert, AccessibilityInfo } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { useAuth } from '../context/AuthContext';
+import { useDownloads } from '../context/DownloadContext';
+import * as api from '../api/jellyfin';
+
+/**
+ * Actions communes proposées dans le rotor VoiceOver pour un élément média.
+ * Centralisé ici pour que l'accueil, les bibliothèques et les listes
+ * d'épisodes offrent exactement les mêmes possibilités.
+ *
+ * ⚠️ Les `name` sont en français : VoiceOver annonce le `name` et ignore le
+ * `label` sur la nouvelle architecture iOS (react-native#53496).
+ *
+ * @param onChanged rappelé après une modification, pour rafraîchir la liste.
+ */
+export function useItemActions(onChanged) {
+  const { auth } = useAuth();
+  const { downloadItem, isDownloaded, removeDownload } = useDownloads();
+  const navigation = useNavigation();
+
+  const isPlayable = (item) => item.Type === 'Movie' || item.Type === 'Episode';
+
+  function hintFor(item) {
+    return isPlayable(item) ? 'Toucher deux fois pour lancer la lecture' : undefined;
+  }
+
+  function labelFor(item, verb) {
+    if (item.Type === 'Movie') return `${verb} le film`;
+    if (item.Type === 'Episode') return `${verb} l'épisode`;
+    return `${verb} cet élément`;
+  }
+
+  async function toggleFavorite(item) {
+    const next = !item.UserData?.IsFavorite;
+    AccessibilityInfo.announceForAccessibility(
+      next ? `${item.Name} ajouté aux favoris` : `${item.Name} retiré des favoris`
+    );
+    try {
+      await api.setFavorite(auth.server, auth.token, auth.userId, item.Id, next);
+      onChanged?.();
+    } catch (e) {
+      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+    }
+  }
+
+  async function togglePlayed(item) {
+    const next = !item.UserData?.Played;
+    AccessibilityInfo.announceForAccessibility(
+      next ? `${item.Name} marqué comme vu` : `${item.Name} marqué comme non vu`
+    );
+    try {
+      await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, next);
+      onChanged?.();
+    } catch (e) {
+      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+    }
+  }
+
+  function confirmDeleteDownload(item) {
+    Alert.alert('Supprimer le téléchargement', `Supprimer « ${item.Name} » du stockage local ?`, [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          await removeDownload(item.Id);
+          AccessibilityInfo.announceForAccessibility(`${item.Name} supprimé du stockage`);
+          onChanged?.();
+        },
+      },
+    ]);
+  }
+
+  async function startDownload(item) {
+    AccessibilityInfo.announceForAccessibility(`Téléchargement de ${item.Name} lancé`);
+    try {
+      await downloadItem(item);
+      AccessibilityInfo.announceForAccessibility(`${item.Name} téléchargé`);
+      onChanged?.();
+    } catch (e) {
+      AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name}`);
+    }
+  }
+
+  /**
+   * @param extra actions spécifiques à l'écran, ajoutées en tête.
+   */
+  function actionsFor(item, extra = []) {
+    const acts = [...extra];
+
+    if (isPlayable(item)) {
+      if (isDownloaded(item.Id)) {
+        acts.push({
+          name: labelFor(item, 'Supprimer') + ' téléchargé',
+          onPress: () => confirmDeleteDownload(item),
+        });
+      } else {
+        acts.push({
+          name: labelFor(item, 'Télécharger'),
+          onPress: () => startDownload(item),
+        });
+      }
+    }
+
+    acts.push({
+      name: item.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+      onPress: () => toggleFavorite(item),
+    });
+
+    acts.push({
+      name: item.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
+      onPress: () => togglePlayed(item),
+    });
+
+    // Remonter à la fiche : la série pour un épisode, le film lui-même sinon.
+    if (item.Type === 'Episode' && item.SeriesId) {
+      acts.push({
+        name: `Ouvrir la série ${item.SeriesName || ''}`.trim(),
+        onPress: () =>
+          navigation.navigate('Detail', { itemId: item.SeriesId, title: item.SeriesName }),
+      });
+    } else if (item.Type === 'Movie') {
+      acts.push({
+        name: 'Voir la fiche du film',
+        onPress: () => navigation.navigate('Detail', { itemId: item.Id, title: item.Name }),
+      });
+    }
+
+    return acts;
+  }
+
+  return { actionsFor, hintFor };
+}

@@ -15,6 +15,7 @@ import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
+import { useItemActions } from '../hooks/useItemActions';
 import { colors, spacing } from '../theme';
 
 // Trie les bibliothèques pour mettre « Audiodescriptions » en premier.
@@ -28,7 +29,7 @@ function orderViews(views) {
 
 export default function HomeScreen({ navigation }) {
   const { auth } = useAuth();
-  const { downloads, downloadItem, isDownloaded, removeDownload } = useDownloads();
+  const { downloads } = useDownloads();
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,6 +60,10 @@ export default function HomeScreen({ navigation }) {
     secs.push({ title: 'Bibliothèques', data: orderViews(views), kind: 'library' });
     setSections(secs);
   }, [auth]);
+
+  // Après un favori ou un téléchargement, on recharge l'accueil pour que les
+  // statuts annoncés par VoiceOver restent justes.
+  const { actionsFor, hintFor } = useItemActions(load);
 
   useFocusEffect(
     useCallback(() => {
@@ -133,90 +138,18 @@ export default function HomeScreen({ navigation }) {
     );
   }
 
-  async function toggleFavorite(item) {
-    const next = !item.UserData?.IsFavorite;
-    AccessibilityInfo.announceForAccessibility(
-      next ? `${item.Name} ajouté aux favoris` : `${item.Name} retiré des favoris`
-    );
-    try {
-      await api.setFavorite(auth.server, auth.token, auth.userId, item.Id, next);
-      load();
-    } catch (e) {
-      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
-    }
-  }
-
-  function confirmDeleteDownload(item) {
-    Alert.alert('Supprimer le téléchargement', `Supprimer « ${item.Name} » du stockage local ?`, [
-      { text: 'Annuler', style: 'cancel' },
-      {
-        text: 'Supprimer',
-        style: 'destructive',
-        onPress: async () => {
-          await removeDownload(item.Id);
-          AccessibilityInfo.announceForAccessibility(`${item.Name} supprimé du stockage`);
-        },
-      },
-    ]);
-  }
-
-  // Actions secondaires, proposées dans le rotor VoiceOver plutôt que sous
-  // forme de boutons visibles après chaque carte.
-  function actionsFor(item, kind) {
+  // Les actions communes viennent du code partagé ; on n'ajoute ici que
+  // celles propres à chaque section de l'accueil.
+  function sectionActions(item, kind) {
     if (kind === 'library') return undefined;
-
-    const acts = [];
-
+    const extra = [];
     if (kind === 'resume') {
-      acts.push({ name: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) });
+      extra.push({ name: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) });
     }
     if (kind === 'nextup') {
-      acts.push({ name: 'Marquer comme vu', onPress: () => confirmSkipNextUp(item) });
+      extra.push({ name: 'Marquer comme vu', onPress: () => confirmSkipNextUp(item) });
     }
-
-    // Téléchargement : l'action bascule selon que le fichier est déjà local.
-    if (item.Type === 'Episode' || item.Type === 'Movie') {
-      if (isDownloaded(item.Id)) {
-        acts.push({
-          name: item.Type === 'Movie' ? 'Supprimer le film téléchargé' : "Supprimer l'épisode téléchargé",
-          onPress: () => confirmDeleteDownload(item),
-        });
-      } else {
-        acts.push({
-          name: item.Type === 'Movie' ? 'Télécharger le film' : "Télécharger l'épisode",
-          onPress: async () => {
-            AccessibilityInfo.announceForAccessibility(`Téléchargement de ${item.Name} lancé`);
-            try {
-              await downloadItem(item);
-              AccessibilityInfo.announceForAccessibility(`${item.Name} téléchargé`);
-            } catch (e) {
-              AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name}`);
-            }
-          },
-        });
-      }
-    }
-
-    acts.push({
-      name: item.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
-      onPress: () => toggleFavorite(item),
-    });
-
-    // Remonter à la fiche : la série pour un épisode, le film lui-même sinon.
-    if (item.Type === 'Episode' && item.SeriesId) {
-      acts.push({
-        name: `Ouvrir la série ${item.SeriesName || ''}`.trim(),
-        onPress: () =>
-          navigation.navigate('Detail', { itemId: item.SeriesId, title: item.SeriesName }),
-      });
-    } else if (item.Type === 'Movie') {
-      acts.push({
-        name: 'Voir la fiche du film',
-        onPress: () => navigation.navigate('Detail', { itemId: item.Id, title: item.Name }),
-      });
-    }
-
-    return acts;
+    return actionsFor(item, extra);
   }
 
   function openItem(item, kind) {
@@ -263,12 +196,8 @@ export default function HomeScreen({ navigation }) {
         <MediaCard
           item={item}
           onPress={() => openItem(item, section.kind)}
-          hint={
-            item.Type === 'Episode' || item.Type === 'Movie'
-              ? 'Toucher deux fois pour lancer la lecture'
-              : undefined
-          }
-          actions={actionsFor(item, section.kind)}
+          hint={hintFor(item)}
+          actions={sectionActions(item, section.kind)}
         />
       )}
       stickySectionHeadersEnabled={false}
