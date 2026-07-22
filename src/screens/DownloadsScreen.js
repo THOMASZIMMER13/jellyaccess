@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, FlatList, Pressable, StyleSheet, Alert } from 'react-native';
+import { View, Text, FlatList, StyleSheet, Alert } from 'react-native';
 import { useDownloads } from '../context/DownloadContext';
 import { useAuth } from '../context/AuthContext';
 import MediaCard from '../components/MediaCard';
@@ -39,26 +39,22 @@ export default function DownloadsScreen({ navigation }) {
         <Text style={styles.empty}>Aucun téléchargement. Ouvre un film ou une série pour télécharger.</Text>
       }
       renderItem={({ item: entry }) => (
-        <View>
-          <MediaCard
-            item={entry.item}
-            subtitleOverride={
-              entry.item.Type === 'Episode' && entry.item.SeriesName
-                ? `${entry.item.SeriesName} · ${formatBytes(entry.sizeBytes)}`
-                : formatBytes(entry.sizeBytes)
-            }
-            onPress={() => navigation.navigate('Player', { itemId: entry.item.Id })}
-          />
-          <Pressable
-            style={styles.removeBtn}
-            onPress={() => confirmRemove(entry)}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel={`Supprimer ${entry.item.Name} du stockage local`}
-          >
-            <Text style={styles.removeText} accessible={false}>Supprimer</Text>
-          </Pressable>
-        </View>
+        <MediaCard
+          item={entry.item}
+          subtitleOverride={
+            entry.item.Type === 'Episode' && entry.item.SeriesName
+              ? `${entry.item.SeriesName} · ${formatBytes(entry.sizeBytes)}`
+              : formatBytes(entry.sizeBytes)
+          }
+          onPress={() => navigation.navigate('Player', { itemId: entry.item.Id })}
+          actions={[
+            {
+              name: 'deleteDownload',
+              label: 'Supprimer le téléchargement',
+              onPress: () => confirmRemove(entry),
+            },
+          ]}
+        />
       )}
     />
   );
@@ -70,12 +66,4 @@ const styles = StyleSheet.create({
   header: { color: colors.text, fontSize: 28, fontWeight: '800' },
   storage: { color: colors.textDim, fontSize: 15, marginTop: spacing.xs, marginBottom: spacing.lg },
   empty: { color: colors.textDim, textAlign: 'center', marginTop: spacing.xl, fontSize: 16, lineHeight: 24 },
-  removeBtn: {
-    alignSelf: 'flex-start',
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    marginTop: 2,
-    marginBottom: spacing.md,
-  },
-  removeText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
 });

@@ -297,62 +297,36 @@ export default function DetailScreen({ route, navigation }) {
             if (prog !== undefined) {
               badge = prog >= 0 ? `Téléchargement ${Math.round(prog * 100)}%` : 'Téléchargement en cours…';
             }
+            // Actions dans le rotor : une carte par épisode au lieu de quatre
+            // éléments à balayer.
+            const epActions = [
+              {
+                name: 'togglePlayed',
+                label: ep.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
+                onPress: () => toggleEpisode(ep, 'Played'),
+              },
+              {
+                name: 'toggleFavorite',
+                label: ep.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+                onPress: () => toggleEpisode(ep, 'Favorite'),
+              },
+            ];
+            if (!dl && prog === undefined) {
+              epActions.push({
+                name: 'download',
+                label: 'Télécharger cet épisode',
+                onPress: () => downloadItem(ep),
+              });
+            }
             return (
-              <View key={ep.Id}>
-                <MediaCard
-                  item={ep}
-                  subtitleOverride={`Épisode ${ep.IndexNumber ?? '?'}`}
-                  badge={badge}
-                  onPress={() => navigation.navigate('Player', { itemId: ep.Id })}
-                />
-                <View style={styles.epActions}>
-                  <Pressable
-                    style={styles.epAction}
-                    onPress={() => toggleEpisode(ep, 'Played')}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      ep.UserData?.Played
-                        ? `Marquer l'épisode ${ep.IndexNumber ?? ''} comme non vu`
-                        : `Marquer l'épisode ${ep.IndexNumber ?? ''} comme vu`
-                    }
-                    accessibilityState={{ selected: !!ep.UserData?.Played }}
-                  >
-                    <Text style={styles.epActionText} accessible={false}>
-                      {ep.UserData?.Played ? 'Vu' : 'Marquer vu'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={styles.epAction}
-                    onPress={() => toggleEpisode(ep, 'Favorite')}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      ep.UserData?.IsFavorite
-                        ? `Retirer l'épisode ${ep.IndexNumber ?? ''} des favoris`
-                        : `Ajouter l'épisode ${ep.IndexNumber ?? ''} aux favoris`
-                    }
-                    accessibilityState={{ selected: !!ep.UserData?.IsFavorite }}
-                  >
-                    <Text style={styles.epActionText} accessible={false}>
-                      {ep.UserData?.IsFavorite ? 'Favori' : 'Favori ?'}
-                    </Text>
-                  </Pressable>
-                  {!dl && prog === undefined ? (
-                    <Pressable
-                      style={styles.epAction}
-                      onPress={() => downloadItem(ep)}
-                      accessible={true}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Télécharger l'épisode ${ep.IndexNumber ?? ''}`}
-                    >
-                      <Text style={styles.epActionText} accessible={false}>
-                        Télécharger
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
+              <MediaCard
+                key={ep.Id}
+                item={ep}
+                subtitleOverride={`Épisode ${ep.IndexNumber ?? '?'}`}
+                badge={badge}
+                onPress={() => navigation.navigate('Player', { itemId: ep.Id })}
+                actions={epActions}
+              />
             );
           })}
         </>
@@ -422,16 +396,4 @@ const styles = StyleSheet.create({
   statusBtnActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   statusText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   statusTextActive: { color: colors.bg },
-  epActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  epAction: {
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceAlt,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  epActionText: { color: colors.accent, fontSize: 14, fontWeight: '600' },
 });

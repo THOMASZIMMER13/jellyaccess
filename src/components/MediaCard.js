@@ -5,7 +5,12 @@ import { imageUrl } from '../api/jellyfin';
 import { useAuth } from '../context/AuthContext';
 
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, label VoiceOver riche.
-export default function MediaCard({ item, onPress, subtitleOverride, badge }) {
+/**
+ * `actions` : actions secondaires proposées dans le rotor VoiceOver
+ * (`[{ name, label, onPress }]`). Elles évitent d'ajouter des boutons visibles
+ * après chaque carte, ce qui alourdirait la navigation au balayage.
+ */
+export default function MediaCard({ item, onPress, subtitleOverride, badge, actions }) {
   const { auth } = useAuth();
   const [imgFailed, setImgFailed] = useState(false);
   const tag = item.ImageTags?.Primary;
@@ -52,8 +57,17 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge }) {
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}
-      accessibilityHint="Toucher deux fois pour ouvrir"
+      accessibilityHint={
+        actions?.length
+          ? 'Toucher deux fois pour ouvrir. Actions disponibles dans le rotor.'
+          : 'Toucher deux fois pour ouvrir'
+      }
       accessibilityState={{ selected: favorite }}
+      accessibilityActions={actions?.map((a) => ({ name: a.name, label: a.label }))}
+      onAccessibilityAction={(e) => {
+        const found = actions?.find((a) => a.name === e.nativeEvent.actionName);
+        if (found) found.onPress();
+      }}
     >
       <View style={styles.thumbWrap} accessible={false}>
         {/* Le placeholder reste dessous : il tient lieu d'image le temps du

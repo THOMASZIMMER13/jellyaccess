@@ -6,7 +6,6 @@ import {
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
-  Pressable,
   Alert,
   AccessibilityInfo,
 } from 'react-native';
@@ -134,6 +133,22 @@ export default function HomeScreen({ navigation }) {
     );
   }
 
+  // Actions secondaires, proposées dans le rotor VoiceOver plutôt que sous
+  // forme de boutons visibles après chaque carte.
+  function actionsFor(item, kind) {
+    if (kind === 'resume') {
+      return [
+        { name: 'removeResume', label: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) },
+      ];
+    }
+    if (kind === 'nextup') {
+      return [
+        { name: 'markPlayed', label: 'Marquer comme vu', onPress: () => confirmSkipNextUp(item) },
+      ];
+    }
+    return undefined;
+  }
+
   function openItem(item, kind) {
     if (kind === 'library') {
       navigation.navigate('LibraryItems', { parentId: item.Id, title: item.Name });
@@ -175,36 +190,11 @@ export default function HomeScreen({ navigation }) {
         </Text>
       )}
       renderItem={({ item, section }) => (
-        <View>
-          <MediaCard item={item} onPress={() => openItem(item, section.kind)} />
-          {section.kind === 'resume' ? (
-            <Pressable
-              style={styles.secondaryAction}
-              onPress={() => confirmRemoveResume(item)}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel={`Retirer ${item.Name} de la liste Reprendre la lecture`}
-              accessibilityHint="La progression sera effacée"
-            >
-              <Text style={styles.secondaryActionText} accessible={false}>
-                Retirer de la liste
-              </Text>
-            </Pressable>
-          ) : null}
-          {section.kind === 'nextup' ? (
-            <Pressable
-              style={styles.secondaryAction}
-              onPress={() => confirmSkipNextUp(item)}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel={`Marquer ${item.Name} comme vu et le retirer d'Épisode suivant`}
-            >
-              <Text style={styles.secondaryActionText} accessible={false}>
-                Marquer comme vu
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <MediaCard
+          item={item}
+          onPress={() => openItem(item, section.kind)}
+          actions={actionsFor(item, section.kind)}
+        />
       )}
       stickySectionHeadersEnabled={false}
     />
@@ -223,18 +213,4 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     marginBottom: spacing.sm,
   },
-  secondaryAction: {
-    alignSelf: 'flex-start',
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    marginTop: 2,
-    marginBottom: spacing.sm,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceAlt,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  secondaryActionText: { color: colors.textDim, fontSize: 14, fontWeight: '600' },
 });
