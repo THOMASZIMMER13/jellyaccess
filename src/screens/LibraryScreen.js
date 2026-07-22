@@ -4,6 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
+import ErrorView from '../components/ErrorView';
 import { colors, spacing } from '../theme';
 
 function orderViews(views) {
@@ -18,28 +19,38 @@ export default function LibraryScreen({ navigation }) {
   const { auth } = useAuth();
   const [views, setViews] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
       let alive = true;
       setLoading(true);
+      setError(null);
       api
         .getViews(auth.server, auth.token, auth.userId)
         .then((v) => alive && setViews(orderViews(v)))
-        .catch(() => {})
+        .catch((e) => alive && setError(e.message || 'Serveur injoignable.'))
         .finally(() => alive && setLoading(false));
       return () => {
         alive = false;
       };
-    }, [auth])
+    }, [auth, reloadKey])
   );
 
   if (loading) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
+        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+          Chargement des bibliothèques…
+        </Text>
       </View>
     );
+  }
+
+  if (error) {
+    return <ErrorView message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
   }
 
   return (
@@ -68,4 +79,5 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   header: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: spacing.md },
+  loadingText: { color: colors.textDim, marginTop: spacing.md, fontSize: 15 },
 });

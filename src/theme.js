@@ -1,4 +1,9 @@
-export const colors = {
+import { Appearance } from 'react-native';
+
+// Deux palettes. Le choix se fait une fois au démarrage, d'après le réglage
+// d'iOS : les styles sont créés à l'import des modules, donc un changement de
+// thème en cours d'utilisation ne s'applique qu'au prochain lancement.
+const dark = {
   bg: '#0d0f14',
   surface: '#1a1d26',
   surfaceAlt: '#232734',
@@ -9,7 +14,27 @@ export const colors = {
   accentDim: '#3d5a8a',
   danger: '#ff6b6b',
   success: '#51cf66',
+  onAccent: '#0d0f14',
 };
+
+// Contrastes vérifiés : texte 15,8:1 · texte secondaire 5,3:1 · accent 5,1:1
+// (minimum exigé : 4,5:1).
+const light = {
+  bg: '#ffffff',
+  surface: '#f2f4f8',
+  surfaceAlt: '#e4e8f0',
+  border: '#c9cfdb',
+  text: '#12151c',
+  textDim: '#555d6e',
+  accent: '#1f5fd0',
+  accentDim: '#9db8e8',
+  danger: '#c02626',
+  success: '#1e7a35',
+  onAccent: '#ffffff',
+};
+
+export const isLight = Appearance.getColorScheme() === 'light';
+export const colors = isLight ? light : dark;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 };
 

@@ -18,22 +18,29 @@ export default function SearchScreen({ navigation }) {
   const [term, setTerm] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const debounce = useRef(null);
 
   function onChange(text) {
     setTerm(text);
     clearTimeout(debounce.current);
+    setError(null);
     if (text.trim().length < 2) {
       setResults([]);
       return;
     }
     debounce.current = setTimeout(async () => {
       setLoading(true);
+      AccessibilityInfo.announceForAccessibility('Recherche en cours');
       try {
         const r = await api.search(auth.server, auth.token, auth.userId, text.trim());
         setResults(r);
-        AccessibilityInfo.announceForAccessibility(`${r.length} résultats`);
+        AccessibilityInfo.announceForAccessibility(
+          r.length === 0 ? 'Aucun résultat' : `${r.length} résultat${r.length > 1 ? 's' : ''}`
+        );
       } catch (e) {
+        setResults([]);
+        setError(e.message || 'Recherche impossible.');
       } finally {
         setLoading(false);
       }
@@ -70,7 +77,11 @@ export default function SearchScreen({ navigation }) {
         keyExtractor={(item) => item.Id}
         renderItem={({ item }) => <MediaCard item={item} onPress={() => openItem(item)} />}
         ListEmptyComponent={
-          !loading && term.length >= 2 ? (
+          error ? (
+            <Text style={styles.error} accessibilityLiveRegion="assertive">
+              {error}
+            </Text>
+          ) : !loading && term.trim().length >= 2 ? (
             <Text style={styles.empty}>Aucun résultat.</Text>
           ) : null
         }
@@ -94,4 +105,11 @@ const styles = StyleSheet.create({
   },
   content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
   empty: { color: colors.textDim, textAlign: 'center', marginTop: spacing.xl, fontSize: 16 },
+  error: {
+    color: colors.danger,
+    textAlign: 'center',
+    marginTop: spacing.xl,
+    fontSize: 16,
+    lineHeight: 22,
+  },
 });

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as api from '../api/jellyfin';
@@ -21,7 +21,8 @@ export function DownloadProvider({ children }) {
   const { auth } = useAuth();
   // downloads : { [itemId]: { item, localUri, sizeBytes, status } }
   const [downloads, setDownloads] = useState({});
-  const [active, setActive] = useState({}); // { [itemId]: progress 0..1 }
+  const [active, setActive] = useState({}); // { [itemId]: progress 0..1, -1 = indéterminé }
+  const activeRef = useRef(new Set()); // garde synchrone contre les doublons
 
   useEffect(() => {
     ensureDir();
@@ -38,6 +39,9 @@ export function DownloadProvider({ children }) {
   async function downloadItem(item) {
     if (!auth) throw new Error('Non connecté');
     if (downloads[item.Id]?.status === 'done') return;
+    // Garde anti-double-lancement : un second appui ne relance pas le transfert.
+    if (activeRef.current.has(item.Id)) return;
+    activeRef.current.add(item.Id);
     await ensureDir();
 
     // Conteneur du fichier d'origine : s'il n'est pas lisible par iOS (ex. MKV),
@@ -86,6 +90,7 @@ export function DownloadProvider({ children }) {
       };
       persist(next);
     } finally {
+      activeRef.current.delete(item.Id);
       setActive((a) => {
         const c = { ...a };
         delete c[item.Id];
@@ -94,15 +99,20 @@ export function DownloadProvider({ children }) {
     }
   }
 
-  // Télécharger une liste (saison ou série entière), en série pour ne pas saturer le réseau.
+  // Télécharger une liste (saison ou série entière), en série pour ne pas saturer
+  // le réseau. Renvoie un compte-rendu : un échec silencieux serait invisible.
   async function downloadMany(items) {
+    let ok = 0;
+    const failed = [];
     for (const it of items) {
       try {
         await downloadItem(it);
+        ok++;
       } catch (e) {
-        // On continue même si un épisode échoue.
+        failed.push(it.Name || 'un épisode');
       }
     }
+    return { total: items.length, ok, failed };
   }
 
   async function removeDownload(itemId) {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, Pressable, Image, StyleSheet } from 'react-native';
 import { colors, spacing, formatDuration } from '../theme';
 import { imageUrl } from '../api/jellyfin';
@@ -7,14 +7,21 @@ import { useAuth } from '../context/AuthContext';
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, label VoiceOver riche.
 export default function MediaCard({ item, onPress, subtitleOverride, badge }) {
   const { auth } = useAuth();
+  const [imgFailed, setImgFailed] = useState(false);
   const tag = item.ImageTags?.Primary;
-  const uri = auth ? imageUrl(auth.server, item.Id, tag) : null;
+  const uri = auth && tag && !imgFailed ? imageUrl(auth.server, item.Id, tag) : null;
 
   const typeLabel =
     item.Type === 'Series' ? 'Série' :
     item.Type === 'Movie' ? 'Film' :
     item.Type === 'Episode' ? 'Épisode' :
     item.Type === 'Season' ? 'Saison' : '';
+
+  const played = !!item.UserData?.Played;
+  const favorite = !!item.UserData?.IsFavorite;
+  // Progression en cours : utile à entendre pour savoir où on en est.
+  const pct = item.UserData?.PlayedPercentage;
+  const inProgress = !played && typeof pct === 'number' && pct > 0;
 
   const parts = [];
   if (typeLabel) parts.push(typeLabel);
@@ -23,12 +30,20 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge }) {
   if (subtitleOverride) parts.push(subtitleOverride);
   const duration = formatDuration(item.RunTimeTicks);
   if (duration) parts.push(duration);
+  // Statuts annoncés : sans eux, impossible de savoir ce qu'on a déjà regardé.
+  if (played) parts.push('vu');
+  else if (inProgress) parts.push(`commencé, ${Math.round(pct)} pour cent`);
+  if (favorite) parts.push('favori');
   if (badge) parts.push(badge);
   const a11yLabel = parts.join(', ');
 
   const visualSubtitle =
     subtitleOverride ||
     (item.Type === 'Episode' && item.SeriesName ? item.SeriesName : typeLabel);
+
+  const marks = [played ? 'Vu' : inProgress ? `${Math.round(pct)} %` : null, favorite ? 'Favori' : null]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <Pressable
@@ -38,14 +53,23 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge }) {
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}
       accessibilityHint="Toucher deux fois pour ouvrir"
+      accessibilityState={{ selected: favorite }}
     >
-      {uri ? (
-        <Image source={{ uri }} style={styles.thumb} accessible={false} />
-      ) : (
-        <View style={[styles.thumb, styles.thumbEmpty]} accessible={false}>
-          <Text style={styles.thumbEmptyText}>{item.Name?.[0] || '?'}</Text>
+      <View style={styles.thumbWrap} accessible={false}>
+        {/* Le placeholder reste dessous : il tient lieu d'image le temps du
+            chargement, et définitivement si celui-ci échoue. */}
+        <View style={[styles.thumb, styles.thumbEmpty]}>
+          <Text style={styles.thumbEmptyText}>{item.Name?.[0]?.toUpperCase() || '?'}</Text>
         </View>
-      )}
+        {uri ? (
+          <Image
+            source={{ uri }}
+            style={[styles.thumb, styles.thumbOverlay]}
+            accessible={false}
+            onError={() => setImgFailed(true)}
+          />
+        ) : null}
+      </View>
       <View style={styles.body}>
         <Text style={styles.name} numberOfLines={2}>
           {item.Name}
@@ -55,6 +79,7 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge }) {
             {visualSubtitle}
           </Text>
         ) : null}
+        {marks ? <Text style={styles.marks}>{marks}</Text> : null}
         {badge ? <Text style={styles.badge}>{badge}</Text> : null}
       </View>
     </Pressable>
@@ -71,11 +96,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   pressed: { backgroundColor: colors.surfaceAlt },
+  thumbWrap: { width: 64, height: 90 },
   thumb: { width: 64, height: 90, borderRadius: 8, backgroundColor: colors.surfaceAlt },
+  thumbOverlay: { position: 'absolute', top: 0, left: 0 },
   thumbEmpty: { alignItems: 'center', justifyContent: 'center' },
   thumbEmptyText: { color: colors.textDim, fontSize: 28, fontWeight: '700' },
   body: { flex: 1, marginLeft: spacing.md },
   name: { color: colors.text, fontSize: 17, fontWeight: '600' },
   subtitle: { color: colors.textDim, fontSize: 14, marginTop: 2 },
+  marks: { color: colors.accent, fontSize: 13, marginTop: 3, fontWeight: '600' },
   badge: { color: colors.success, fontSize: 13, marginTop: 4, fontWeight: '600' },
 });

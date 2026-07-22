@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   AccessibilityInfo,
+  Alert,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
@@ -130,6 +131,41 @@ export default function DetailScreen({ route, navigation }) {
     );
   }
 
+  // Bascule vu/favori pour un épisode de la liste (mise à jour immédiate à
+  // l'écran, annulée si le serveur refuse).
+  async function toggleEpisode(ep, field) {
+    const isPlayed = field === 'Played';
+    const next = !(isPlayed ? ep.UserData?.Played : ep.UserData?.IsFavorite);
+    const patch = (v) =>
+      setEpisodes((prev) =>
+        prev.map((e) =>
+          e.Id === ep.Id
+            ? { ...e, UserData: { ...e.UserData, [isPlayed ? 'Played' : 'IsFavorite']: v } }
+            : e
+        )
+      );
+    patch(next);
+    AccessibilityInfo.announceForAccessibility(
+      isPlayed
+        ? next
+          ? `${ep.Name} marqué vu`
+          : `${ep.Name} marqué non vu`
+        : next
+          ? `${ep.Name} ajouté aux favoris`
+          : `${ep.Name} retiré des favoris`
+    );
+    try {
+      if (isPlayed) {
+        await api.setPlayed(auth.server, auth.token, auth.userId, ep.Id, next);
+      } else {
+        await api.setFavorite(auth.server, auth.token, auth.userId, ep.Id, next);
+      }
+    } catch (e) {
+      patch(!next);
+      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+    }
+  }
+
   async function pickSeason(season) {
     setSelectedSeason(season);
     setEpisodes([]);
@@ -138,19 +174,45 @@ export default function DetailScreen({ route, navigation }) {
     AccessibilityInfo.announceForAccessibility(`${season.Name}, ${eps.length} épisodes`);
   }
 
+  // Un compte-rendu est annoncé à la fin : sans lui, un épisode manquant
+  // passerait totalement inaperçu.
+  function announceReport(label, total, ok, failed) {
+    if (failed === 0) {
+      AccessibilityInfo.announceForAccessibility(`${label} : ${ok} sur ${total} téléchargés`);
+    } else {
+      AccessibilityInfo.announceForAccessibility(
+        `${label} : ${ok} sur ${total} téléchargés, ${failed} échec${failed > 1 ? 's' : ''}`
+      );
+      Alert.alert(
+        'Téléchargement incomplet',
+        `${ok} élément${ok > 1 ? 's' : ''} sur ${total} téléchargé${ok > 1 ? 's' : ''}. ${failed} échec${failed > 1 ? 's' : ''}. Tu peux relancer le téléchargement des éléments manquants.`
+      );
+    }
+  }
+
   async function downloadSeason() {
     AccessibilityInfo.announceForAccessibility(`Téléchargement de ${selectedSeason.Name} lancé`);
-    await downloadMany(episodes);
-    AccessibilityInfo.announceForAccessibility(`${selectedSeason.Name} téléchargée`);
+    const r = await downloadMany(episodes);
+    announceReport(selectedSeason.Name, r.total, r.ok, r.failed.length);
   }
 
   async function downloadSeries() {
     AccessibilityInfo.announceForAccessibility('Téléchargement de la série entière lancé');
+    let total = 0;
+    let ok = 0;
+    let failed = 0;
     for (const s of seasons) {
-      const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, s.Id);
-      await downloadMany(eps);
+      try {
+        const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, s.Id);
+        const r = await downloadMany(eps);
+        total += r.total;
+        ok += r.ok;
+        failed += r.failed.length;
+      } catch (e) {
+        AccessibilityInfo.announceForAccessibility(`${s.Name} n'a pas pu être lue`);
+      }
     }
-    AccessibilityInfo.announceForAccessibility('Série entière téléchargée');
+    announceReport('Série entière', total, ok, failed);
   }
 
   if (loading || !item) {
@@ -243,13 +305,53 @@ export default function DetailScreen({ route, navigation }) {
                   badge={badge}
                   onPress={() => navigation.navigate('Player', { itemId: ep.Id })}
                 />
-                {!dl && prog === undefined ? (
-                  <DownloadButton
-                    label={`Télécharger l'épisode ${ep.IndexNumber ?? ''}`}
-                    onPress={() => downloadItem(ep)}
-                    small
-                  />
-                ) : null}
+                <View style={styles.epActions}>
+                  <Pressable
+                    style={styles.epAction}
+                    onPress={() => toggleEpisode(ep, 'Played')}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      ep.UserData?.Played
+                        ? `Marquer l'épisode ${ep.IndexNumber ?? ''} comme non vu`
+                        : `Marquer l'épisode ${ep.IndexNumber ?? ''} comme vu`
+                    }
+                    accessibilityState={{ selected: !!ep.UserData?.Played }}
+                  >
+                    <Text style={styles.epActionText} accessible={false}>
+                      {ep.UserData?.Played ? 'Vu' : 'Marquer vu'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.epAction}
+                    onPress={() => toggleEpisode(ep, 'Favorite')}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      ep.UserData?.IsFavorite
+                        ? `Retirer l'épisode ${ep.IndexNumber ?? ''} des favoris`
+                        : `Ajouter l'épisode ${ep.IndexNumber ?? ''} aux favoris`
+                    }
+                    accessibilityState={{ selected: !!ep.UserData?.IsFavorite }}
+                  >
+                    <Text style={styles.epActionText} accessible={false}>
+                      {ep.UserData?.IsFavorite ? 'Favori' : 'Favori ?'}
+                    </Text>
+                  </Pressable>
+                  {!dl && prog === undefined ? (
+                    <Pressable
+                      style={styles.epAction}
+                      onPress={() => downloadItem(ep)}
+                      accessible={true}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Télécharger l'épisode ${ep.IndexNumber ?? ''}`}
+                    >
+                      <Text style={styles.epActionText} accessible={false}>
+                        Télécharger
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
             );
           })}
@@ -320,4 +422,16 @@ const styles = StyleSheet.create({
   statusBtnActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   statusText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   statusTextActive: { color: colors.bg },
+  epActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  epAction: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  epActionText: { color: colors.accent, fontSize: 14, fontWeight: '600' },
 });

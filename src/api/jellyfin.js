@@ -4,6 +4,20 @@ const CLIENT = 'JellyAccess';
 const DEVICE = 'iPhone';
 const VERSION = '1.0.0';
 
+// L'API prévient l'app quand le serveur rejette le jeton (401), pour qu'elle
+// puisse ramener l'utilisateur à l'écran de connexion.
+let unauthorizedHandler = null;
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
+function notifyUnauthorized() {
+  if (unauthorizedHandler) {
+    try {
+      unauthorizedHandler();
+    } catch (e) {}
+  }
+}
+
 function authHeader(token) {
   // Jellyfin attend un en-tête d'autorisation formaté, avec le token si connecté.
   let h = `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="jellyaccess-ios", Version="${VERSION}"`;
@@ -40,7 +54,17 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
   }
   clearTimeout(timer);
   if (!res.ok) {
-    if (res.status === 401) throw new Error('Identifiant ou mot de passe incorrect (401).');
+    if (res.status === 401) {
+      // Sur une requête authentifiée, un 401 signifie que la session a expiré.
+      // Sur la connexion elle-même, ce sont les identifiants qui sont faux.
+      if (token) {
+        const err = new Error('Session expirée : reconnecte-toi.');
+        err.sessionExpired = true;
+        notifyUnauthorized();
+        throw err;
+      }
+      throw new Error('Identifiant ou mot de passe incorrect (401).');
+    }
     throw new Error(`Serveur a répondu ${res.status} ${res.statusText || ''}.`.trim());
   }
   const text = await res.text();
@@ -77,6 +101,19 @@ export function getResume(server, token, userId) {
 export function getNextUp(server, token, userId) {
   const q = new URLSearchParams({ UserId: userId, Limit: 20 }).toString();
   return request(server, `/Shows/NextUp?${q}`, { token }).then((r) => r.Items || []);
+}
+
+// Éléments marqués comme favoris.
+export function getFavorites(server, token, userId) {
+  return getItems(server, token, userId, {
+    Filters: 'IsFavorite',
+    Recursive: 'true',
+    IncludeItemTypes: 'Movie,Series,Episode',
+    SortBy: 'SortName',
+    SortOrder: 'Ascending',
+    Fields: 'PrimaryImageAspectRatio',
+    Limit: 100,
+  });
 }
 
 export function getSeasons(server, token, userId, seriesId) {

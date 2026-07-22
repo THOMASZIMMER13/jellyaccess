@@ -13,6 +13,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
+import ErrorView from '../components/ErrorView';
 import { colors, spacing } from '../theme';
 
 export default function LibraryItemsScreen({ route, navigation }) {
@@ -22,6 +23,8 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
   const [adOnly, setAdOnly] = useState(false);
+  const [error, setError] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: title || 'Bibliothèque' });
@@ -31,6 +34,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
     useCallback(() => {
       let alive = true;
       setLoading(true);
+      setError(null);
       api
         .getItems(auth.server, auth.token, auth.userId, {
           ParentId: parentId,
@@ -40,12 +44,12 @@ export default function LibraryItemsScreen({ route, navigation }) {
           Fields: 'PrimaryImageAspectRatio,MediaStreams',
         })
         .then((r) => alive && setItems(r))
-        .catch(() => {})
+        .catch((e) => alive && setError(e.message || 'Serveur injoignable.'))
         .finally(() => alive && setLoading(false));
       return () => {
         alive = false;
       };
-    }, [auth, parentId])
+    }, [auth, parentId, reloadKey])
   );
 
   function openItem(item) {
@@ -80,8 +84,15 @@ export default function LibraryItemsScreen({ route, navigation }) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
+        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+          Chargement…
+        </Text>
       </View>
     );
+  }
+
+  if (error) {
+    return <ErrorView message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
   }
 
   return (
@@ -153,4 +164,5 @@ const styles = StyleSheet.create({
   adBtnText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   adBtnTextActive: { color: colors.bg },
   count: { color: colors.textDim, fontSize: 14, marginTop: spacing.sm, marginBottom: spacing.sm },
+  loadingText: { color: colors.textDim, marginTop: spacing.md, fontSize: 15 },
 });

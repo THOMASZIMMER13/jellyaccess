@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -19,7 +19,8 @@ import SearchScreen from './src/screens/SearchScreen';
 import DownloadsScreen from './src/screens/DownloadsScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
-import { colors } from './src/theme';
+import * as api from './src/api/jellyfin';
+import { colors, isLight } from './src/theme';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -125,7 +126,15 @@ function Tabs() {
 }
 
 function Root() {
-  const { auth, loading } = useAuth();
+  const { auth, loading, handleExpiredSession } = useAuth();
+
+  // Un 401 sur une requête authentifiée signifie que le jeton n'est plus
+  // valable : on déconnecte proprement au lieu d'échouer en silence.
+  useEffect(() => {
+    api.setUnauthorizedHandler(() => handleExpiredSession());
+    return () => api.setUnauthorizedHandler(null);
+  }, [handleExpiredSession]);
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -143,7 +152,7 @@ export default function App() {
         <SettingsProvider>
           <DownloadProvider>
             <NavigationContainer theme={navTheme}>
-              <StatusBar style="light" />
+              <StatusBar style={isLight ? 'dark' : 'light'} />
               <Root />
             </NavigationContainer>
           </DownloadProvider>

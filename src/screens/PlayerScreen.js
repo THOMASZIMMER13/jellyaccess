@@ -45,6 +45,9 @@ export default function PlayerScreen({ route, navigation }) {
   const [showSpeeds, setShowSpeeds] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [segments, setSegments] = useState([]);
+  // Le minuteur ne vaut que pour cette lecture : s'il était enregistré dans les
+  // réglages, il couperait toutes les lectures suivantes sans prévenir.
+  const [sleepMinutes, setSleepMinutes] = useState(0);
   const sleepTimerRef = useRef(null);
   const progressReportRef = useRef(null);
   const playSessionRef = useRef(null);
@@ -182,16 +185,16 @@ export default function PlayerScreen({ route, navigation }) {
 
   // Timer de sommeil.
   useEffect(() => {
-    if (settings.sleepTimerMinutes > 0 && ready) {
+    if (sleepMinutes > 0 && ready) {
       sleepTimerRef.current = setTimeout(() => {
         try {
           player.pause();
         } catch (e) {}
         AccessibilityInfo.announceForAccessibility('Minuteur de sommeil : lecture en pause');
-      }, settings.sleepTimerMinutes * 60000);
+      }, sleepMinutes * 60000);
       return () => clearTimeout(sleepTimerRef.current);
     }
-  }, [settings.sleepTimerMinutes, ready]);
+  }, [sleepMinutes, ready]);
 
   // Fin de lecture → épisode suivant automatique.
   const { currentTime } = useEvent(player, 'timeUpdate', { currentTime: 0, currentLiveTimestamp: 0, currentOffsetFromLive: 0, bufferedPosition: 0 });
@@ -273,9 +276,11 @@ export default function PlayerScreen({ route, navigation }) {
   }
 
   function startSleepTimer(minutes) {
-    update({ sleepTimerMinutes: minutes });
+    setSleepMinutes(minutes);
     AccessibilityInfo.announceForAccessibility(
-      minutes > 0 ? `Minuteur réglé sur ${minutes} minutes` : 'Minuteur désactivé'
+      minutes > 0
+        ? `Minuteur réglé sur ${minutes} minutes, pour cette lecture uniquement`
+        : 'Minuteur désactivé'
     );
   }
 
@@ -422,12 +427,12 @@ export default function PlayerScreen({ route, navigation }) {
         {[0, 15, 30, 45, 60].map((m) => (
           <Pressable
             key={m}
-            style={[styles.speedChip, settings.sleepTimerMinutes === m && styles.speedChipActive]}
+            style={[styles.speedChip, sleepMinutes === m && styles.speedChipActive]}
             onPress={() => startSleepTimer(m)}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={m === 0 ? 'Minuteur désactivé' : `Minuteur ${m} minutes`}
-            accessibilityState={{ selected: settings.sleepTimerMinutes === m }}
+            accessibilityState={{ selected: sleepMinutes === m }}
           >
             <Text style={styles.speedChipText} accessible={false}>{m === 0 ? 'Off' : `${m}min`}</Text>
           </Pressable>

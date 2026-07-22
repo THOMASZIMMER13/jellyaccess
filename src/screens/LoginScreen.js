@@ -13,7 +13,17 @@ import { useAuth } from '../context/AuthContext';
 import { colors, spacing } from '../theme';
 
 export default function LoginScreen() {
-  const { login } = useAuth();
+  const { login, sessionExpired, setSessionExpired } = useAuth();
+
+  // Si on arrive ici parce que le jeton a expiré, il faut le dire : sinon le
+  // retour brutal à l'écran de connexion est incompréhensible.
+  React.useEffect(() => {
+    if (sessionExpired) {
+      AccessibilityInfo.announceForAccessibility(
+        'Session expirée, reconnecte-toi à ton serveur Jellyfin'
+      );
+    }
+  }, [sessionExpired]);
   const [server, setServer] = useState('https://jellyfin.example.com');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -41,6 +51,12 @@ export default function LoginScreen() {
         JellyAccess
       </Text>
       <Text style={styles.subtitle}>Connexion à ton serveur Jellyfin</Text>
+
+      {sessionExpired ? (
+        <Text style={styles.expired} accessibilityLiveRegion="assertive">
+          Ta session a expiré. Saisis à nouveau ton mot de passe.
+        </Text>
+      ) : null}
 
       <Text style={styles.label} nativeID="lbl-server">
         Adresse du serveur
@@ -112,6 +128,13 @@ const styles = StyleSheet.create({
   container: { padding: spacing.lg, paddingTop: spacing.xl * 2, backgroundColor: colors.bg, flexGrow: 1 },
   title: { fontSize: 36, fontWeight: '800', color: colors.text, marginBottom: spacing.xs },
   subtitle: { fontSize: 17, color: colors.textDim, marginBottom: spacing.xl },
+  expired: {
+    color: colors.danger,
+    fontSize: 16,
+    lineHeight: 22,
+    marginBottom: spacing.lg,
+    fontWeight: '600',
+  },
   label: { fontSize: 15, color: colors.textDim, marginBottom: spacing.xs, marginTop: spacing.md },
   input: {
     backgroundColor: colors.surface,

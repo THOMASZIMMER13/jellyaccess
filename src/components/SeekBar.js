@@ -79,7 +79,8 @@ export default function SeekBar({ position, duration, onSeek, step = 10 }) {
       onAccessibilityAction={onAccessibilityAction}
     >
       <View style={styles.track}>
-        <View style={[styles.fill, { width: `${Math.round(ratio * 100)}%` }]} />
+        {/* Minimum 2 % : à zéro, la barre resterait invisible. */}
+        <View style={[styles.fill, { width: `${Math.max(2, Math.round(ratio * 100))}%` }]} />
       </View>
       <Text style={styles.time} accessible={false}>
         {shortTime(pos)} / {shortTime(duration)}

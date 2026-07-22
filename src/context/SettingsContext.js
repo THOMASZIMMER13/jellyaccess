@@ -8,7 +8,6 @@ const DEFAULTS = {
   playbackSpeed: 1.0,
   autoPlayNext: true, // enchaîner l'épisode suivant automatiquement
   preferAudioDescription: true, // choisir une piste « audiodescription » si présente
-  sleepTimerMinutes: 0, // 0 = désactivé
   skipForwardSeconds: 30,
   skipBackwardSeconds: 15,
   maxBitrate: 0, // 0 = qualité d'origine (lecture directe, aucun transcodage)
