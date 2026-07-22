@@ -1,0 +1,48 @@
+diff --git a/node_modules/expo-video/ios/NowPlayingManager.swift b/node_modules/expo-video/ios/NowPlayingManager.swift
+index 414c01a..0795ce6 100644
+--- a/node_modules/expo-video/ios/NowPlayingManager.swift
++++ b/node_modules/expo-video/ios/NowPlayingManager.swift
+@@ -20,6 +20,10 @@ class NowPlayingManager: VideoPlayerObserverDelegate {
+ 
+   private var playTarget: Any?
+   private var pauseTarget: Any?
++  // Correctif JellyAccess : cible pour togglePlayPauseCommand, la commande
++  // envoyee par le geste VoiceOver « double tap a deux doigts » depuis l'ecran
++  // verrouille. expo-video ne l'enregistrait pas, le geste restait sans effet.
++  private var togglePlayPauseTarget: Any?
+   private var skipForwardTarget: Any?
+   private var skipBackwardTarget: Any?
+   private var playbackPositionTarget: Any?
+@@ -195,6 +199,24 @@ class NowPlayingManager: VideoPlayerObserverDelegate {
+         return .success
+       }
+ 
++      // Correctif JellyAccess : bascule lecture/pause. C'est la commande emise
++      // par le geste VoiceOver « double tap a deux doigts » sur l'ecran verrouille,
++      // ainsi que par les ecouteurs (clic sur les AirPods).
++      togglePlayPauseTarget = commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
++        guard let self, let player = self.mostRecentInteractionPlayer else {
++          return .commandFailed
++        }
++
++        if player.rate == 0.0 {
++          player.play()
++        } else {
++          for player in players.allObjects {
++            player.ref.pause()
++          }
++        }
++        return .success
++      }
++
+       skipBackwardTarget = commandCenter.skipBackwardCommand.addTarget { [weak self] _ in
+         guard let self, let player = self.mostRecentInteractionPlayer else {
+           return .commandFailed
+@@ -234,6 +256,7 @@ class NowPlayingManager: VideoPlayerObserverDelegate {
+     DispatchQueue.main.async { [weak self] in
+       commandCenter.playCommand.removeTarget(self?.playTarget)
+       commandCenter.pauseCommand.removeTarget(self?.pauseTarget)
++      commandCenter.togglePlayPauseCommand.removeTarget(self?.togglePlayPauseTarget)
+       commandCenter.skipForwardCommand.removeTarget(self?.skipForwardTarget)
+       commandCenter.skipBackwardCommand.removeTarget(self?.skipBackwardTarget)
+       commandCenter.changePlaybackPositionCommand.removeTarget(self?.playbackPositionTarget)
