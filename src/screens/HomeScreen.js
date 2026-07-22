@@ -137,14 +137,10 @@ export default function HomeScreen({ navigation }) {
   // forme de boutons visibles après chaque carte.
   function actionsFor(item, kind) {
     if (kind === 'resume') {
-      return [
-        { name: 'removeResume', label: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) },
-      ];
+      return [{ name: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) }];
     }
     if (kind === 'nextup') {
-      return [
-        { name: 'markPlayed', label: 'Marquer comme vu', onPress: () => confirmSkipNextUp(item) },
-      ];
+      return [{ name: 'Marquer comme vu', onPress: () => confirmSkipNextUp(item) }];
     }
     return undefined;
   }

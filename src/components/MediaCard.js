@@ -7,8 +7,13 @@ import { useAuth } from '../context/AuthContext';
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, label VoiceOver riche.
 /**
  * `actions` : actions secondaires proposées dans le rotor VoiceOver
- * (`[{ name, label, onPress }]`). Elles évitent d'ajouter des boutons visibles
+ * (`[{ name, onPress }]`). Elles évitent d'ajouter des boutons visibles
  * après chaque carte, ce qui alourdirait la navigation au balayage.
+ *
+ * ⚠️ Le `name` doit être rédigé EN FRANÇAIS : sur la nouvelle architecture
+ * iOS, VoiceOver annonce le `name` et ignore le `label`
+ * (bug React Native facebook/react-native#53496). On renseigne les deux à
+ * l'identique pour rester correct le jour où le bug sera corrigé.
  */
 export default function MediaCard({ item, onPress, subtitleOverride, badge, actions }) {
   const { auth } = useAuth();
@@ -63,7 +68,7 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
           : 'Toucher deux fois pour ouvrir'
       }
       accessibilityState={{ selected: favorite }}
-      accessibilityActions={actions?.map((a) => ({ name: a.name, label: a.label }))}
+      accessibilityActions={actions?.map((a) => ({ name: a.name, label: a.name }))}
       onAccessibilityAction={(e) => {
         const found = actions?.find((a) => a.name === e.nativeEvent.actionName);
         if (found) found.onPress();

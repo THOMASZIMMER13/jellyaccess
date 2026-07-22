@@ -301,20 +301,17 @@ export default function DetailScreen({ route, navigation }) {
             // éléments à balayer.
             const epActions = [
               {
-                name: 'togglePlayed',
-                label: ep.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
+                name: ep.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
                 onPress: () => toggleEpisode(ep, 'Played'),
               },
               {
-                name: 'toggleFavorite',
-                label: ep.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+                name: ep.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
                 onPress: () => toggleEpisode(ep, 'Favorite'),
               },
             ];
             if (!dl && prog === undefined) {
               epActions.push({
-                name: 'download',
-                label: 'Télécharger cet épisode',
+                name: 'Télécharger cet épisode',
                 onPress: () => downloadItem(ep),
               });
             }

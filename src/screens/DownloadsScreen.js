@@ -48,11 +48,7 @@ export default function DownloadsScreen({ navigation }) {
           }
           onPress={() => navigation.navigate('Player', { itemId: entry.item.Id })}
           actions={[
-            {
-              name: 'deleteDownload',
-              label: 'Supprimer le téléchargement',
-              onPress: () => confirmRemove(entry),
-            },
+            { name: 'Supprimer le téléchargement', onPress: () => confirmRemove(entry) },
           ]}
         />
       )}
