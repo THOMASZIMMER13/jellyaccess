@@ -42,6 +42,9 @@ const screenOptions = {
   headerStyle: { backgroundColor: colors.surface },
   headerTintColor: colors.text,
   contentStyle: { backgroundColor: colors.bg },
+  // Sans ça, iOS affiche « Back » sur le bouton de retour.
+  headerBackTitle: 'Retour',
+  headerBackButtonDisplayMode: 'generic',
 };
 
 // Chaque onglet est une pile pour permettre d'aller vers Detail / Player.

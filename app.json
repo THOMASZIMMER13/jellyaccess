@@ -2,6 +2,9 @@
   "expo": {
     "name": "JellyAccess",
     "slug": "jellyfin-app",
+    "locales": {
+      "fr": {}
+    },
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -14,6 +17,11 @@
           "audio"
         ],
         "CFBundleDisplayName": "JellyAccess",
+        "CFBundleDevelopmentRegion": "fr_FR",
+        "CFBundleLocalizations": [
+          "fr"
+        ],
+        "CFBundleAllowMixedLocalizations": false,
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }
