@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -16,68 +16,150 @@ import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
 import { colors, spacing } from '../theme';
 
+const PAGE_SIZE = 60;
+
 export default function LibraryItemsScreen({ route, navigation }) {
   const { auth } = useAuth();
   const { parentId, title } = route.params;
   const [items, setItems] = useState([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState('');
   const [adOnly, setAdOnly] = useState(false);
+  const [adIds, setAdIds] = useState(null); // identifiants ayant une piste AD
+  const [adScanning, setAdScanning] = useState(false);
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const loadingRef = useRef(false);
 
   useLayoutEffect(() => {
+    // Le nom du dossier parcouru sert d'en-tête, quel qu'il soit.
     navigation.setOptions({ title: title || 'Bibliothèque' });
   }, [navigation, title]);
+
+  // Chargement rapide : on ne demande QUE le strict nécessaire. Réclamer les
+  // pistes audio ici obligerait le serveur à analyser chaque fichier, ce qui
+  // faisait dépasser le délai sur les grandes bibliothèques.
+  const fetchPage = useCallback(
+    async (startIndex) => {
+      return api.getItemsPage(auth.server, auth.token, auth.userId, {
+        ParentId: parentId,
+        SortBy: 'SortName',
+        SortOrder: 'Ascending',
+        Fields: 'PrimaryImageAspectRatio',
+        StartIndex: startIndex,
+        Limit: PAGE_SIZE,
+      });
+    },
+    [auth, parentId]
+  );
 
   useFocusEffect(
     useCallback(() => {
       let alive = true;
       setLoading(true);
       setError(null);
-      api
-        .getItems(auth.server, auth.token, auth.userId, {
-          ParentId: parentId,
-          SortBy: 'SortName',
-          SortOrder: 'Ascending',
-          // MediaStreams permet de repérer les titres ayant une piste audiodescription.
-          Fields: 'PrimaryImageAspectRatio,MediaStreams',
+      setAdOnly(false);
+      setAdIds(null);
+      fetchPage(0)
+        .then((r) => {
+          if (!alive) return;
+          setItems(r.items);
+          setTotal(r.total);
         })
-        .then((r) => alive && setItems(r))
         .catch((e) => alive && setError(e.message || 'Serveur injoignable.'))
         .finally(() => alive && setLoading(false));
       return () => {
         alive = false;
       };
-    }, [auth, parentId, reloadKey])
+    }, [fetchPage, reloadKey])
   );
 
+  async function loadMore() {
+    if (loadingRef.current || loadingMore || items.length >= total) return;
+    loadingRef.current = true;
+    setLoadingMore(true);
+    try {
+      const r = await fetchPage(items.length);
+      setItems((prev) => [...prev, ...r.items]);
+      setTotal(r.total);
+    } catch (e) {
+      AccessibilityInfo.announceForAccessibility('Chargement de la suite impossible');
+    } finally {
+      loadingRef.current = false;
+      setLoadingMore(false);
+    }
+  }
+
+  // L'analyse des pistes audio est lancée seulement si tu demandes le filtre,
+  // avec un délai plus large car le serveur doit ouvrir chaque fichier.
+  async function toggleAdOnly() {
+    if (adOnly) {
+      setAdOnly(false);
+      AccessibilityInfo.announceForAccessibility('Filtre audiodescription désactivé');
+      return;
+    }
+    if (adIds) {
+      setAdOnly(true);
+      AccessibilityInfo.announceForAccessibility('Filtre audiodescription activé');
+      return;
+    }
+    setAdScanning(true);
+    AccessibilityInfo.announceForAccessibility(
+      'Analyse des pistes audio en cours, cela peut prendre un moment'
+    );
+    try {
+      const scanned = await api.getItems(
+        auth.server,
+        auth.token,
+        auth.userId,
+        {
+          ParentId: parentId,
+          SortBy: 'SortName',
+          SortOrder: 'Ascending',
+          Fields: 'MediaStreams',
+          Limit: 500,
+        },
+        { timeoutMs: 120000 }
+      );
+      const ids = new Set(
+        scanned.filter((i) => api.findAudioDescriptionIndex(i) != null).map((i) => i.Id)
+      );
+      setAdIds(ids);
+      setAdOnly(true);
+      AccessibilityInfo.announceForAccessibility(
+        `${ids.size} titre${ids.size > 1 ? 's' : ''} avec audiodescription`
+      );
+    } catch (e) {
+      AccessibilityInfo.announceForAccessibility(
+        'Analyse impossible : ' + (e.message || 'le serveur met trop de temps')
+      );
+    } finally {
+      setAdScanning(false);
+    }
+  }
+
   function openItem(item) {
-    if (item.Type === 'Movie') {
+    if (item.Type === 'Movie' || item.Type === 'Episode') {
       navigation.navigate('Player', { itemId: item.Id });
+    } else if (item.Type === 'Series') {
+      navigation.navigate('Detail', { itemId: item.Id, title: item.Name });
+    } else if (item.IsFolder) {
+      // Dossier, collection, saison… : on continue à parcourir, et son nom
+      // devient l'en-tête de l'écran suivant.
+      navigation.navigate('LibraryItems', { parentId: item.Id, title: item.Name });
     } else {
       navigation.navigate('Detail', { itemId: item.Id, title: item.Name });
     }
   }
 
-  // Un titre est « avec audiodescription » si l'une de ses pistes audio le mentionne.
-  // Les séries n'exposent pas leurs pistes ici : on ne les masque jamais à tort.
-  function hasAudioDescription(i) {
-    if (i.Type === 'Series') return true;
-    return api.findAudioDescriptionIndex(i) != null;
-  }
-
   let filtered = filter
     ? items.filter((i) => i.Name?.toLowerCase().includes(filter.toLowerCase()))
     : items;
-  if (adOnly) filtered = filtered.filter(hasAudioDescription);
-
-  function toggleAdOnly() {
-    const next = !adOnly;
-    setAdOnly(next);
-    AccessibilityInfo.announceForAccessibility(
-      next ? 'Filtre audiodescription activé' : 'Filtre audiodescription désactivé'
-    );
+  // Les séries ne sont jamais masquées : leurs pistes ne sont pas exposées ici.
+  if (adOnly && adIds) {
+    filtered = filtered.filter((i) => i.Type === 'Series' || adIds.has(i.Id));
   }
 
   if (loading) {
@@ -101,6 +183,11 @@ export default function LibraryItemsScreen({ route, navigation }) {
       contentContainerStyle={styles.content}
       data={filtered}
       keyExtractor={(item) => item.Id}
+      onEndReached={loadMore}
+      onEndReachedThreshold={0.6}
+      initialNumToRender={12}
+      windowSize={7}
+      removeClippedSubviews
       ListHeaderComponent={
         <View>
           <TextInput
@@ -115,21 +202,36 @@ export default function LibraryItemsScreen({ route, navigation }) {
           <Pressable
             style={[styles.adBtn, adOnly && styles.adBtnActive]}
             onPress={toggleAdOnly}
+            disabled={adScanning}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel="Afficher uniquement les titres avec audiodescription"
-            accessibilityState={{ selected: adOnly }}
+            accessibilityHint="La première utilisation analyse les pistes audio, cela peut prendre un moment"
+            accessibilityState={{ selected: adOnly, disabled: adScanning }}
           >
             <Text style={[styles.adBtnText, adOnly && styles.adBtnTextActive]} accessible={false}>
-              {adOnly ? 'Audiodescription seulement : activé' : 'Audiodescription seulement'}
+              {adScanning
+                ? 'Analyse en cours…'
+                : adOnly
+                  ? 'Audiodescription seulement : activé'
+                  : 'Audiodescription seulement'}
             </Text>
           </Pressable>
           <Text style={styles.count} accessibilityLiveRegion="polite">
             {filtered.length} élément{filtered.length > 1 ? 's' : ''}
+            {total > items.length ? ` sur ${total}` : ''}
           </Text>
         </View>
       }
       ListEmptyComponent={<Text style={styles.empty}>Aucun élément.</Text>}
+      ListFooterComponent={
+        loadingMore ? (
+          <View style={styles.footer}>
+            <ActivityIndicator color={colors.accent} />
+            <Text style={styles.loadingText}>Chargement de la suite…</Text>
+          </View>
+        ) : null
+      }
       renderItem={({ item }) => <MediaCard item={item} onPress={() => openItem(item)} />}
     />
   );
@@ -165,4 +267,5 @@ const styles = StyleSheet.create({
   adBtnTextActive: { color: colors.bg },
   count: { color: colors.textDim, fontSize: 14, marginTop: spacing.sm, marginBottom: spacing.sm },
   loadingText: { color: colors.textDim, marginTop: spacing.md, fontSize: 15 },
+  footer: { paddingVertical: spacing.lg, alignItems: 'center' },
 });

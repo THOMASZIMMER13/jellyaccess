@@ -25,7 +25,7 @@ function authHeader(token) {
   return h;
 }
 
-async function request(server, path, { method = 'GET', token, body } = {}) {
+async function request(server, path, { method = 'GET', token, body, timeoutMs = 20000 } = {}) {
   const url = `${server.replace(/\/$/, '')}${path}`;
   const headers = {
     'Content-Type': 'application/json',
@@ -34,7 +34,7 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
   };
   // Timeout manuel : sans ça, une adresse injoignable fait tourner l'app indéfiniment.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
     res = await fetch(url, {
@@ -46,7 +46,9 @@ async function request(server, path, { method = 'GET', token, body } = {}) {
   } catch (e) {
     clearTimeout(timer);
     if (e.name === 'AbortError') {
-      throw new Error('Délai dépassé (20 s). Serveur injoignable depuis ce réseau.');
+      throw new Error(
+        `Délai dépassé (${Math.round(timeoutMs / 1000)} s). Le serveur met trop de temps à répondre.`
+      );
     }
     throw new Error(
       'Connexion réseau impossible. Si LocalDevVPN est connecté, déconnecte-le puis réessaie (il bloque le réseau des apps SideStore).'
@@ -84,9 +86,19 @@ export function getViews(server, token, userId) {
   return request(server, `/Users/${userId}/Views`, { token }).then((r) => r.Items || []);
 }
 
-export function getItems(server, token, userId, params = {}) {
+// `opts.timeoutMs` : les requêtes qui demandent les pistes audio (MediaStreams)
+// obligent le serveur à analyser chaque fichier — il leur faut plus de temps.
+// Renvoie { items, total } pour permettre la pagination.
+export function getItemsPage(server, token, userId, params = {}, opts = {}) {
   const q = new URLSearchParams({ UserId: userId, ...params }).toString();
-  return request(server, `/Users/${userId}/Items?${q}`, { token }).then((r) => r.Items || []);
+  return request(server, `/Users/${userId}/Items?${q}`, { token, ...opts }).then((r) => ({
+    items: r.Items || [],
+    total: r.TotalRecordCount ?? (r.Items || []).length,
+  }));
+}
+
+export function getItems(server, token, userId, params = {}, opts = {}) {
+  return getItemsPage(server, token, userId, params, opts).then((r) => r.items);
 }
 
 export function getResume(server, token, userId) {

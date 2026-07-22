@@ -15,7 +15,7 @@ import { useAuth } from '../context/AuthContext';
  * (bug React Native facebook/react-native#53496). On renseigne les deux à
  * l'identique pour rester correct le jour où le bug sera corrigé.
  */
-export default function MediaCard({ item, onPress, subtitleOverride, badge, actions }) {
+export default function MediaCard({ item, onPress, subtitleOverride, badge, actions, hint }) {
   const { auth } = useAuth();
   const [imgFailed, setImgFailed] = useState(false);
   const tag = item.ImageTags?.Primary;
@@ -63,9 +63,8 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}
       accessibilityHint={
-        actions?.length
-          ? 'Toucher deux fois pour ouvrir. Actions disponibles dans le rotor.'
-          : 'Toucher deux fois pour ouvrir'
+        (hint || 'Toucher deux fois pour ouvrir') +
+        (actions?.length ? '. Autres actions dans le rotor' : '')
       }
       accessibilityState={{ selected: favorite }}
       accessibilityActions={actions?.map((a) => ({ name: a.name, label: a.name }))}

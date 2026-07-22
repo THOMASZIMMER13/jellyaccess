@@ -53,6 +53,12 @@ export default function DetailScreen({ route, navigation }) {
         const it = await api.getItem(auth.server, auth.token, auth.userId, itemId);
         if (!alive) return;
         setItem(it);
+        // Un dossier ou une collection n'a pas de saisons : on renvoie vers
+        // l'écran de liste, qui prend son nom comme en-tête.
+        if (it.IsFolder && it.Type !== 'Series') {
+          navigation.replace('LibraryItems', { parentId: it.Id, title: it.Name });
+          return;
+        }
         if (it.Type === 'Series') {
           const s = await api.getSeasons(auth.server, auth.token, auth.userId, itemId);
           if (!alive) return;
