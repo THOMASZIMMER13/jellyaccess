@@ -46,6 +46,7 @@ export default function PlayerScreen({ route, navigation }) {
   const [loadError, setLoadError] = useState(null);
   const [segments, setSegments] = useState([]);
   const [chapters, setChapters] = useState([]);
+  const [trickplay, setTrickplay] = useState(null);
   const [audioTracks, setAudioTracks] = useState([]);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
   const [currentAudioId, setCurrentAudioId] = useState(null);
@@ -68,6 +69,7 @@ export default function PlayerScreen({ route, navigation }) {
       if (!alive) return;
       setItem(it);
       setChapters(it.Chapters || []);
+      setTrickplay(api.makeTrickplay(auth.server, auth.token, it));
       const resumeTicks = it.UserData?.PlaybackPositionTicks || 0;
       setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
       // Métadonnées affichées et annoncées sur l'écran verrouillé / les AirPods.
@@ -439,7 +441,13 @@ export default function PlayerScreen({ route, navigation }) {
         />
       </View>
 
-      <SeekBar position={pos} duration={duration} onSeek={seekTo} step={settings.skipForwardSeconds} />
+      <SeekBar
+        position={pos}
+        duration={duration}
+        onSeek={seekTo}
+        step={settings.skipForwardSeconds}
+        trickplay={trickplay}
+      />
 
       {activeSegment ? (
         <Pressable

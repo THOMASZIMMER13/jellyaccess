@@ -13,7 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { colors, spacing } from '../theme';
 
 export default function LoginScreen() {
-  const { login, sessionExpired, setSessionExpired } = useAuth();
+  const { login, sessionExpired, addingAccount, cancelAddAccount } = useAuth();
 
   // Si on arrive ici parce que le jeton a expiré, il faut le dire : sinon le
   // retour brutal à l'écran de connexion est incompréhensible.
@@ -120,6 +120,20 @@ export default function LoginScreen() {
           <Text style={styles.buttonText}>Se connecter</Text>
         )}
       </Pressable>
+
+      {addingAccount ? (
+        <Pressable
+          style={styles.cancel}
+          onPress={cancelAddAccount}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Annuler l'ajout de compte et revenir"
+        >
+          <Text style={styles.cancelText} accessible={false}>
+            Annuler
+          </Text>
+        </Pressable>
+      ) : null}
     </ScrollView>
   );
 }
@@ -128,6 +142,8 @@ const styles = StyleSheet.create({
   container: { padding: spacing.lg, paddingTop: spacing.xl * 2, backgroundColor: colors.bg, flexGrow: 1 },
   title: { fontSize: 36, fontWeight: '800', color: colors.text, marginBottom: spacing.xs },
   subtitle: { fontSize: 17, color: colors.textDim, marginBottom: spacing.xl },
+  cancel: { marginTop: spacing.lg, padding: spacing.md, alignItems: 'center', minHeight: 44, justifyContent: 'center' },
+  cancelText: { color: colors.textDim, fontSize: 16, fontWeight: '600' },
   expired: {
     color: colors.danger,
     fontSize: 16,

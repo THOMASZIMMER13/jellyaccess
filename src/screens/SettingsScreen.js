@@ -1,9 +1,17 @@
-import React from 'react';
-import { View, Text, Switch, Pressable, ScrollView, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet, AccessibilityInfo, Alert } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import { THEME_KEY } from '../constants';
 import { colors, spacing, isLight } from '../theme';
+
+const THEME_OPTIONS = [
+  { key: 'system', label: 'Système', a11y: 'Thème automatique, suit iOS' },
+  { key: 'dark', label: 'Sombre', a11y: 'Thème sombre' },
+  { key: 'light', label: 'Clair', a11y: 'Thème clair' },
+];
 
 function Row({ label, hint, children }) {
   return (
@@ -18,9 +26,22 @@ function Row({ label, hint, children }) {
 }
 
 export default function SettingsScreen() {
-  const { auth, logout } = useAuth();
+  const { auth, accounts, logout, switchAccount, beginAddAccount, removeAccount } = useAuth();
   const { settings, update } = useSettings();
   const titleRef = useA11yFocus();
+  const [theme, setTheme] = useState('system');
+
+  useEffect(() => {
+    AsyncStorage.getItem(THEME_KEY).then((v) => setTheme(v || 'system'));
+  }, []);
+
+  function pickTheme(key) {
+    setTheme(key);
+    AsyncStorage.setItem(THEME_KEY, key);
+    AccessibilityInfo.announceForAccessibility(
+      `Thème ${key === 'system' ? 'automatique' : key === 'dark' ? 'sombre' : 'clair'} choisi. Il s'appliquera au prochain lancement de l'application.`
+    );
+  }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -28,11 +49,57 @@ export default function SettingsScreen() {
         Réglages
       </Text>
 
-      <Text style={styles.section} accessibilityRole="header">Compte</Text>
-      <Text style={styles.account}>
-        Connecté en tant que {auth?.userName}
-      </Text>
-      <Text style={styles.accountDim}>{auth?.server}</Text>
+      <Text style={styles.section} accessibilityRole="header">Comptes</Text>
+      {accounts.map((a) => {
+        const activeAcc = a.userId === auth?.userId;
+        return (
+          <Pressable
+            key={a.userId}
+            style={[styles.accountRow, activeAcc && styles.accountRowActive]}
+            onPress={() => !activeAcc && switchAccount(a.userId)}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={
+              activeAcc
+                ? `${a.userName}, compte actif, sur ${a.server}`
+                : `Basculer vers ${a.userName} sur ${a.server}`
+            }
+            accessibilityState={{ selected: activeAcc }}
+          >
+            <View style={styles.rowText}>
+              <Text style={styles.rowLabel} accessible={false}>
+                {a.userName} {activeAcc ? '· actif' : ''}
+              </Text>
+              <Text style={styles.rowHint} accessible={false}>{a.server}</Text>
+            </View>
+            {accounts.length > 1 ? (
+              <Pressable
+                onPress={() =>
+                  Alert.alert('Retirer ce compte', `Retirer « ${a.userName} » ?`, [
+                    { text: 'Annuler', style: 'cancel' },
+                    { text: 'Retirer', style: 'destructive', onPress: () => removeAccount(a.userId) },
+                  ])
+                }
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={`Retirer le compte ${a.userName}`}
+                style={styles.removeAcc}
+              >
+                <Text style={styles.removeAccText} accessible={false}>Retirer</Text>
+              </Pressable>
+            ) : null}
+          </Pressable>
+        );
+      })}
+      <Pressable
+        style={styles.addAcc}
+        onPress={beginAddAccount}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel="Ajouter un compte"
+      >
+        <Text style={styles.addAccText} accessible={false}>+ Ajouter un compte</Text>
+      </Pressable>
 
       <Text style={styles.section} accessibilityRole="header">Lecture</Text>
 
@@ -139,6 +206,25 @@ export default function SettingsScreen() {
       </Row>
 
       <Text style={styles.section} accessibilityRole="header">Affichage et accessibilité</Text>
+      <Text style={styles.rowLabel}>Thème</Text>
+      <View style={styles.chipRow}>
+        {THEME_OPTIONS.map((o) => (
+          <Pressable
+            key={o.key}
+            style={[styles.chip, theme === o.key && styles.chipActive]}
+            onPress={() => pickTheme(o.key)}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={o.a11y}
+            accessibilityState={{ selected: theme === o.key }}
+          >
+            <Text style={styles.chipText} accessible={false}>{o.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={styles.displayInfo}>
+        Le thème s'applique au prochain lancement de l'application.
+      </Text>
       <Text style={styles.displayInfo}>
         JellyAccess suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (change dans
         Réglages iOS, Luminosité et affichage) ; taille du texte (Réglages iOS, Accessibilité,
@@ -167,6 +253,23 @@ const styles = StyleSheet.create({
   account: { color: colors.text, fontSize: 17 },
   accountDim: { color: colors.textDim, fontSize: 14, marginTop: 2 },
   displayInfo: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: spacing.xs },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minHeight: 48,
+  },
+  accountRowActive: { borderColor: colors.accent },
+  removeAcc: { paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
+  removeAccText: { color: colors.danger, fontSize: 14, fontWeight: '600' },
+  addAcc: { padding: spacing.md, minHeight: 44, justifyContent: 'center' },
+  addAccText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -129,7 +129,7 @@ function Tabs() {
 }
 
 function Root() {
-  const { auth, loading, handleExpiredSession } = useAuth();
+  const { showLogin, loading, handleExpiredSession } = useAuth();
 
   // Un 401 sur une requête authentifiée signifie que le jeton n'est plus
   // valable : on déconnecte proprement au lieu d'échouer en silence.
@@ -145,7 +145,7 @@ function Root() {
       </View>
     );
   }
-  return auth ? <Tabs /> : <LoginScreen />;
+  return showLogin ? <LoginScreen /> : <Tabs />;
 }
 
 export default function App() {

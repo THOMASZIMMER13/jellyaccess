@@ -4,64 +4,129 @@ import * as SecureStore from 'expo-secure-store';
 import * as api from '../api/jellyfin';
 
 const AuthContext = createContext(null);
-const KEY = 'jellyaccess.auth';
+const LEGACY_KEY = 'jellyaccess.auth'; // ancien format mono-compte
+const ACCOUNTS_KEY = 'jellyaccess.accounts';
+const ACTIVE_KEY = 'jellyaccess.activeUser';
 
-// Le jeton d'accès est un secret : il vit dans le trousseau iOS (chiffré par le
-// système), pas dans AsyncStorage qui est un simple fichier lisible.
-async function readStored() {
+// Les comptes (jeton inclus) vivent dans le trousseau iOS, chiffré.
+async function loadAccounts() {
   try {
-    const secure = await SecureStore.getItemAsync(KEY);
-    if (secure) return JSON.parse(secure);
-  } catch (e) {}
-  // Migration : ancienne session stockée en clair → on la déplace puis on efface.
-  try {
-    const legacy = await AsyncStorage.getItem(KEY);
-    if (legacy) {
-      await SecureStore.setItemAsync(KEY, legacy);
-      await AsyncStorage.removeItem(KEY);
-      return JSON.parse(legacy);
+    const raw = await SecureStore.getItemAsync(ACCOUNTS_KEY);
+    if (raw) {
+      const accounts = JSON.parse(raw);
+      const active = await SecureStore.getItemAsync(ACTIVE_KEY);
+      return { accounts, activeId: active };
     }
   } catch (e) {}
-  return null;
+  // Migration depuis l'ancien format mono-compte (clair ou trousseau).
+  try {
+    let legacy = await SecureStore.getItemAsync(LEGACY_KEY);
+    if (!legacy) legacy = await AsyncStorage.getItem(LEGACY_KEY);
+    if (legacy) {
+      const acc = JSON.parse(legacy);
+      await SecureStore.setItemAsync(ACCOUNTS_KEY, JSON.stringify([acc]));
+      await SecureStore.setItemAsync(ACTIVE_KEY, acc.userId);
+      await AsyncStorage.removeItem(LEGACY_KEY).catch(() => {});
+      await SecureStore.deleteItemAsync(LEGACY_KEY).catch(() => {});
+      return { accounts: [acc], activeId: acc.userId };
+    }
+  } catch (e) {}
+  return { accounts: [], activeId: null };
+}
+
+function accountKey(a) {
+  return `${a.server}|${a.userId}`;
 }
 
 export function AuthProvider({ children }) {
-  const [auth, setAuth] = useState(null); // { server, token, userId, userName }
+  const [accounts, setAccounts] = useState([]);
+  const [activeId, setActiveId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [addingAccount, setAddingAccount] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
 
   useEffect(() => {
-    readStored()
-      .then((stored) => stored && setAuth(stored))
+    loadAccounts()
+      .then(({ accounts, activeId }) => {
+        setAccounts(accounts);
+        setActiveId(activeId || accounts[0]?.userId || null);
+      })
       .finally(() => setLoading(false));
   }, []);
+
+  const auth = accounts.find((a) => a.userId === activeId) || accounts[0] || null;
+
+  async function persist(nextAccounts, nextActive) {
+    setAccounts(nextAccounts);
+    setActiveId(nextActive);
+    await SecureStore.setItemAsync(ACCOUNTS_KEY, JSON.stringify(nextAccounts));
+    if (nextActive) await SecureStore.setItemAsync(ACTIVE_KEY, nextActive);
+  }
 
   async function login(server, username, password) {
     const result = await api.authenticate(server, username, password);
     const next = { server: server.replace(/\/$/, ''), ...result };
-    setAuth(next);
+    // Remplace un compte existant identique (même serveur + utilisateur).
+    const others = accounts.filter((a) => accountKey(a) !== accountKey(next));
+    await persist([...others, next], next.userId);
+    setAddingAccount(false);
     setSessionExpired(false);
-    await SecureStore.setItemAsync(KEY, JSON.stringify(next));
     return next;
   }
 
-  async function logout() {
-    setAuth(null);
-    try {
-      await SecureStore.deleteItemAsync(KEY);
-    } catch (e) {}
-    await AsyncStorage.removeItem(KEY).catch(() => {});
+  async function switchAccount(userId) {
+    if (accounts.some((a) => a.userId === userId)) {
+      setActiveId(userId);
+      await SecureStore.setItemAsync(ACTIVE_KEY, userId);
+      setSessionExpired(false);
+    }
   }
 
-  // Appelé quand le serveur répond 401 : le jeton n'est plus valable.
+  function beginAddAccount() {
+    setAddingAccount(true);
+  }
+
+  function cancelAddAccount() {
+    setAddingAccount(false);
+  }
+
+  // Retire un compte précis (par défaut le compte actif).
+  async function removeAccount(userId = activeId) {
+    const remaining = accounts.filter((a) => a.userId !== userId);
+    const nextActive = userId === activeId ? remaining[0]?.userId || null : activeId;
+    await persist(remaining, nextActive);
+  }
+
+  // « Se déconnecter » = retirer le compte actif.
+  async function logout() {
+    await removeAccount(activeId);
+  }
+
   async function handleExpiredSession() {
     setSessionExpired(true);
-    await logout();
+    await removeAccount(activeId);
   }
+
+  const showLogin = !auth || addingAccount;
 
   return (
     <AuthContext.Provider
-      value={{ auth, loading, login, logout, sessionExpired, handleExpiredSession, setSessionExpired }}
+      value={{
+        auth,
+        accounts,
+        loading,
+        showLogin,
+        addingAccount,
+        sessionExpired,
+        login,
+        logout,
+        switchAccount,
+        beginAddAccount,
+        cancelAddAccount,
+        removeAccount,
+        handleExpiredSession,
+        setSessionExpired,
+      }}
     >
       {children}
     </AuthContext.Provider>

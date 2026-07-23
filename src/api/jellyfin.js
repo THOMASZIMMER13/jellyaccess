@@ -163,9 +163,42 @@ export function getEpisodes(server, token, userId, seriesId, seasonId) {
 }
 
 export function getItem(server, token, userId, itemId) {
-  // Chapters : marqueurs de chapitre pour la navigation pendant la lecture.
-  const q = new URLSearchParams({ Fields: 'Chapters,MediaStreams,Overview' }).toString();
+  // Chapters : chapitres ; Trickplay : vignettes d'aperçu de la barre.
+  const q = new URLSearchParams({ Fields: 'Chapters,MediaStreams,Overview,Trickplay' }).toString();
   return request(server, `/Users/${userId}/Items/${itemId}?${q}`, { token });
+}
+
+// Prépare le calcul des vignettes d'aperçu (trickplay) pour un élément.
+// Renvoie null si le serveur n'en fournit pas. Sinon une fonction qui, pour une
+// position en secondes, donne l'image et le décalage de la planche à découper.
+export function makeTrickplay(server, token, item) {
+  const base = server.replace(/\/$/, '');
+  const perSource = item?.Trickplay && Object.values(item.Trickplay)[0];
+  if (!perSource) return null;
+  // On prend la plus grande résolution disponible.
+  const widths = Object.keys(perSource).map(Number).sort((a, b) => b - a);
+  const width = widths[0];
+  const info = perSource[width];
+  if (!info || !info.Interval) return null;
+  const cols = info.TileWidth;
+  const rows = info.TileHeight;
+  const perSheet = cols * rows;
+  return {
+    thumbW: info.Width,
+    thumbH: info.Height,
+    cols,
+    rows,
+    tileFor(posSec) {
+      const idx = Math.floor((posSec * 1000) / info.Interval);
+      const sheet = Math.floor(idx / perSheet);
+      const cell = idx % perSheet;
+      return {
+        uri: `${base}/Videos/${item.Id}/Trickplay/${width}/${sheet}.jpg?api_key=${token}`,
+        col: cell % cols,
+        row: Math.floor(cell / cols),
+      };
+    },
+  };
 }
 
 // Marqueurs intro / générique de fin (plugin Media Segments de Jellyfin).
