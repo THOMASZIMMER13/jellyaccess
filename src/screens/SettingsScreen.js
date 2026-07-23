@@ -101,6 +101,18 @@ export default function SettingsScreen() {
         <Text style={styles.addAccText} accessible={false}>+ Ajouter un compte</Text>
       </Pressable>
 
+      <Row
+        label="Synchroniser mes réglages"
+        hint="Partager mes réglages entre tous mes appareils, via le serveur Jellyfin"
+      >
+        <Switch
+          value={settings.syncSettings !== false}
+          onValueChange={(v) => update({ syncSettings: v })}
+          accessibilityLabel="Synchroniser les réglages entre appareils"
+          trackColor={{ true: colors.accent, false: colors.border }}
+        />
+      </Row>
+
       <Text style={styles.section} accessibilityRole="header">Lecture</Text>
 
       <Row

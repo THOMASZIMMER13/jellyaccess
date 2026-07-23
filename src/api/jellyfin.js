@@ -404,5 +404,49 @@ export function reportStopped(server, token, itemId, positionTicks, playSessionI
   }).catch(() => {});
 }
 
+// --- Synchronisation des réglages entre appareils ---
+// Jellyfin offre un espace de stockage par utilisateur (DisplayPreferences) avec
+// un dictionnaire libre « CustomPrefs ». On y range nos réglages en JSON, ce qui
+// les rend identiques sur tous les appareils du même compte.
+const PREFS_ID = 'jellyaccess';
+
+export async function getSyncedSettings(server, token, userId) {
+  const q = new URLSearchParams({ userId, client: 'JellyAccess' }).toString();
+  const dp = await request(server, `/DisplayPreferences/${PREFS_ID}?${q}`, { token }).catch(() => null);
+  const raw = dp?.CustomPrefs?.settings;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function saveSyncedSettings(server, token, userId, settingsObj) {
+  const q = new URLSearchParams({ userId, client: 'JellyAccess' }).toString();
+  // On récupère l'objet existant pour ne pas écraser les autres champs.
+  const dp =
+    (await request(server, `/DisplayPreferences/${PREFS_ID}?${q}`, { token }).catch(() => null)) || {};
+  const body = {
+    Id: PREFS_ID,
+    Client: 'JellyAccess',
+    ViewType: dp.ViewType || '',
+    SortBy: dp.SortBy || 'SortName',
+    SortOrder: dp.SortOrder || 'Ascending',
+    RememberIndexing: dp.RememberIndexing || false,
+    RememberSorting: dp.RememberSorting || false,
+    PrimaryImageHeight: dp.PrimaryImageHeight || 250,
+    PrimaryImageWidth: dp.PrimaryImageWidth || 250,
+    ScrollDirection: dp.ScrollDirection || 'Horizontal',
+    ShowBackdrop: dp.ShowBackdrop ?? true,
+    ShowSidebar: dp.ShowSidebar ?? false,
+    IndexBy: dp.IndexBy || null,
+    CustomPrefs: { ...(dp.CustomPrefs || {}), settings: JSON.stringify(settingsObj) },
+  };
+  return request(server, `/DisplayPreferences/${PREFS_ID}?${q}`, { method: 'POST', token, body }).catch(
+    () => {}
+  );
+}
+
 // 1 seconde = 10 000 000 ticks côté Jellyfin.
 export const TICKS_PER_SECOND = 10000000;

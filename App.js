@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { SettingsProvider } from './src/context/SettingsContext';
 import { DownloadProvider } from './src/context/DownloadContext';
+import { LiveTVProvider } from './src/context/LiveTVContext';
 
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
@@ -19,6 +20,8 @@ import SearchScreen from './src/screens/SearchScreen';
 import DownloadsScreen from './src/screens/DownloadsScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
+import LiveTVScreen from './src/screens/LiveTVScreen';
+import LivePlayerScreen from './src/screens/LivePlayerScreen';
 import * as api from './src/api/jellyfin';
 import { colors, isLight } from './src/theme';
 
@@ -89,6 +92,15 @@ function DownloadsStack() {
   );
 }
 
+function LiveTVStack() {
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      <Stack.Screen name="LiveTVMain" component={LiveTVScreen} options={{ title: 'TV en direct' }} />
+      <Stack.Screen name="LivePlayer" component={LivePlayerScreen} options={{ title: 'Direct' }} />
+    </Stack.Navigator>
+  );
+}
+
 function Tabs() {
   return (
     <Tab.Navigator
@@ -118,6 +130,11 @@ function Tabs() {
         name="Téléchargements"
         component={DownloadsStack}
         options={{ tabBarAccessibilityLabel: 'Téléchargements, onglet' }}
+      />
+      <Tab.Screen
+        name="TV en direct"
+        component={LiveTVStack}
+        options={{ tabBarAccessibilityLabel: 'TV en direct, onglet' }}
       />
       <Tab.Screen
         name="Réglages"
@@ -154,10 +171,12 @@ export default function App() {
       <AuthProvider>
         <SettingsProvider>
           <DownloadProvider>
-            <NavigationContainer theme={navTheme}>
-              <StatusBar style={isLight ? 'dark' : 'light'} />
-              <Root />
-            </NavigationContainer>
+            <LiveTVProvider>
+              <NavigationContainer theme={navTheme}>
+                <StatusBar style={isLight ? 'dark' : 'light'} />
+                <Root />
+              </NavigationContainer>
+            </LiveTVProvider>
           </DownloadProvider>
         </SettingsProvider>
       </AuthProvider>
