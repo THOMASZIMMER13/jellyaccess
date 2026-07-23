@@ -84,16 +84,20 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
             source={{ uri }}
             style={[styles.thumb, styles.thumbOverlay]}
             accessible={false}
+            // Ne pas inverser les affiches quand l'inversion des couleurs iOS
+            // (Smart Invert) est active : seule l'interface s'inverse.
+            accessibilityIgnoresInvertColors={true}
             onError={() => setImgFailed(true)}
           />
         ) : null}
       </View>
       <View style={styles.body}>
-        <Text style={styles.name} numberOfLines={2}>
+        {/* numberOfLines élevé : laisse la place au texte agrandi (Dynamic Type). */}
+        <Text style={styles.name} numberOfLines={4}>
           {item.Name}
         </Text>
         {visualSubtitle ? (
-          <Text style={styles.subtitle} numberOfLines={1}>
+          <Text style={styles.subtitle} numberOfLines={2}>
             {visualSubtitle}
           </Text>
         ) : null}

@@ -2,7 +2,8 @@ import React from 'react';
 import { View, Text, Switch, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
-import { colors, spacing } from '../theme';
+import { useA11yFocus } from '../hooks/useA11yFocus';
+import { colors, spacing, isLight } from '../theme';
 
 function Row({ label, hint, children }) {
   return (
@@ -19,10 +20,11 @@ function Row({ label, hint, children }) {
 export default function SettingsScreen() {
   const { auth, logout } = useAuth();
   const { settings, update } = useSettings();
+  const titleRef = useA11yFocus();
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Text style={styles.header} accessibilityRole="header">
+      <Text ref={titleRef} style={styles.header} accessibilityRole="header">
         Réglages
       </Text>
 
@@ -124,6 +126,14 @@ export default function SettingsScreen() {
         </View>
       </Row>
 
+      <Text style={styles.section} accessibilityRole="header">Affichage et accessibilité</Text>
+      <Text style={styles.displayInfo}>
+        JellyAccess suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (change dans
+        Réglages iOS, Luminosité et affichage) ; taille du texte (Réglages iOS, Accessibilité,
+        Taille du texte) ; inversion des couleurs (Smart Invert) — les affiches ne sont pas
+        inversées. Le zoom d'iOS fonctionne aussi par-dessus l'app.
+      </Text>
+
       <Pressable
         style={styles.logout}
         onPress={logout}
@@ -144,6 +154,7 @@ const styles = StyleSheet.create({
   section: { color: colors.accent, fontSize: 15, fontWeight: '700', marginTop: spacing.xl, marginBottom: spacing.sm, textTransform: 'uppercase', letterSpacing: 0.5 },
   account: { color: colors.text, fontSize: 17 },
   accountDim: { color: colors.textDim, fontSize: 14, marginTop: 2 },
+  displayInfo: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: spacing.xs },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

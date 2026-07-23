@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
+import { useA11yFocus } from '../hooks/useA11yFocus';
 import { colors, spacing, formatDuration } from '../theme';
 
 function DownloadButton({ label, onPress, small }) {
@@ -34,6 +35,7 @@ export default function DetailScreen({ route, navigation }) {
   const { auth } = useAuth();
   const { downloadItem, downloadMany, isDownloaded, active } = useDownloads();
   const { itemId, title } = route.params;
+  const titleRef = useA11yFocus();
 
   const [item, setItem] = useState(null);
   const [seasons, setSeasons] = useState([]);
@@ -233,7 +235,7 @@ export default function DetailScreen({ route, navigation }) {
   if (item.Type === 'Movie') {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-        <Text style={styles.title} accessibilityRole="header">{item.Name}</Text>
+        <Text ref={titleRef} style={styles.title} accessibilityRole="header">{item.Name}</Text>
         <Text style={styles.meta}>{formatDuration(item.RunTimeTicks)}</Text>
         {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
         <Pressable

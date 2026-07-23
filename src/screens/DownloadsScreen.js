@@ -6,9 +6,11 @@ import MediaCard from '../components/MediaCard';
 import { colors, spacing, formatBytes } from '../theme';
 
 export default function DownloadsScreen({ navigation }) {
-  const { downloads, active, cancelDownload, removeDownload, totalBytes } = useDownloads();
+  const { downloads, active, paused, pauseDownload, resumeDownload, cancelDownload, removeDownload, totalBytes } =
+    useDownloads();
   const list = Object.values(downloads).filter((d) => d.status === 'done');
   const activeIds = Object.keys(active || {});
+  const pausedList = Object.values(paused || {});
 
   function confirmRemove(entry) {
     Alert.alert('Supprimer le téléchargement', `Supprimer « ${entry.item.Name} » du stockage local ?`, [
@@ -43,20 +45,68 @@ export default function DownloadsScreen({ navigation }) {
                 const p = active[id];
                 const label = p >= 0 ? `${Math.round(p * 100)} %` : 'en cours…';
                 return (
-                  <Pressable
-                    key={id}
-                    style={styles.cancelBtn}
-                    onPress={() => cancelDownload(id)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Téléchargement ${label}. Toucher deux fois pour annuler`}
-                  >
-                    <Text style={styles.cancelText} accessible={false}>
-                      Annuler le téléchargement ({label})
-                    </Text>
-                  </Pressable>
+                  <View key={id} style={styles.rowBtns}>
+                    <Pressable
+                      style={styles.smallBtn}
+                      onPress={() => pauseDownload(id)}
+                      accessible={true}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Téléchargement à ${label}. Mettre en pause`}
+                    >
+                      <Text style={styles.smallBtnText} accessible={false}>
+                        Pause ({label})
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.smallBtn}
+                      onPress={() => cancelDownload(id)}
+                      accessible={true}
+                      accessibilityRole="button"
+                      accessibilityLabel="Annuler ce téléchargement"
+                    >
+                      <Text style={styles.cancelText} accessible={false}>
+                        Annuler
+                      </Text>
+                    </Pressable>
+                  </View>
                 );
               })}
+            </View>
+          ) : null}
+          {pausedList.length > 0 ? (
+            <View style={styles.activeBox}>
+              <Text style={styles.activeTitle} accessibilityRole="header">
+                En pause ({pausedList.length})
+              </Text>
+              {pausedList.map((p) => (
+                <View key={p.item.Id} style={styles.rowBtns}>
+                  <Text style={styles.pausedName} numberOfLines={1}>
+                    {p.item.Name}
+                  </Text>
+                  <Pressable
+                    style={styles.smallBtn}
+                    onPress={() => resumeDownload(p.item.Id)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reprendre le téléchargement de ${p.item.Name}`}
+                  >
+                    <Text style={styles.smallBtnText} accessible={false}>
+                      Reprendre
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.smallBtn}
+                    onPress={() => cancelDownload(p.item.Id)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Annuler le téléchargement de ${p.item.Name}`}
+                  >
+                    <Text style={styles.cancelText} accessible={false}>
+                      Annuler
+                    </Text>
+                  </Pressable>
+                </View>
+              ))}
             </View>
           ) : null}
         </View>
@@ -97,6 +147,9 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   activeTitle: { color: colors.text, fontSize: 15, fontWeight: '700', marginBottom: spacing.sm },
-  cancelBtn: { paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
   cancelText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
+  rowBtns: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', marginTop: spacing.xs },
+  smallBtn: { paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, minHeight: 44, justifyContent: 'center' },
+  smallBtnText: { color: colors.accent, fontSize: 15, fontWeight: '600' },
+  pausedName: { color: colors.text, fontSize: 15, flexShrink: 1 },
 });
