@@ -55,6 +55,18 @@ export default function SettingsScreen() {
         />
       </Row>
 
+      <Row
+        label="Supprimer après visionnage"
+        hint="Effacer un épisode téléchargé une fois terminé, pour libérer de l'espace"
+      >
+        <Switch
+          value={settings.autoDeleteWatched}
+          onValueChange={(v) => update({ autoDeleteWatched: v })}
+          accessibilityLabel="Supprimer automatiquement les téléchargements après visionnage"
+          trackColor={{ true: colors.accent, false: colors.border }}
+        />
+      </Row>
+
       <Text style={styles.section} accessibilityRole="header">Qualité de lecture</Text>
       <Text style={styles.sectionHint}>
         « Origine » lit le fichier tel quel, sans effort pour le NAS. Un plafond réduit les

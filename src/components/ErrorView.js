@@ -6,7 +6,7 @@ import { colors, spacing } from '../theme';
  * Affiche une erreur réseau au lieu d'un écran vide et muet.
  * Le message est annoncé à VoiceOver dès son apparition.
  */
-export default function ErrorView({ message, onRetry, hasLocalContent }) {
+export default function ErrorView({ message, onRetry, hasLocalContent, onViewDownloads }) {
   useEffect(() => {
     if (message) AccessibilityInfo.announceForAccessibility(`Erreur : ${message}`);
   }, [message]);
@@ -21,7 +21,7 @@ export default function ErrorView({ message, onRetry, hasLocalContent }) {
       </Text>
       {hasLocalContent ? (
         <Text style={styles.hint}>
-          Tes téléchargements restent disponibles dans l'onglet Téléchargements.
+          Tes téléchargements restent disponibles hors ligne.
         </Text>
       ) : null}
       {onRetry ? (
@@ -34,6 +34,19 @@ export default function ErrorView({ message, onRetry, hasLocalContent }) {
         >
           <Text style={styles.btnText} accessible={false}>
             Réessayer
+          </Text>
+        </Pressable>
+      ) : null}
+      {hasLocalContent && onViewDownloads ? (
+        <Pressable
+          style={styles.btnAlt}
+          onPress={onViewDownloads}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Voir mes téléchargements"
+        >
+          <Text style={styles.btnAltText} accessible={false}>
+            Voir mes téléchargements
           </Text>
         </Pressable>
       ) : null}
@@ -67,5 +80,16 @@ const styles = StyleSheet.create({
     minHeight: 48,
     justifyContent: 'center',
   },
-  btnText: { color: colors.bg, fontSize: 17, fontWeight: '700' },
+  btnText: { color: colors.onAccent, fontSize: 17, fontWeight: '700' },
+  btnAlt: {
+    borderColor: colors.accent,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xl,
+    marginTop: spacing.md,
+    minHeight: 48,
+    justifyContent: 'center',
+  },
+  btnAltText: { color: colors.accent, fontSize: 17, fontWeight: '700' },
 });

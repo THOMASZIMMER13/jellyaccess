@@ -19,6 +19,33 @@ import { colors, spacing } from '../theme';
 
 const PAGE_SIZE = 60;
 
+// Tris proposés. `filters` s'ajoute aux paramètres de la requête Jellyfin.
+const SORTS = [
+  { key: 'name', label: 'Nom', a11y: 'Trier par nom', SortBy: 'SortName', SortOrder: 'Ascending' },
+  {
+    key: 'recent',
+    label: 'Récents',
+    a11y: "Trier par date d'ajout, les plus récents d'abord",
+    SortBy: 'DateCreated',
+    SortOrder: 'Descending',
+  },
+  {
+    key: 'unplayed',
+    label: 'Non vus',
+    a11y: 'Afficher uniquement les titres non vus',
+    SortBy: 'SortName',
+    SortOrder: 'Ascending',
+    Filters: 'IsUnplayed',
+  },
+  {
+    key: 'rating',
+    label: 'Mieux notés',
+    a11y: 'Trier par note, les mieux notés d’abord',
+    SortBy: 'CommunityRating',
+    SortOrder: 'Descending',
+  },
+];
+
 export default function LibraryItemsScreen({ route, navigation }) {
   const { auth } = useAuth();
   const { parentId, title } = route.params;
@@ -32,7 +59,9 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [adScanning, setAdScanning] = useState(false);
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [sortKey, setSortKey] = useState('name');
   const loadingRef = useRef(false);
+  const sort = SORTS.find((s) => s.key === sortKey) || SORTS[0];
   // Après un favori ou un téléchargement, on recharge pour que les statuts
   // annoncés par VoiceOver restent justes.
   const { actionsFor, hintFor } = useItemActions(() => setReloadKey((k) => k + 1));
@@ -47,16 +76,18 @@ export default function LibraryItemsScreen({ route, navigation }) {
   // faisait dépasser le délai sur les grandes bibliothèques.
   const fetchPage = useCallback(
     async (startIndex) => {
-      return api.getItemsPage(auth.server, auth.token, auth.userId, {
+      const params = {
         ParentId: parentId,
-        SortBy: 'SortName',
-        SortOrder: 'Ascending',
+        SortBy: sort.SortBy,
+        SortOrder: sort.SortOrder,
         Fields: 'PrimaryImageAspectRatio',
         StartIndex: startIndex,
         Limit: PAGE_SIZE,
-      });
+      };
+      if (sort.Filters) params.Filters = sort.Filters;
+      return api.getItemsPage(auth.server, auth.token, auth.userId, params);
     },
-    [auth, parentId]
+    [auth, parentId, sort]
   );
 
   useFocusEffect(
@@ -203,6 +234,32 @@ export default function LibraryItemsScreen({ route, navigation }) {
             accessibilityLabel="Filtrer la liste par nom"
             autoCorrect={false}
           />
+          <Text style={styles.sortLabel} accessibilityRole="header">
+            Trier
+          </Text>
+          <View style={styles.sortRow}>
+            {SORTS.map((s) => (
+              <Pressable
+                key={s.key}
+                style={[styles.sortChip, sortKey === s.key && styles.sortChipActive]}
+                onPress={() => {
+                  setSortKey(s.key);
+                  AccessibilityInfo.announceForAccessibility(s.a11y);
+                }}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={s.a11y}
+                accessibilityState={{ selected: sortKey === s.key }}
+              >
+                <Text
+                  style={[styles.sortChipText, sortKey === s.key && styles.sortChipTextActive]}
+                  accessible={false}
+                >
+                  {s.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
           <Pressable
             style={[styles.adBtn, adOnly && styles.adBtnActive]}
             onPress={toggleAdOnly}
@@ -279,4 +336,19 @@ const styles = StyleSheet.create({
   count: { color: colors.textDim, fontSize: 14, marginTop: spacing.sm, marginBottom: spacing.sm },
   loadingText: { color: colors.textDim, marginTop: spacing.md, fontSize: 15 },
   footer: { paddingVertical: spacing.lg, alignItems: 'center' },
+  sortLabel: { color: colors.textDim, fontSize: 13, fontWeight: '700', marginBottom: spacing.xs },
+  sortRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  sortChip: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minHeight: 40,
+    justifyContent: 'center',
+  },
+  sortChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  sortChipText: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  sortChipTextActive: { color: colors.onAccent },
 });

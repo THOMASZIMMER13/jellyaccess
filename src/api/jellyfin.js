@@ -139,7 +139,9 @@ export function getEpisodes(server, token, userId, seriesId, seasonId) {
 }
 
 export function getItem(server, token, userId, itemId) {
-  return request(server, `/Users/${userId}/Items/${itemId}`, { token });
+  // Chapters : marqueurs de chapitre pour la navigation pendant la lecture.
+  const q = new URLSearchParams({ Fields: 'Chapters,MediaStreams,Overview' }).toString();
+  return request(server, `/Users/${userId}/Items/${itemId}?${q}`, { token });
 }
 
 // Marqueurs intro / générique de fin (plugin Media Segments de Jellyfin).

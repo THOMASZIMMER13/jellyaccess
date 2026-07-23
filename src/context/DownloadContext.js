@@ -23,6 +23,7 @@ export function DownloadProvider({ children }) {
   const [downloads, setDownloads] = useState({});
   const [active, setActive] = useState({}); // { [itemId]: progress 0..1, -1 = indéterminé }
   const activeRef = useRef(new Set()); // garde synchrone contre les doublons
+  const resumableRef = useRef(new Map()); // téléchargements en cours, pour l'annulation
 
   useEffect(() => {
     ensureDir();
@@ -66,9 +67,11 @@ export function DownloadProvider({ children }) {
         setActive((a) => ({ ...a, [item.Id]: -1 }));
       }
     });
+    resumableRef.current.set(item.Id, resumable);
 
     try {
       const result = await resumable.downloadAsync();
+      if (!result) return; // annulé
       const info = await FileSystem.getInfoAsync(result.uri);
       const next = {
         ...downloads,
@@ -91,12 +94,33 @@ export function DownloadProvider({ children }) {
       persist(next);
     } finally {
       activeRef.current.delete(item.Id);
+      resumableRef.current.delete(item.Id);
       setActive((a) => {
         const c = { ...a };
         delete c[item.Id];
         return c;
       });
     }
+  }
+
+  // Annule un téléchargement en cours et efface le fichier partiel.
+  async function cancelDownload(itemId) {
+    const r = resumableRef.current.get(itemId);
+    if (r) {
+      try {
+        await r.cancelAsync();
+      } catch (e) {}
+    }
+    try {
+      await FileSystem.deleteAsync(`${DL_DIR}${itemId}.mp4`, { idempotent: true });
+    } catch (e) {}
+    activeRef.current.delete(itemId);
+    resumableRef.current.delete(itemId);
+    setActive((a) => {
+      const c = { ...a };
+      delete c[itemId];
+      return c;
+    });
   }
 
   // Télécharger une liste (saison ou série entière), en série pour ne pas saturer
@@ -144,6 +168,7 @@ export function DownloadProvider({ children }) {
         active,
         downloadItem,
         downloadMany,
+        cancelDownload,
         removeDownload,
         isDownloaded,
         localUriFor,

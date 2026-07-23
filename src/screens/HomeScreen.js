@@ -48,14 +48,12 @@ export default function HomeScreen({ navigation }) {
       setSections([]);
       return;
     }
-    const [resume, nextUp, favorites] = await Promise.all([
+    const [resume, favorites] = await Promise.all([
       api.getResume(auth.server, auth.token, auth.userId).catch(() => []),
-      api.getNextUp(auth.server, auth.token, auth.userId).catch(() => []),
       api.getFavorites(auth.server, auth.token, auth.userId).catch(() => []),
     ]);
     const secs = [];
     if (resume.length) secs.push({ title: 'Reprendre la lecture', data: resume, kind: 'resume' });
-    if (nextUp.length) secs.push({ title: 'Épisode suivant', data: nextUp, kind: 'nextup' });
     if (favorites.length) secs.push({ title: 'Favoris', data: favorites, kind: 'favorites' });
     secs.push({ title: 'Bibliothèques', data: orderViews(views), kind: 'library' });
     setSections(secs);
@@ -112,32 +110,6 @@ export default function HomeScreen({ navigation }) {
     );
   }
 
-  // « Épisode suivant » se vide en marquant l'épisode comme vu : la série
-  // proposera alors l'épisode d'après.
-  function confirmSkipNextUp(item) {
-    const name = item.SeriesName ? `${item.SeriesName} — ${item.Name}` : item.Name;
-    Alert.alert(
-      'Marquer comme vu ?',
-      `« ${name} » sera marqué comme vu et disparaîtra d'« Épisode suivant ». La série proposera l'épisode d'après.`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Marquer vu',
-          onPress: async () => {
-            dropFromSection('nextup', item.Id);
-            AccessibilityInfo.announceForAccessibility(`${item.Name} marqué comme vu`);
-            try {
-              await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, true);
-            } catch (e) {
-              AccessibilityInfo.announceForAccessibility('Le serveur a refusé, la liste est rétablie');
-              load();
-            }
-          },
-        },
-      ]
-    );
-  }
-
   // Les actions communes viennent du code partagé ; on n'ajoute ici que
   // celles propres à chaque section de l'accueil.
   function sectionActions(item, kind) {
@@ -145,9 +117,6 @@ export default function HomeScreen({ navigation }) {
     const extra = [];
     if (kind === 'resume') {
       extra.push({ name: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) });
-    }
-    if (kind === 'nextup') {
-      extra.push({ name: 'Marquer comme vu', onPress: () => confirmSkipNextUp(item) });
     }
     return actionsFor(item, extra);
   }
@@ -175,7 +144,14 @@ export default function HomeScreen({ navigation }) {
 
   if (error) {
     const hasLocal = Object.keys(downloads || {}).length > 0;
-    return <ErrorView message={error} onRetry={onRefresh} hasLocalContent={hasLocal} />;
+    return (
+      <ErrorView
+        message={error}
+        onRetry={onRefresh}
+        hasLocalContent={hasLocal}
+        onViewDownloads={() => navigation.navigate('Téléchargements')}
+      />
+    );
   }
 
   return (

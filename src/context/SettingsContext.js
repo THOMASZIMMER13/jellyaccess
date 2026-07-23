@@ -11,6 +11,7 @@ const DEFAULTS = {
   skipForwardSeconds: 30,
   skipBackwardSeconds: 15,
   maxBitrate: 0, // 0 = qualité d'origine (lecture directe, aucun transcodage)
+  autoDeleteWatched: false, // supprimer un téléchargement une fois l'épisode terminé
 };
 
 // Plafonds de débit proposés, en bits par seconde.

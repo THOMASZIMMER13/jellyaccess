@@ -32,7 +32,7 @@ function formatTime(sec) {
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { localUriFor, isDownloaded } = useDownloads();
+  const { localUriFor, isDownloaded, removeDownload } = useDownloads();
   const { settings, update } = useSettings();
   useKeepAwake();
 
@@ -42,9 +42,14 @@ export default function PlayerScreen({ route, navigation }) {
   const [startSeconds, setStartSeconds] = useState(0);
   const [ready, setReady] = useState(false);
   const [nextEpisode, setNextEpisode] = useState(null);
-  const [showSpeeds, setShowSpeeds] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [segments, setSegments] = useState([]);
+  const [chapters, setChapters] = useState([]);
+  const [audioTracks, setAudioTracks] = useState([]);
+  const [subtitleTracks, setSubtitleTracks] = useState([]);
+  const [currentAudioId, setCurrentAudioId] = useState(null);
+  const [currentSubId, setCurrentSubId] = useState(null);
+  const [panel, setPanel] = useState(null); // section dépliée : 'speed' | 'audio' | 'subs' | 'chapters' | 'sleep'
   // Le minuteur ne vaut que pour cette lecture : s'il était enregistré dans les
   // réglages, il couperait toutes les lectures suivantes sans prévenir.
   const [sleepMinutes, setSleepMinutes] = useState(0);
@@ -61,6 +66,7 @@ export default function PlayerScreen({ route, navigation }) {
       const it = await api.getItem(auth.server, auth.token, auth.userId, itemId);
       if (!alive) return;
       setItem(it);
+      setChapters(it.Chapters || []);
       const resumeTicks = it.UserData?.PlaybackPositionTicks || 0;
       setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
       // Métadonnées affichées et annoncées sur l'écran verrouillé / les AirPods.
@@ -144,25 +150,80 @@ export default function PlayerScreen({ route, navigation }) {
   const { status } = useEvent(player, 'statusChange', { status: player?.status });
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
 
-  // Sélectionne la piste audiodescription si l'option est active.
+  // Sélectionne la piste audiodescription si l'option est active, et expose
+  // les pistes audio / sous-titres disponibles pour le choix manuel.
   useEffect(() => {
     if (status !== 'readyToPlay' || !player) return;
     setReady(true);
-    if (settings.preferAudioDescription) {
-      try {
-        const tracks = player.availableAudioTracks || [];
-        const ad = tracks.find((t) =>
+    try {
+      const aTracks = player.availableAudioTracks || [];
+      const sTracks = player.availableSubtitleTracks || [];
+      setAudioTracks(aTracks);
+      setSubtitleTracks(sTracks);
+      setCurrentAudioId(player.audioTrack?.id ?? null);
+      setCurrentSubId(player.subtitleTrack?.id ?? null);
+      if (settings.preferAudioDescription) {
+        const ad = aTracks.find((t) =>
           /audiodescription|audio.?description|description|ad\b|malvoyant/i.test(
             `${t.label || ''} ${t.language || ''}`
           )
         );
         if (ad) {
           player.audioTrack = ad;
+          setCurrentAudioId(ad.id);
           AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
         }
-      } catch (e) {}
-    }
+      }
+    } catch (e) {}
   }, [status, player]);
+
+  function pickAudio(track) {
+    try {
+      player.audioTrack = track;
+      setCurrentAudioId(track.id);
+      setPanel(null);
+      AccessibilityInfo.announceForAccessibility(`Piste audio : ${track.label || track.language}`);
+    } catch (e) {}
+  }
+
+  function pickSubtitle(track) {
+    try {
+      player.subtitleTrack = track; // null = désactiver
+      setCurrentSubId(track?.id ?? null);
+      setPanel(null);
+      AccessibilityInfo.announceForAccessibility(
+        track ? `Sous-titres : ${track.label || track.language}` : 'Sous-titres désactivés'
+      );
+    } catch (e) {}
+  }
+
+  function jumpToChapter(ch) {
+    const sec = (ch.StartPositionTicks || 0) / api.TICKS_PER_SECOND;
+    seekTo(sec);
+    setPanel(null);
+    AccessibilityInfo.announceForAccessibility(`Chapitre : ${ch.Name || formatTime(sec)}`);
+  }
+
+  // Chapitre précédent / suivant relativement à la position actuelle.
+  function chapterStep(dir) {
+    if (!chapters.length) return;
+    const now = currentTime || 0;
+    const starts = chapters.map((c) => (c.StartPositionTicks || 0) / api.TICKS_PER_SECOND);
+    let target;
+    if (dir > 0) {
+      target = chapters.find((c, i) => starts[i] > now + 1);
+    } else {
+      // Le chapitre courant si on y est depuis >3 s, sinon le précédent.
+      for (let i = starts.length - 1; i >= 0; i--) {
+        if (starts[i] < now - 3) {
+          target = chapters[i];
+          break;
+        }
+      }
+    }
+    if (target) jumpToChapter(target);
+    else AccessibilityInfo.announceForAccessibility(dir > 0 ? 'Dernier chapitre' : 'Premier chapitre');
+  }
 
   // Rapport de progression au serveur toutes les ~15 s.
   useEffect(() => {
@@ -198,11 +259,20 @@ export default function PlayerScreen({ route, navigation }) {
 
   // Fin de lecture → épisode suivant automatique.
   const { currentTime } = useEvent(player, 'timeUpdate', { currentTime: 0, currentLiveTimestamp: 0, currentOffsetFromLive: 0, bufferedPosition: 0 });
+  const endHandledRef = useRef(false);
   useEffect(() => {
     if (!ready || !player?.duration) return;
-    if (settings.autoPlayNext && nextEpisode && currentTime > 0 && player.duration - currentTime < 1.5) {
-      AccessibilityInfo.announceForAccessibility('Épisode suivant');
-      navigation.replace('Player', { itemId: nextEpisode.Id });
+    if (currentTime > 0 && player.duration - currentTime < 1.5 && !endHandledRef.current) {
+      endHandledRef.current = true;
+      // Suppression auto du téléchargement une fois l'épisode terminé.
+      if (settings.autoDeleteWatched && item && isDownloaded(item.Id)) {
+        removeDownload(item.Id);
+        AccessibilityInfo.announceForAccessibility('Téléchargement supprimé automatiquement');
+      }
+      if (settings.autoPlayNext && nextEpisode) {
+        AccessibilityInfo.announceForAccessibility('Épisode suivant');
+        navigation.replace('Player', { itemId: nextEpisode.Id });
+      }
     }
   }, [currentTime]);
 
@@ -271,7 +341,6 @@ export default function PlayerScreen({ route, navigation }) {
   function setSpeed(rate) {
     player.playbackRate = rate;
     update({ playbackSpeed: rate });
-    setShowSpeeds(false);
     AccessibilityInfo.announceForAccessibility(`Vitesse ${rate}×`);
   }
 
@@ -394,51 +463,195 @@ export default function PlayerScreen({ route, navigation }) {
         </Pressable>
       ) : null}
 
-      <Pressable
-        style={styles.secondaryBtn}
-        onPress={() => setShowSpeeds((v) => !v)}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel={`Vitesse de lecture, actuellement ${settings.playbackSpeed} fois`}
-        accessibilityState={{ expanded: showSpeeds }}
-      >
-        <Text style={styles.secondaryBtnText} accessible={false}>Vitesse : {settings.playbackSpeed}×</Text>
-      </Pressable>
-      {showSpeeds ? (
+      {/* Chapitres : boutons précédent/suivant s'il y en a. */}
+      {chapters.length > 1 ? (
+        <View style={styles.controls}>
+          <Pressable
+            style={styles.secondaryBtn}
+            onPress={() => chapterStep(-1)}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Chapitre précédent"
+          >
+            <Text style={styles.secondaryBtnText} accessible={false}>Chapitre précédent</Text>
+          </Pressable>
+          <Pressable
+            style={styles.secondaryBtn}
+            onPress={() => chapterStep(1)}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Chapitre suivant"
+          >
+            <Text style={styles.secondaryBtnText} accessible={false}>Chapitre suivant</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Panneau d'options : un seul déplié à la fois. */}
+      <OptionButton
+        label={`Vitesse : ${settings.playbackSpeed}×`}
+        a11y={`Vitesse de lecture, actuellement ${settings.playbackSpeed} fois`}
+        open={panel === 'speed'}
+        onToggle={() => setPanel((p) => (p === 'speed' ? null : 'speed'))}
+      />
+      {panel === 'speed' ? (
         <View style={styles.speedRow}>
           {SPEEDS.map((r) => (
-            <Pressable
+            <Chip
               key={r}
-              style={[styles.speedChip, settings.playbackSpeed === r && styles.speedChipActive]}
-              onPress={() => setSpeed(r)}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel={`Vitesse ${r} fois`}
-              accessibilityState={{ selected: settings.playbackSpeed === r }}
-            >
-              <Text style={styles.speedChipText} accessible={false}>{r}×</Text>
-            </Pressable>
+              label={`${r}×`}
+              a11y={`Vitesse ${r} fois`}
+              selected={settings.playbackSpeed === r}
+              onPress={() => {
+                setSpeed(r);
+                setPanel(null);
+              }}
+            />
           ))}
         </View>
       ) : null}
 
-      <Text style={styles.sectionLabel} accessibilityRole="header">Minuteur de sommeil</Text>
-      <View style={styles.speedRow}>
-        {[0, 15, 30, 45, 60].map((m) => (
-          <Pressable
-            key={m}
-            style={[styles.speedChip, sleepMinutes === m && styles.speedChipActive]}
-            onPress={() => startSleepTimer(m)}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel={m === 0 ? 'Minuteur désactivé' : `Minuteur ${m} minutes`}
-            accessibilityState={{ selected: sleepMinutes === m }}
-          >
-            <Text style={styles.speedChipText} accessible={false}>{m === 0 ? 'Off' : `${m}min`}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {audioTracks.length > 1 ? (
+        <>
+          <OptionButton
+            label="Piste audio"
+            a11y="Choisir la piste audio"
+            open={panel === 'audio'}
+            onToggle={() => setPanel((p) => (p === 'audio' ? null : 'audio'))}
+          />
+          {panel === 'audio' ? (
+            <View style={styles.speedRow}>
+              {audioTracks.map((t) => (
+                <Chip
+                  key={t.id}
+                  label={t.label || t.language || 'Piste'}
+                  a11y={`Piste audio ${t.label || t.language}`}
+                  selected={currentAudioId === t.id}
+                  onPress={() => pickAudio(t)}
+                />
+              ))}
+            </View>
+          ) : null}
+        </>
+      ) : null}
+
+      {subtitleTracks.length > 0 ? (
+        <>
+          <OptionButton
+            label="Sous-titres"
+            a11y="Choisir les sous-titres"
+            open={panel === 'subs'}
+            onToggle={() => setPanel((p) => (p === 'subs' ? null : 'subs'))}
+          />
+          {panel === 'subs' ? (
+            <View style={styles.speedRow}>
+              <Chip
+                label="Aucun"
+                a11y="Désactiver les sous-titres"
+                selected={currentSubId == null}
+                onPress={() => pickSubtitle(null)}
+              />
+              {subtitleTracks.map((t) => (
+                <Chip
+                  key={t.id}
+                  label={t.label || t.language || 'Sous-titre'}
+                  a11y={`Sous-titres ${t.label || t.language}`}
+                  selected={currentSubId === t.id}
+                  onPress={() => pickSubtitle(t)}
+                />
+              ))}
+            </View>
+          ) : null}
+        </>
+      ) : null}
+
+      {chapters.length > 1 ? (
+        <>
+          <OptionButton
+            label="Aller à un chapitre"
+            a11y={`Aller à un chapitre, ${chapters.length} chapitres`}
+            open={panel === 'chapters'}
+            onToggle={() => setPanel((p) => (p === 'chapters' ? null : 'chapters'))}
+          />
+          {panel === 'chapters'
+            ? chapters.map((ch, idx) => (
+                <Pressable
+                  key={idx}
+                  style={styles.chapterRow}
+                  onPress={() => jumpToChapter(ch)}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${ch.Name || `Chapitre ${idx + 1}`}, à ${formatTime(
+                    (ch.StartPositionTicks || 0) / api.TICKS_PER_SECOND
+                  )}`}
+                >
+                  <Text style={styles.chapterText} accessible={false}>
+                    {ch.Name || `Chapitre ${idx + 1}`} — {formatTime(
+                      (ch.StartPositionTicks || 0) / api.TICKS_PER_SECOND
+                    )}
+                  </Text>
+                </Pressable>
+              ))
+            : null}
+        </>
+      ) : null}
+
+      <OptionButton
+        label="Minuteur de sommeil"
+        a11y={sleepMinutes > 0 ? `Minuteur, ${sleepMinutes} minutes` : 'Minuteur de sommeil, désactivé'}
+        open={panel === 'sleep'}
+        onToggle={() => setPanel((p) => (p === 'sleep' ? null : 'sleep'))}
+      />
+      {panel === 'sleep' ? (
+        <View style={styles.speedRow}>
+          {[0, 15, 30, 45, 60].map((m) => (
+            <Chip
+              key={m}
+              label={m === 0 ? 'Off' : `${m}min`}
+              a11y={m === 0 ? 'Minuteur désactivé' : `Minuteur ${m} minutes`}
+              selected={sleepMinutes === m}
+              onPress={() => startSleepTimer(m)}
+            />
+          ))}
+        </View>
+      ) : null}
     </ScrollView>
+  );
+}
+
+// Bouton d'ouverture d'une section d'options.
+function OptionButton({ label, a11y, open, onToggle }) {
+  return (
+    <Pressable
+      style={styles.secondaryBtn}
+      onPress={onToggle}
+      accessible={true}
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      accessibilityState={{ expanded: open }}
+    >
+      <Text style={styles.secondaryBtnText} accessible={false}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+// Puce sélectionnable (vitesse, piste, minuteur…).
+function Chip({ label, a11y, selected, onPress }) {
+  return (
+    <Pressable
+      style={[styles.speedChip, selected && styles.speedChipActive]}
+      onPress={onPress}
+      accessible={true}
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      accessibilityState={{ selected }}
+    >
+      <Text style={styles.speedChipText} accessible={false}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -502,4 +715,15 @@ const styles = StyleSheet.create({
   speedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   speedChipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   sectionLabel: { color: colors.text, fontSize: 18, fontWeight: '700', marginTop: spacing.lg },
+  chapterRow: {
+    backgroundColor: colors.surface,
+    borderRadius: 8,
+    padding: spacing.md,
+    marginTop: spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  chapterText: { color: colors.text, fontSize: 15 },
 });
