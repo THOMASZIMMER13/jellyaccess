@@ -67,30 +67,32 @@ quotidien. À faire en premier.
 
 - [ ] **T5. Téléchargements reprenables** — sauvegarder l'état de reprise pour
   qu'une fermeture de l'app ne perde pas un téléchargement en cours.
+  *(Reporté : nécessite de persister l'état du download entre lancements.)*
 
-- [ ] **T6. File de téléchargement** — garde anti-double-lancement, et
-  possibilité d'annuler / mettre en pause un téléchargement.
+- [x] **T6. File de téléchargement** — garde anti-double-lancement + annulation
+  d'un téléchargement en cours (fait). *Mise en pause reportée.*
 
-- [ ] **F2. Mode hors-ligne intelligent** — si le serveur est injoignable,
-  basculer automatiquement sur les téléchargements locaux et l'annoncer,
-  au lieu d'afficher des écrans vides.
+- [x] **F2. Mode hors-ligne intelligent** — écran d'erreur avec bouton « Voir
+  mes téléchargements ».
 
-- [ ] **F8. Gestion du stockage** — suppression automatique après visionnage
-  (optionnelle) et alerte de limite de stockage.
+- [x] **F8. Gestion du stockage** — suppression automatique après visionnage
+  (réglage optionnel). *Alerte de limite de stockage reportée.*
 
 ---
 
 ## LOT 4 — Fonctions de lecture avancées
 
-- [ ] **F3. Choix manuel de piste audio** pendant la lecture — aujourd'hui
-  seule la sélection automatique de l'audiodescription existe.
+- [x] **F3. Choix manuel de piste audio** pendant la lecture (panneau « Piste
+  audio »). *Limite : sur un MKV remuxé en HLS, le serveur fige l'audio au
+  transcodage — le choix multiple n'apparaît que sur les fichiers lus en direct
+  (MP4). L'audiodescription auto reste gérée côté serveur.*
 
-- [ ] **F4. Navigation par chapitres** — avec annonce du titre de chapitre.
+- [x] **F4. Navigation par chapitres** — boutons précédent/suivant + liste,
+  avec annonce du nom de chapitre. *(Nécessite des chapitres dans le média.)*
 
-- [ ] **F5. Sous-titres** — activation et choix de piste.
+- [x] **F5. Sous-titres** — activation, choix de piste et « Aucun ».
 
-- [ ] **F6. Tri et filtres avancés** — par date d'ajout, non vus, genre, durée
-  (actuellement : filtre par nom uniquement).
+- [x] **F6. Tri et filtres avancés** — nom, récents, non vus, mieux notés.
 
 ---
 
