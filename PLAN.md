@@ -96,18 +96,18 @@ quotidien. À faire en premier.
 
 ---
 
-## LOT 5 — Accessibilité fine
+## LOT 5 — Accessibilité fine  (fait)
 
-- [ ] **A4. Dynamic Type** — les tailles de police sont figées ; l'app ignore
-  le réglage de taille de texte d'iOS. À rendre proportionnel.
+- [x] **A4. Dynamic Type** — le texte suit la taille de police d'iOS ; cartes
+  élargies pour ne pas tronquer. Zoom système et Smart Invert pris en compte.
 
-- [ ] **A5. Écrans de chargement annoncés** — les roues de chargement sont
-  actuellement muettes.
+- [x] **A5. Écrans de chargement annoncés** (`accessibilityLiveRegion`).
 
-- [ ] **A6. Focus VoiceOver à l'ouverture d'un écran** — positionner
-  explicitement le focus sur le titre.
+- [x] **A6. Focus VoiceOver** placé sur le titre à l'ouverture des écrans.
 
-- [ ] **A7. Annonce « recherche en cours »** dans l'onglet Recherche.
+- [x] **A7. Annonce « recherche en cours »** dans l'onglet Recherche.
+
+- [x] **Thème manuel** (Système / Sombre / Clair) — appliqué au lancement.
 
 ---
 
@@ -136,8 +136,9 @@ toutes 44 px minimum. Restent :
 
 Utiles mais pas indispensables à ton usage ; à trancher ensemble.
 
-- [ ] **F9. Collections et playlists**
-- [ ] **F10. Multi-utilisateur / changement de profil**
+- [x] **F9. Collections et playlists** — sections navigables sur l'accueil.
+- [x] **F10. Multi-utilisateur** — plusieurs comptes, bascule instantanée,
+  ajout / retrait (jeton par compte dans le trousseau).
 
 ---
 
@@ -152,9 +153,8 @@ Fonctions présentes chez les grandes apps, réalistes à ajouter ici.
 - [x] **P2. Téléchargement auto de l'épisode suivant** — réglage optionnel,
   déclenché uniquement en Wi-Fi.
 
-- [ ] **P3. Miniatures d'aperçu (trickplay)** — afficher une vignette quand on
-  déplace la barre de progression. Nécessite de récupérer les images trickplay
-  de Jellyfin (peu utile pour un usage VoiceOver, mais confort visuel).
+- [x] **P3. Miniatures d'aperçu (trickplay)** — vignette affichée en déplaçant
+  la barre de progression (si le serveur a généré les images).
 
 - [ ] **P4. Chromecast** — envoyer la lecture vers une TV Chromecast/Google.
   Chantier lourd : nécessite un module natif (`react-native-google-cast`) et un
@@ -163,7 +163,8 @@ Fonctions présentes chez les grandes apps, réalistes à ajouter ici.
 - [ ] **P5. Notifications de nouveaux épisodes** — nécessite un service de
   notifications (côté serveur ou push Expo).
 
-- [ ] **P6. Recherche vocale** — dictée dans le champ de recherche.
+- [x] **P6. Recherche vocale** — déjà disponible via le micro de dictée du
+  clavier iOS dans le champ de recherche (rien à coder).
 
 - [ ] **P7. Statistiques de visionnage** — temps passé, historique (façon Plex).
 
