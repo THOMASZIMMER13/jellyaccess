@@ -48,13 +48,17 @@ export default function HomeScreen({ navigation }) {
       setSections([]);
       return;
     }
-    const [resume, favorites] = await Promise.all([
+    const [resume, favorites, collections, playlists] = await Promise.all([
       api.getResume(auth.server, auth.token, auth.userId).catch(() => []),
       api.getFavorites(auth.server, auth.token, auth.userId).catch(() => []),
+      api.getCollections(auth.server, auth.token, auth.userId).catch(() => []),
+      api.getPlaylists(auth.server, auth.token, auth.userId).catch(() => []),
     ]);
     const secs = [];
     if (resume.length) secs.push({ title: 'Reprendre la lecture', data: resume, kind: 'resume' });
     if (favorites.length) secs.push({ title: 'Favoris', data: favorites, kind: 'favorites' });
+    if (collections.length) secs.push({ title: 'Collections', data: collections, kind: 'folder' });
+    if (playlists.length) secs.push({ title: 'Playlists', data: playlists, kind: 'folder' });
     secs.push({ title: 'Bibliothèques', data: orderViews(views), kind: 'library' });
     setSections(secs);
   }, [auth]);
@@ -113,7 +117,8 @@ export default function HomeScreen({ navigation }) {
   // Les actions communes viennent du code partagé ; on n'ajoute ici que
   // celles propres à chaque section de l'accueil.
   function sectionActions(item, kind) {
-    if (kind === 'library') return undefined;
+    // Pas d'actions média sur les bibliothèques, collections et playlists.
+    if (kind === 'library' || kind === 'folder') return undefined;
     const extra = [];
     if (kind === 'resume') {
       extra.push({ name: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) });
@@ -122,7 +127,8 @@ export default function HomeScreen({ navigation }) {
   }
 
   function openItem(item, kind) {
-    if (kind === 'library') {
+    if (kind === 'library' || kind === 'folder') {
+      // Bibliothèque, collection ou playlist : on parcourt son contenu.
       navigation.navigate('LibraryItems', { parentId: item.Id, title: item.Name });
     } else if (item.Type === 'Episode' || item.Type === 'Movie') {
       navigation.navigate('Player', { itemId: item.Id });

@@ -115,6 +115,30 @@ export function getNextUp(server, token, userId) {
   return request(server, `/Shows/NextUp?${q}`, { token }).then((r) => r.Items || []);
 }
 
+// Playlists de l'utilisateur (dossiers navigables).
+export function getPlaylists(server, token, userId) {
+  return getItems(server, token, userId, {
+    IncludeItemTypes: 'Playlist',
+    Recursive: 'true',
+    SortBy: 'SortName',
+    SortOrder: 'Ascending',
+    Fields: 'PrimaryImageAspectRatio',
+    Limit: 100,
+  });
+}
+
+// Collections (BoxSet) — regroupements de films/séries.
+export function getCollections(server, token, userId) {
+  return getItems(server, token, userId, {
+    IncludeItemTypes: 'BoxSet',
+    Recursive: 'true',
+    SortBy: 'SortName',
+    SortOrder: 'Ascending',
+    Fields: 'PrimaryImageAspectRatio',
+    Limit: 100,
+  });
+}
+
 // Éléments marqués comme favoris.
 export function getFavorites(server, token, userId) {
   return getItems(server, token, userId, {
