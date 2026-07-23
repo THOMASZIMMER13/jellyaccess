@@ -8,9 +8,10 @@ import {
   AccessibilityInfo,
   ScrollView,
 } from 'react-native';
-import { VideoView, useVideoPlayer } from 'expo-video';
+import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
 import { useEvent } from 'expo';
 import { useKeepAwake } from 'expo-keep-awake';
+import * as Network from 'expo-network';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import { useSettings } from '../context/SettingsContext';
@@ -32,7 +33,7 @@ function formatTime(sec) {
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { localUriFor, isDownloaded, removeDownload } = useDownloads();
+  const { localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
   const { settings, update } = useSettings();
   useKeepAwake();
 
@@ -259,6 +260,25 @@ export default function PlayerScreen({ route, navigation }) {
 
   // Fin de lecture → épisode suivant automatique.
   const { currentTime } = useEvent(player, 'timeUpdate', { currentTime: 0, currentLiveTimestamp: 0, currentOffsetFromLive: 0, bufferedPosition: 0 });
+  // Pré-téléchargement de l'épisode suivant, uniquement en Wi-Fi pour ne pas
+  // consommer de données mobiles.
+  useEffect(() => {
+    if (!settings.autoDownloadNext || !nextEpisode) return;
+    if (isDownloaded(nextEpisode.Id)) return;
+    let alive = true;
+    Network.getNetworkStateAsync()
+      .then((state) => {
+        if (alive && state.type === Network.NetworkStateType.WIFI) {
+          downloadItem(nextEpisode).catch(() => {});
+          AccessibilityInfo.announceForAccessibility('Téléchargement du prochain épisode lancé');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [nextEpisode, settings.autoDownloadNext]);
+
   const endHandledRef = useRef(false);
   useEffect(() => {
     if (!ready || !player?.duration) return;
@@ -402,6 +422,22 @@ export default function PlayerScreen({ route, navigation }) {
         {item.Name}
       </Text>
       {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
+
+      {/* Bouton AirPlay : ouvre le sélecteur d'appareils (Apple TV, enceintes…). */}
+      <View
+        style={styles.airplayRow}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel="AirPlay, diffuser vers un autre appareil"
+      >
+        <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
+        <VideoAirPlayButton
+          player={player}
+          tint={colors.text}
+          activeTint={colors.accent}
+          style={styles.airplayBtn}
+        />
+      </View>
 
       <SeekBar position={pos} duration={duration} onSeek={seekTo} step={settings.skipForwardSeconds} />
 
@@ -726,4 +762,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chapterText: { color: colors.text, fontSize: 15 },
+  airplayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  airplayLabel: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  airplayBtn: { width: 44, height: 44 },
 });

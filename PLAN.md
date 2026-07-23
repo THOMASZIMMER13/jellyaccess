@@ -141,6 +141,34 @@ Utiles mais pas indispensables à ton usage ; à trancher ensemble.
 
 ---
 
+## LOT 8 — Vers le niveau Plex / Netflix
+
+Fonctions présentes chez les grandes apps, réalistes à ajouter ici.
+
+- [x] **P1. AirPlay** — bouton dédié dans le lecteur (`VideoAirPlayButton`),
+  diffusion vers Apple TV / enceintes. (Fonctionnait déjà en arrière-plan via
+  `allowsExternalPlayback` ; il manquait le bouton.)
+
+- [x] **P2. Téléchargement auto de l'épisode suivant** — réglage optionnel,
+  déclenché uniquement en Wi-Fi.
+
+- [ ] **P3. Miniatures d'aperçu (trickplay)** — afficher une vignette quand on
+  déplace la barre de progression. Nécessite de récupérer les images trickplay
+  de Jellyfin (peu utile pour un usage VoiceOver, mais confort visuel).
+
+- [ ] **P4. Chromecast** — envoyer la lecture vers une TV Chromecast/Google.
+  Chantier lourd : nécessite un module natif (`react-native-google-cast`) et un
+  plugin de configuration, donc un vrai travail d'intégration au build.
+
+- [ ] **P5. Notifications de nouveaux épisodes** — nécessite un service de
+  notifications (côté serveur ou push Expo).
+
+- [ ] **P6. Recherche vocale** — dictée dans le champ de recherche.
+
+- [ ] **P7. Statistiques de visionnage** — temps passé, historique (façon Plex).
+
+---
+
 ## Dette technique à surveiller
 
 - **Correctifs `patch-package`** : deux correctifs maison sont appliqués

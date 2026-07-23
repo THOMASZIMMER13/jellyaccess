@@ -69,6 +69,18 @@ export default function SettingsScreen() {
         />
       </Row>
 
+      <Row
+        label="Télécharger le prochain épisode"
+        hint="Pré-télécharger l'épisode suivant, uniquement en Wi-Fi"
+      >
+        <Switch
+          value={settings.autoDownloadNext}
+          onValueChange={(v) => update({ autoDownloadNext: v })}
+          accessibilityLabel="Télécharger automatiquement le prochain épisode en Wi-Fi"
+          trackColor={{ true: colors.accent, false: colors.border }}
+        />
+      </Row>
+
       <Text style={styles.section} accessibilityRole="header">Qualité de lecture</Text>
       <Text style={styles.sectionHint}>
         « Origine » lit le fichier tel quel, sans effort pour le NAS. Un plafond réduit les
