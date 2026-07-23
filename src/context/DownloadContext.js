@@ -53,14 +53,24 @@ export function DownloadProvider({ children }) {
     });
   }, []);
 
-  function persist(next) {
-    setDownloads(next);
-    AsyncStorage.setItem(KEY, JSON.stringify(next));
+  // Mise à jour FONCTIONNELLE obligatoire : pendant un téléchargement de saison,
+  // les finalisations s'enchaînent ; fusionner à partir d'une copie figée
+  // (closure) écraserait les épisodes déjà enregistrés — seul le dernier
+  // survivrait. On part donc toujours de l'état le plus récent.
+  function updateDownloads(updater) {
+    setDownloads((prev) => {
+      const next = updater(prev);
+      AsyncStorage.setItem(KEY, JSON.stringify(next));
+      return next;
+    });
   }
 
-  function persistPaused(next) {
-    setPaused(next);
-    AsyncStorage.setItem(PAUSED_KEY, JSON.stringify(next));
+  function updatePaused(updater) {
+    setPaused((prev) => {
+      const next = updater(prev);
+      AsyncStorage.setItem(PAUSED_KEY, JSON.stringify(next));
+      return next;
+    });
   }
 
   function progressCallback(itemId) {
@@ -80,10 +90,10 @@ export function DownloadProvider({ children }) {
       const result = await runner();
       if (!result) return; // annulé ou mis en pause
       const info = await FileSystem.getInfoAsync(result.uri);
-      persist({
-        ...downloads,
+      updateDownloads((prev) => ({
+        ...prev,
         [itemId]: { item: slimItem(item), localUri: result.uri, sizeBytes: info.size || 0, status: 'done' },
-      });
+      }));
     } finally {
       activeRef.current.delete(itemId);
       resumableRef.current.delete(itemId);
@@ -128,7 +138,10 @@ export function DownloadProvider({ children }) {
     if (!r || !meta) return;
     try {
       const savable = await r.pauseAsync();
-      persistPaused({ ...paused, [itemId]: { item: slimItem(meta.item), url: meta.url, fileUri: meta.fileUri, savable } });
+      updatePaused((prev) => ({
+        ...prev,
+        [itemId]: { item: slimItem(meta.item), url: meta.url, fileUri: meta.fileUri, savable },
+      }));
       activeRef.current.delete(itemId);
       resumableRef.current.delete(itemId);
       setActive((a) => {
@@ -145,9 +158,11 @@ export function DownloadProvider({ children }) {
     const p = paused[itemId];
     if (!p || activeRef.current.has(itemId)) return;
     activeRef.current.add(itemId);
-    const np = { ...paused };
-    delete np[itemId];
-    persistPaused(np);
+    updatePaused((prev) => {
+      const np = { ...prev };
+      delete np[itemId];
+      return np;
+    });
     metaRef.current.set(itemId, { item: p.item, url: p.url, fileUri: p.fileUri });
     setActive((a) => ({ ...a, [itemId]: -1 }));
     AccessibilityInfo.announceForAccessibility(`Reprise du téléchargement de ${p.item.Name}`);
@@ -174,11 +189,12 @@ export function DownloadProvider({ children }) {
     activeRef.current.delete(itemId);
     resumableRef.current.delete(itemId);
     metaRef.current.delete(itemId);
-    if (paused[itemId]) {
-      const np = { ...paused };
+    updatePaused((prev) => {
+      if (!prev[itemId]) return prev;
+      const np = { ...prev };
       delete np[itemId];
-      persistPaused(np);
-    }
+      return np;
+    });
     setActive((a) => {
       const c = { ...a };
       delete c[itemId];
@@ -207,9 +223,11 @@ export function DownloadProvider({ children }) {
         await FileSystem.deleteAsync(entry.localUri, { idempotent: true });
       } catch (e) {}
     }
-    const next = { ...downloads };
-    delete next[itemId];
-    persist(next);
+    updateDownloads((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
   }
 
   function isDownloaded(itemId) {
