@@ -75,6 +75,8 @@ export default function LiveTVScreen({ navigation }) {
         </Text>
         <Text style={styles.hint}>
           Importe une playlist IPTV au format M3U pour regarder tes chaînes en direct.
+          {'\n\n'}Deux façons : coller une URL ci-dessous, ou depuis l'app Fichiers, ouvrir ton
+          fichier .m3u avec « Partager », puis « JellyAccess ».
         </Text>
         <Pressable
           style={styles.primaryBtn}

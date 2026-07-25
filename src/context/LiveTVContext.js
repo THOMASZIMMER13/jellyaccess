@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
 
 const LiveTVContext = createContext(null);
 const KEY = 'jellyaccess.livetv';
@@ -67,12 +68,18 @@ export function LiveTVProvider({ children }) {
     return chans.length;
   }
 
+  // Importe un fichier .m3u reçu via « Ouvrir dans JellyAccess » (partage iOS).
+  async function importFromUri(uri, name) {
+    const text = await FileSystem.readAsStringAsync(uri);
+    return importText(text, name || 'Fichier M3U');
+  }
+
   function clear() {
     persist([], null);
   }
 
   return (
-    <LiveTVContext.Provider value={{ channels, source, ready, importText, clear }}>
+    <LiveTVContext.Provider value={{ channels, source, ready, importText, importFromUri, clear }}>
       {children}
     </LiveTVContext.Provider>
   );

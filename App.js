@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
-import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { View, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo } from 'react-native';
+import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StatusBar } from 'expo-status-bar';
@@ -9,7 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { SettingsProvider } from './src/context/SettingsContext';
 import { DownloadProvider } from './src/context/DownloadContext';
-import { LiveTVProvider } from './src/context/LiveTVContext';
+import { LiveTVProvider, useLiveTV } from './src/context/LiveTVContext';
 
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
@@ -27,6 +27,28 @@ import { colors, isLight } from './src/theme';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+const navigationRef = createNavigationContainerRef();
+
+// Reçoit un fichier .m3u ouvert depuis Fichiers / le partage iOS (« Ouvrir dans
+// JellyAccess »), l'importe et bascule sur l'onglet TV en direct.
+function FileOpenHandler() {
+  const { importFromUri } = useLiveTV();
+  useEffect(() => {
+    async function handle(url) {
+      if (!url || !url.startsWith('file://')) return;
+      try {
+        const name = decodeURIComponent(url.split('/').pop() || 'Playlist');
+        const n = await importFromUri(url, name);
+        AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
+        if (navigationRef.isReady()) navigationRef.navigate('TV en direct');
+      } catch (e) {}
+    }
+    Linking.getInitialURL().then(handle);
+    const sub = Linking.addEventListener('url', (e) => handle(e.url));
+    return () => sub.remove();
+  }, []);
+  return null;
+}
 
 const navTheme = {
   ...DefaultTheme,
@@ -172,8 +194,9 @@ export default function App() {
         <SettingsProvider>
           <DownloadProvider>
             <LiveTVProvider>
-              <NavigationContainer theme={navTheme}>
+              <NavigationContainer theme={navTheme} ref={navigationRef}>
                 <StatusBar style={isLight ? 'dark' : 'light'} />
+                <FileOpenHandler />
                 <Root />
               </NavigationContainer>
             </LiveTVProvider>
