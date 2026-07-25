@@ -10,8 +10,6 @@ import {
   AccessibilityInfo,
   Alert,
 } from 'react-native';
-import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
 import { useLiveTV } from '../context/LiveTVContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { colors, spacing } from '../theme';
@@ -22,42 +20,34 @@ export default function LiveTVScreen({ navigation }) {
   const [busy, setBusy] = useState(false);
   const titleRef = useA11yFocus();
 
-  // Import depuis un fichier .m3u choisi dans l'app Fichiers.
-  async function importFile() {
-    try {
-      const res = await DocumentPicker.getDocumentAsync({
-        type: ['audio/x-mpegurl', 'application/x-mpegurl', 'application/vnd.apple.mpegurl', '*/*'],
-        copyToCacheDirectory: true,
-      });
-      if (res.canceled || !res.assets?.[0]) return;
-      setBusy(true);
-      const asset = res.assets[0];
-      const text = await FileSystem.readAsStringAsync(asset.uri);
-      const n = importText(text, asset.name || 'Fichier M3U');
-      AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
-    } catch (e) {
-      Alert.alert('Import impossible', e.message || 'Fichier illisible.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   // Import depuis une URL (la plupart des abonnements IPTV en fournissent une).
+  // Pas de module natif : simple téléchargement du fichier M3U.
   function importUrl() {
-    Alert.prompt?.('Importer depuis une URL', 'Colle l’adresse de ta playlist M3U', async (url) => {
-      if (!url) return;
-      try {
-        setBusy(true);
-        const resp = await fetch(url.trim());
-        const text = await resp.text();
-        const n = importText(text, 'Playlist en ligne');
-        AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
-      } catch (e) {
-        Alert.alert('Import impossible', e.message || 'URL injoignable.');
-      } finally {
-        setBusy(false);
-      }
-    });
+    if (!Alert.prompt) {
+      Alert.alert('Non disponible', "L'import par URL nécessite iOS.");
+      return;
+    }
+    Alert.prompt(
+      'Importer une playlist',
+      "Colle l'adresse (URL) de ta playlist M3U",
+      async (url) => {
+        if (!url || !url.trim()) return;
+        try {
+          setBusy(true);
+          const resp = await fetch(url.trim());
+          const text = await resp.text();
+          const n = importText(text, 'Playlist IPTV');
+          AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
+        } catch (e) {
+          Alert.alert('Import impossible', e.message || 'URL injoignable.');
+        } finally {
+          setBusy(false);
+        }
+      },
+      'plain-text',
+      '',
+      'url'
+    );
   }
 
   const filtered = useMemo(() => {
@@ -88,24 +78,13 @@ export default function LiveTVScreen({ navigation }) {
         </Text>
         <Pressable
           style={styles.primaryBtn}
-          onPress={importFile}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel="Importer un fichier M3U depuis l'app Fichiers"
-        >
-          <Text style={styles.primaryBtnText} accessible={false}>
-            Importer un fichier M3U
-          </Text>
-        </Pressable>
-        <Pressable
-          style={styles.secondaryBtn}
           onPress={importUrl}
           accessible={true}
           accessibilityRole="button"
-          accessibilityLabel="Importer une playlist depuis une adresse internet"
+          accessibilityLabel="Importer une playlist M3U depuis une adresse internet"
         >
-          <Text style={styles.secondaryBtnText} accessible={false}>
-            Importer depuis une URL
+          <Text style={styles.primaryBtnText} accessible={false}>
+            Importer une playlist (URL M3U)
           </Text>
         </Pressable>
         {busy ? <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.lg }} /> : null}
@@ -142,10 +121,10 @@ export default function LiveTVScreen({ navigation }) {
           <View style={styles.rowBtns}>
             <Pressable
               style={styles.smallBtn}
-              onPress={importFile}
+              onPress={importUrl}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Remplacer la playlist par un nouveau fichier M3U"
+              accessibilityLabel="Remplacer la playlist par une nouvelle URL M3U"
             >
               <Text style={styles.smallBtnText} accessible={false}>
                 Changer de playlist

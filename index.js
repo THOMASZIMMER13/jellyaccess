@@ -1,25 +1,8 @@
 import { registerRootComponent } from 'expo';
-import { Appearance } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { THEME_KEY } from './src/constants';
 
-// Thème manuel : on lit le choix AVANT de charger l'app. Comme les styles
-// (StyleSheet.create) figent les couleurs à l'import, appliquer le thème ici
-// puis importer App ensuite suffit à forcer sombre/clair sans refondre tous les
-// écrans. Un changement dans les réglages prend donc effet au prochain
-// lancement — ce qui est annoncé à l'utilisateur.
+import App from './App';
 
-async function boot() {
-  try {
-    const pref = await AsyncStorage.getItem(THEME_KEY);
-    if (pref === 'dark' || pref === 'light') {
-      Appearance.setColorScheme(pref);
-    } else {
-      Appearance.setColorScheme(null); // suivre le système
-    }
-  } catch (e) {}
-  const App = require('./App').default;
-  registerRootComponent(App);
-}
-
-boot();
+// registerRootComponent DOIT être appelé de façon synchrone au chargement du
+// module : le différer (await) provoque « Application main has not been
+// registered » et l'app ne s'ouvre pas. L'app suit le thème système d'iOS.
+registerRootComponent(App);

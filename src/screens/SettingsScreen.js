@@ -1,17 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { View, Text, Switch, Pressable, ScrollView, StyleSheet, AccessibilityInfo, Alert } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
-import { THEME_KEY } from '../constants';
 import { colors, spacing, isLight } from '../theme';
-
-const THEME_OPTIONS = [
-  { key: 'system', label: 'Système', a11y: 'Thème automatique, suit iOS' },
-  { key: 'dark', label: 'Sombre', a11y: 'Thème sombre' },
-  { key: 'light', label: 'Clair', a11y: 'Thème clair' },
-];
 
 function Row({ label, hint, children }) {
   return (
@@ -29,19 +21,6 @@ export default function SettingsScreen() {
   const { auth, accounts, logout, switchAccount, beginAddAccount, removeAccount } = useAuth();
   const { settings, update } = useSettings();
   const titleRef = useA11yFocus();
-  const [theme, setTheme] = useState('system');
-
-  useEffect(() => {
-    AsyncStorage.getItem(THEME_KEY).then((v) => setTheme(v || 'system'));
-  }, []);
-
-  function pickTheme(key) {
-    setTheme(key);
-    AsyncStorage.setItem(THEME_KEY, key);
-    AccessibilityInfo.announceForAccessibility(
-      `Thème ${key === 'system' ? 'automatique' : key === 'dark' ? 'sombre' : 'clair'} choisi. Il s'appliquera au prochain lancement de l'application.`
-    );
-  }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -218,25 +197,6 @@ export default function SettingsScreen() {
       </Row>
 
       <Text style={styles.section} accessibilityRole="header">Affichage et accessibilité</Text>
-      <Text style={styles.rowLabel}>Thème</Text>
-      <View style={styles.chipRow}>
-        {THEME_OPTIONS.map((o) => (
-          <Pressable
-            key={o.key}
-            style={[styles.chip, theme === o.key && styles.chipActive]}
-            onPress={() => pickTheme(o.key)}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel={o.a11y}
-            accessibilityState={{ selected: theme === o.key }}
-          >
-            <Text style={styles.chipText} accessible={false}>{o.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text style={styles.displayInfo}>
-        Le thème s'applique au prochain lancement de l'application.
-      </Text>
       <Text style={styles.displayInfo}>
         JellyAccess suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (change dans
         Réglages iOS, Luminosité et affichage) ; taille du texte (Réglages iOS, Accessibilité,
