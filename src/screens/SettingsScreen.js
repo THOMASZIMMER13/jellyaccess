@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Switch, Pressable, ScrollView, StyleSheet, AccessibilityInfo, Alert } from 'react-native';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet, AccessibilityInfo, Alert, TextInput } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
@@ -196,6 +196,35 @@ export default function SettingsScreen() {
         </View>
       </Row>
 
+      <Text style={styles.section} accessibilityRole="header">Enregistrement TV</Text>
+      <Text style={styles.displayInfo}>
+        Adresse et jeton du service d'enregistrement de ton NAS (le jeton est dans
+        ~/jellyaccess-recorder/token.txt).
+      </Text>
+      <Text style={styles.rowLabel}>Adresse du service</Text>
+      <TextInput
+        style={styles.input}
+        value={settings.recorderUrl}
+        onChangeText={(v) => update({ recorderUrl: v })}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        accessibilityLabel="Adresse du service d'enregistrement"
+        placeholder="http://192.168.1.120:8097"
+        placeholderTextColor={colors.textDim}
+      />
+      <Text style={styles.rowLabel}>Jeton du service</Text>
+      <TextInput
+        style={styles.input}
+        value={settings.recorderToken}
+        onChangeText={(v) => update({ recorderToken: v.trim() })}
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel="Jeton du service d'enregistrement"
+        placeholder="jeton…"
+        placeholderTextColor={colors.textDim}
+      />
+
       <Text style={styles.section} accessibilityRole="header">Affichage et accessibilité</Text>
       <Text style={styles.displayInfo}>
         JellyAccess suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (change dans
@@ -225,6 +254,17 @@ const styles = StyleSheet.create({
   account: { color: colors.text, fontSize: 17 },
   accountDim: { color: colors.textDim, fontSize: 14, marginTop: 2 },
   displayInfo: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: spacing.xs },
+  input: {
+    backgroundColor: colors.surface,
+    color: colors.text,
+    borderRadius: 10,
+    padding: spacing.md,
+    fontSize: 16,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
   accountRow: {
     flexDirection: 'row',
     alignItems: 'center',
