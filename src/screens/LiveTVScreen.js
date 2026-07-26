@@ -11,8 +11,12 @@ import {
   Alert,
 } from 'react-native';
 import { useLiveTV } from '../context/LiveTVContext';
+import { useSettings } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import * as recorder from '../api/recorder';
 import { colors, spacing } from '../theme';
+
+const REC_DURATIONS = [30, 60, 90, 120, 180];
 
 function hhmm(ms) {
   if (!ms) return '';
@@ -22,9 +26,82 @@ function hhmm(ms) {
 
 export default function LiveTVScreen({ navigation }) {
   const { channels, source, epgSource, ready, importText, importEpg, programsFor, clear } = useLiveTV();
+  const { settings } = useSettings();
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const titleRef = useA11yFocus();
+
+  function needRecorder() {
+    if (!settings.recorderToken) {
+      Alert.alert('Service non configuré', 'Renseigne le jeton du service dans Réglages → Enregistrement TV.');
+      return true;
+    }
+    return false;
+  }
+
+  async function sendRecord(channel, opts, msg) {
+    if (needRecorder()) return;
+    try {
+      await recorder.record(settings, {
+        channelUrl: channel.url,
+        name: channel.name,
+        userAgent: channel.userAgent,
+        ...opts,
+      });
+      AccessibilityInfo.announceForAccessibility(msg);
+      Alert.alert('Enregistrement', msg);
+    } catch (e) {
+      Alert.alert('Enregistrement impossible', e.message || 'Service injoignable.');
+    }
+  }
+
+  function recordNow(channel) {
+    Alert.alert('Enregistrer maintenant', 'Durée ?', [
+      ...REC_DURATIONS.map((m) => ({
+        text: `${m} min`,
+        onPress: () => sendRecord(channel, { durationSec: m * 60 }, `${channel.name} : enregistrement de ${m} min lancé`),
+      })),
+      { text: 'Annuler', style: 'cancel' },
+    ]);
+  }
+
+  // Programme le prochain programme (via EPG) : du début à la fin.
+  function scheduleNext(channel) {
+    const { next } = programsFor(channel.tvgId);
+    if (!next || !next.stop) {
+      Alert.alert('Guide indisponible', "Pas d'horaires pour cette chaîne (importe un guide EPG).");
+      return;
+    }
+    const durationSec = Math.max(60, Math.round((next.stop - next.start) / 1000));
+    sendRecord(
+      channel,
+      { durationSec, startEpoch: Math.floor(next.start / 1000) },
+      `Programmé : ${next.title || channel.name} à ${hhmm(next.start)}`
+    );
+  }
+
+  function recordDaily(channel) {
+    const { now, next } = programsFor(channel.tvgId);
+    const prog = now || next;
+    const start = prog ? Math.floor(prog.start / 1000) : 0;
+    const durationSec = prog && prog.stop ? Math.round((prog.stop - prog.start) / 1000) : 3600;
+    sendRecord(
+      channel,
+      { durationSec, startEpoch: start, repeat: 'daily' },
+      `${channel.name} : enregistrement tous les jours programmé`
+    );
+  }
+
+  function channelActions(channel) {
+    const acts = [
+      { name: 'Enregistrer maintenant', onPress: () => recordNow(channel) },
+      { name: 'Enregistrer tous les jours', onPress: () => recordDaily(channel) },
+    ];
+    if (channel.tvgId && programsFor(channel.tvgId).next) {
+      acts.splice(1, 0, { name: 'Programmer le prochain programme', onPress: () => scheduleNext(channel) });
+    }
+    return acts;
+  }
 
   function promptImportPlaylist() {
     if (!Alert.prompt) return Alert.alert('Non disponible', "L'import par URL nécessite iOS.");
@@ -158,6 +235,17 @@ export default function LiveTVScreen({ navigation }) {
           <View style={styles.rowBtns}>
             <Pressable
               style={styles.smallBtn}
+              onPress={() => navigation.navigate('Recordings')}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Voir mes enregistrements"
+            >
+              <Text style={styles.smallBtnText} accessible={false}>
+                Mes enregistrements
+              </Text>
+            </Pressable>
+            <Pressable
+              style={styles.smallBtn}
               onPress={promptImportEpg}
               accessible={true}
               accessibilityRole="button"
@@ -212,6 +300,7 @@ export default function LiveTVScreen({ navigation }) {
           `${item.name}` +
           (now ? `. En ce moment : ${now.title || 'programme'}` : '') +
           (next ? `. Ensuite à ${hhmm(next.start)} : ${next.title || 'programme'}` : '');
+        const acts = channelActions(item);
         return (
           <Pressable
             style={styles.channel}
@@ -219,7 +308,12 @@ export default function LiveTVScreen({ navigation }) {
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={a11y}
-            accessibilityHint="Toucher deux fois pour regarder en direct"
+            accessibilityHint="Toucher deux fois pour regarder. Actions d'enregistrement dans le rotor."
+            accessibilityActions={acts.map((a) => ({ name: a.name, label: a.name }))}
+            onAccessibilityAction={(e) => {
+              const f = acts.find((a) => a.name === e.nativeEvent.actionName);
+              if (f) f.onPress();
+            }}
           >
             <Text style={styles.channelName} numberOfLines={2} accessible={false}>
               {item.name}

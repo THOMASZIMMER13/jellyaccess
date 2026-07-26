@@ -224,6 +224,18 @@ export default function SettingsScreen() {
         placeholder="jeton…"
         placeholderTextColor={colors.textDim}
       />
+      <Text style={styles.rowLabel}>Adresse distante (optionnel)</Text>
+      <TextInput
+        style={styles.input}
+        value={settings.recorderUrlRemote}
+        onChangeText={(v) => update({ recorderUrlRemote: v.trim() })}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        accessibilityLabel="Adresse distante du service, pour enregistrer hors de chez soi"
+        placeholder="https://…  (via proxy inversé)"
+        placeholderTextColor={colors.textDim}
+      />
 
       <Text style={styles.section} accessibilityRole="header">Affichage et accessibilité</Text>
       <Text style={styles.displayInfo}>

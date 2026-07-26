@@ -82,10 +82,11 @@ export default function LivePlayerScreen({ route, navigation }) {
       return;
     }
     try {
-      await recorder.record(settings.recorderUrl, settings.recorderToken, {
+      await recorder.record(settings, {
         channelUrl: channel.url,
         name: channel.name,
         durationSec: minutes * 60,
+        userAgent: channel.userAgent,
       });
       AccessibilityInfo.announceForAccessibility(
         `Enregistrement de ${channel.name} lancé pour ${minutes} minutes`
