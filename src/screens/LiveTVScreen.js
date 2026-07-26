@@ -3,7 +3,7 @@ import {
   View,
   Text,
   TextInput,
-  FlatList,
+  SectionList,
   Pressable,
   StyleSheet,
   ActivityIndicator,
@@ -14,19 +14,20 @@ import { useLiveTV } from '../context/LiveTVContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { colors, spacing } from '../theme';
 
+function hhmm(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export default function LiveTVScreen({ navigation }) {
-  const { channels, source, ready, importText, clear } = useLiveTV();
+  const { channels, source, epgSource, ready, importText, importEpg, programsFor, clear } = useLiveTV();
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const titleRef = useA11yFocus();
 
-  // Import depuis une URL (la plupart des abonnements IPTV en fournissent une).
-  // Pas de module natif : simple téléchargement du fichier M3U.
-  function importUrl() {
-    if (!Alert.prompt) {
-      Alert.alert('Non disponible', "L'import par URL nécessite iOS.");
-      return;
-    }
+  function promptImportPlaylist() {
+    if (!Alert.prompt) return Alert.alert('Non disponible', "L'import par URL nécessite iOS.");
     Alert.prompt(
       'Importer une playlist',
       "Colle l'adresse (URL) de ta playlist M3U",
@@ -34,8 +35,7 @@ export default function LiveTVScreen({ navigation }) {
         if (!url || !url.trim()) return;
         try {
           setBusy(true);
-          const resp = await fetch(url.trim());
-          const text = await resp.text();
+          const text = await (await fetch(url.trim())).text();
           const n = importText(text, 'Playlist IPTV');
           AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
         } catch (e) {
@@ -50,13 +50,46 @@ export default function LiveTVScreen({ navigation }) {
     );
   }
 
-  const filtered = useMemo(() => {
-    if (!filter.trim()) return channels;
-    const f = filter.toLowerCase();
-    return channels.filter(
-      (c) => c.name?.toLowerCase().includes(f) || c.group?.toLowerCase().includes(f)
+  function promptImportEpg() {
+    if (!Alert.prompt) return Alert.alert('Non disponible', "L'import nécessite iOS.");
+    Alert.prompt(
+      'Importer un guide (EPG)',
+      "Colle l'adresse (URL) d'un guide XMLTV",
+      async (url) => {
+        if (!url || !url.trim()) return;
+        try {
+          setBusy(true);
+          const n = await importEpg(url);
+          AccessibilityInfo.announceForAccessibility(`Guide importé pour ${n} chaînes`);
+        } catch (e) {
+          Alert.alert('Guide impossible', e.message || 'URL injoignable.');
+        } finally {
+          setBusy(false);
+        }
+      },
+      'plain-text',
+      '',
+      'url'
     );
+  }
+
+  // Regroupe les chaînes par « group-title » (sections), avec filtre.
+  const sections = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    const kept = f
+      ? channels.filter((c) => c.name?.toLowerCase().includes(f) || c.group?.toLowerCase().includes(f))
+      : channels;
+    const byGroup = {};
+    for (const c of kept) {
+      const g = c.group || 'Autres';
+      (byGroup[g] = byGroup[g] || []).push(c);
+    }
+    return Object.keys(byGroup)
+      .sort((a, b) => a.localeCompare(b))
+      .map((g) => ({ title: g, data: byGroup[g] }));
   }, [channels, filter]);
+
+  const totalShown = sections.reduce((s, sec) => s + sec.data.length, 0);
 
   if (!ready) {
     return (
@@ -66,7 +99,6 @@ export default function LiveTVScreen({ navigation }) {
     );
   }
 
-  // Aucune playlist : écran d'accueil avec les boutons d'import.
   if (!channels.length) {
     return (
       <View style={styles.empty}>
@@ -74,13 +106,14 @@ export default function LiveTVScreen({ navigation }) {
           TV en direct
         </Text>
         <Text style={styles.hint}>
-          Importe une playlist IPTV au format M3U pour regarder tes chaînes en direct.
+          Importe une playlist IPTV (M3U / M3U8) pour regarder tes chaînes en direct, classées par
+          groupe.
           {'\n\n'}Deux façons : coller une URL ci-dessous, ou depuis l'app Fichiers, ouvrir ton
-          fichier .m3u avec « Partager », puis « JellyAccess ».
+          fichier .m3u avec « Partager » puis « JellyAccess ».
         </Text>
         <Pressable
           style={styles.primaryBtn}
-          onPress={importUrl}
+          onPress={promptImportPlaylist}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Importer une playlist M3U depuis une adresse internet"
@@ -95,14 +128,15 @@ export default function LiveTVScreen({ navigation }) {
   }
 
   return (
-    <FlatList
+    <SectionList
       style={styles.list}
       contentContainerStyle={styles.content}
-      data={filtered}
+      sections={sections}
       keyExtractor={(item, i) => `${item.url}-${i}`}
-      initialNumToRender={15}
-      windowSize={7}
+      initialNumToRender={20}
+      windowSize={9}
       removeClippedSubviews
+      stickySectionHeadersEnabled={false}
       ListHeaderComponent={
         <View>
           <Text ref={titleRef} style={styles.title} accessibilityRole="header">
@@ -110,12 +144,13 @@ export default function LiveTVScreen({ navigation }) {
           </Text>
           <Text style={styles.sourceLine}>
             {source?.name} · {channels.length} chaînes
+            {epgSource ? ` · guide actif` : ' · pas de guide'}
           </Text>
           <TextInput
             style={styles.filter}
             value={filter}
             onChangeText={setFilter}
-            placeholder="Filtrer les chaînes…"
+            placeholder="Filtrer par nom ou groupe…"
             placeholderTextColor={colors.textDim}
             accessibilityLabel="Filtrer les chaînes par nom ou groupe"
             autoCorrect={false}
@@ -123,10 +158,21 @@ export default function LiveTVScreen({ navigation }) {
           <View style={styles.rowBtns}>
             <Pressable
               style={styles.smallBtn}
-              onPress={importUrl}
+              onPress={promptImportEpg}
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Remplacer la playlist par une nouvelle URL M3U"
+              accessibilityLabel="Importer un guide des programmes EPG"
+            >
+              <Text style={styles.smallBtnText} accessible={false}>
+                {epgSource ? 'Changer le guide' : 'Importer un guide (EPG)'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={styles.smallBtn}
+              onPress={promptImportPlaylist}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Remplacer la playlist par une nouvelle URL"
             >
               <Text style={styles.smallBtnText} accessible={false}>
                 Changer de playlist
@@ -135,14 +181,14 @@ export default function LiveTVScreen({ navigation }) {
             <Pressable
               style={styles.smallBtn}
               onPress={() =>
-                Alert.alert('Supprimer la playlist', 'Retirer toutes les chaînes ?', [
+                Alert.alert('Supprimer', 'Retirer la playlist et le guide ?', [
                   { text: 'Annuler', style: 'cancel' },
                   { text: 'Supprimer', style: 'destructive', onPress: clear },
                 ])
               }
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Supprimer la playlist"
+              accessibilityLabel="Supprimer la playlist et le guide"
             >
               <Text style={[styles.smallBtnText, { color: colors.danger }]} accessible={false}>
                 Supprimer
@@ -150,29 +196,48 @@ export default function LiveTVScreen({ navigation }) {
             </Pressable>
           </View>
           <Text style={styles.count} accessibilityLiveRegion="polite">
-            {filtered.length} chaîne{filtered.length > 1 ? 's' : ''}
+            {totalShown} chaîne{totalShown > 1 ? 's' : ''} dans {sections.length} groupe
+            {sections.length > 1 ? 's' : ''}
           </Text>
         </View>
       }
-      renderItem={({ item, index }) => (
-        <Pressable
-          style={styles.channel}
-          onPress={() => navigation.navigate('LivePlayer', { index: channels.indexOf(item) })}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={`${item.name}${item.group && item.group !== 'Autres' ? ', ' + item.group : ''}`}
-          accessibilityHint="Toucher deux fois pour regarder en direct"
-        >
-          <Text style={styles.channelName} numberOfLines={2} accessible={false}>
-            {item.name}
-          </Text>
-          {item.group && item.group !== 'Autres' ? (
-            <Text style={styles.channelGroup} numberOfLines={1} accessible={false}>
-              {item.group}
-            </Text>
-          ) : null}
-        </Pressable>
+      renderSectionHeader={({ section }) => (
+        <Text style={styles.groupHeader} accessibilityRole="header">
+          {section.title} ({section.data.length})
+        </Text>
       )}
+      renderItem={({ item, index }) => {
+        const { now, next } = programsFor(item.tvgId);
+        const a11y =
+          `${item.name}` +
+          (now ? `. En ce moment : ${now.title || 'programme'}` : '') +
+          (next ? `. Ensuite à ${hhmm(next.start)} : ${next.title || 'programme'}` : '');
+        return (
+          <Pressable
+            style={styles.channel}
+            onPress={() => navigation.navigate('LivePlayer', { index: channels.indexOf(item) })}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={a11y}
+            accessibilityHint="Toucher deux fois pour regarder en direct"
+          >
+            <Text style={styles.channelName} numberOfLines={2} accessible={false}>
+              {item.name}
+            </Text>
+            {now ? (
+              <Text style={styles.epgNow} numberOfLines={1} accessible={false}>
+                ● {now.title || 'En cours'}
+                {now.stop ? ` (jusqu'à ${hhmm(now.stop)})` : ''}
+              </Text>
+            ) : null}
+            {next ? (
+              <Text style={styles.epgNext} numberOfLines={1} accessible={false}>
+                Puis {hhmm(next.start)} · {next.title || 'programme'}
+              </Text>
+            ) : null}
+          </Pressable>
+        );
+      }}
       ListEmptyComponent={<Text style={styles.hint}>Aucune chaîne ne correspond.</Text>}
     />
   );
@@ -195,17 +260,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   primaryBtnText: { color: colors.onAccent, fontSize: 18, fontWeight: '700' },
-  secondaryBtn: {
-    marginTop: spacing.md,
-    borderColor: colors.accent,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: spacing.lg,
-    alignItems: 'center',
-    minHeight: 52,
-    justifyContent: 'center',
-  },
-  secondaryBtnText: { color: colors.accent, fontSize: 16, fontWeight: '700' },
   filter: {
     backgroundColor: colors.surface,
     color: colors.text,
@@ -215,10 +269,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  rowBtns: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.md },
+  rowBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginTop: spacing.md },
   smallBtn: { paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
   smallBtnText: { color: colors.accent, fontSize: 15, fontWeight: '600' },
   count: { color: colors.textDim, fontSize: 14, marginTop: spacing.sm, marginBottom: spacing.sm },
+  groupHeader: {
+    color: colors.accent,
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+  },
   channel: {
     backgroundColor: colors.surface,
     borderRadius: 10,
@@ -230,5 +291,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   channelName: { color: colors.text, fontSize: 17, fontWeight: '600' },
-  channelGroup: { color: colors.textDim, fontSize: 14, marginTop: 2 },
+  epgNow: { color: colors.success, fontSize: 14, marginTop: 3, fontWeight: '600' },
+  epgNext: { color: colors.textDim, fontSize: 13, marginTop: 2 },
 });
