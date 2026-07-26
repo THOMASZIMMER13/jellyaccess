@@ -1,6 +1,18 @@
+/**
+ * JellyAccess — point d'entrée de l'application.
+ *
+ * Rôle de ce fichier :
+ *  - Fournit les contextes globaux (authentification, réglages, téléchargements).
+ *  - Définit la navigation : 5 onglets en bas, chacun étant une pile qui mène
+ *    vers les écrans Détail et Lecteur.
+ *  - Bascule entre l'écran de connexion et l'application selon l'état de session.
+ *
+ * L'accessibilité VoiceOver est le critère n°1 du projet : chaque onglet a un
+ * libellé explicite, et tous les écrans sont pensés pour un lecteur d'écran.
+ */
 import React, { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo } from 'react-native';
-import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
+import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StatusBar } from 'expo-status-bar';
@@ -9,7 +21,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { SettingsProvider } from './src/context/SettingsContext';
 import { DownloadProvider } from './src/context/DownloadContext';
-import { LiveTVProvider, useLiveTV } from './src/context/LiveTVContext';
 
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
@@ -20,36 +31,13 @@ import SearchScreen from './src/screens/SearchScreen';
 import DownloadsScreen from './src/screens/DownloadsScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
-import LiveTVScreen from './src/screens/LiveTVScreen';
-import LivePlayerScreen from './src/screens/LivePlayerScreen';
 import * as api from './src/api/jellyfin';
 import { colors, isLight } from './src/theme';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
-const navigationRef = createNavigationContainerRef();
 
-// Reçoit un fichier .m3u ouvert depuis Fichiers / le partage iOS (« Ouvrir dans
-// JellyAccess »), l'importe et bascule sur l'onglet TV en direct.
-function FileOpenHandler() {
-  const { importFromUri } = useLiveTV();
-  useEffect(() => {
-    async function handle(url) {
-      if (!url || !url.startsWith('file://')) return;
-      try {
-        const name = decodeURIComponent(url.split('/').pop() || 'Playlist');
-        const n = await importFromUri(url, name);
-        AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
-        if (navigationRef.isReady()) navigationRef.navigate('TV en direct');
-      } catch (e) {}
-    }
-    Linking.getInitialURL().then(handle);
-    const sub = Linking.addEventListener('url', (e) => handle(e.url));
-    return () => sub.remove();
-  }, []);
-  return null;
-}
-
+// Thème de navigation aligné sur notre palette (voir src/theme.js).
 const navTheme = {
   ...DefaultTheme,
   colors: {
@@ -67,12 +55,13 @@ const screenOptions = {
   headerStyle: { backgroundColor: colors.surface },
   headerTintColor: colors.text,
   contentStyle: { backgroundColor: colors.bg },
-  // Sans ça, iOS affiche « Back » sur le bouton de retour.
+  // Sans ça, iOS affiche « Back » (en anglais) sur le bouton de retour.
   headerBackTitle: 'Retour',
   headerBackButtonDisplayMode: 'generic',
 };
 
-// Chaque onglet est une pile pour permettre d'aller vers Detail / Player.
+// Chaque onglet est une pile de navigation, pour pouvoir aller vers Détail /
+// Lecteur tout en gardant le bouton de retour.
 function HomeStack() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
@@ -114,15 +103,6 @@ function DownloadsStack() {
   );
 }
 
-function LiveTVStack() {
-  return (
-    <Stack.Navigator screenOptions={screenOptions}>
-      <Stack.Screen name="LiveTVMain" component={LiveTVScreen} options={{ title: 'TV en direct' }} />
-      <Stack.Screen name="LivePlayer" component={LivePlayerScreen} options={{ title: 'Direct' }} />
-    </Stack.Navigator>
-  );
-}
-
 function Tabs() {
   return (
     <Tab.Navigator
@@ -133,11 +113,7 @@ function Tabs() {
         tabBarInactiveTintColor: colors.textDim,
       }}
     >
-      <Tab.Screen
-        name="Accueil"
-        component={HomeStack}
-        options={{ tabBarAccessibilityLabel: 'Accueil, onglet' }}
-      />
+      <Tab.Screen name="Accueil" component={HomeStack} options={{ tabBarAccessibilityLabel: 'Accueil, onglet' }} />
       <Tab.Screen
         name="Bibliothèque"
         component={LibraryStack}
@@ -154,11 +130,6 @@ function Tabs() {
         options={{ tabBarAccessibilityLabel: 'Téléchargements, onglet' }}
       />
       <Tab.Screen
-        name="TV en direct"
-        component={LiveTVStack}
-        options={{ tabBarAccessibilityLabel: 'TV en direct, onglet' }}
-      />
-      <Tab.Screen
         name="Réglages"
         component={SettingsScreen}
         options={{ tabBarAccessibilityLabel: 'Réglages, onglet' }}
@@ -167,6 +138,7 @@ function Tabs() {
   );
 }
 
+// Aiguille entre l'écran de connexion et l'application, selon l'état de session.
 function Root() {
   const { showLogin, loading, handleExpiredSession } = useAuth();
 
@@ -193,13 +165,10 @@ export default function App() {
       <AuthProvider>
         <SettingsProvider>
           <DownloadProvider>
-            <LiveTVProvider>
-              <NavigationContainer theme={navTheme} ref={navigationRef}>
-                <StatusBar style={isLight ? 'dark' : 'light'} />
-                <FileOpenHandler />
-                <Root />
-              </NavigationContainer>
-            </LiveTVProvider>
+            <NavigationContainer theme={navTheme}>
+              <StatusBar style={isLight ? 'dark' : 'light'} />
+              <Root />
+            </NavigationContainer>
           </DownloadProvider>
         </SettingsProvider>
       </AuthProvider>

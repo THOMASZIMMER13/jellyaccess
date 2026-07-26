@@ -1,3 +1,10 @@
+/**
+ * Contexte des réglages (vitesse, audiodescription auto, sauts, débit…).
+ *
+ * Chargés d'abord en local (AsyncStorage) pour un démarrage rapide et hors
+ * ligne, puis synchronisés avec le serveur Jellyfin (DisplayPreferences) afin de
+ * suivre l'utilisateur sur tous ses appareils. La synchronisation est optionnelle.
+ */
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as api from '../api/jellyfin';

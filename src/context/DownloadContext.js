@@ -1,3 +1,13 @@
+/**
+ * Contexte des téléchargements hors-ligne.
+ *
+ * Télécharge films et épisodes en local (dossier documents), avec suivi de la
+ * progression, pause / reprise (persistante entre deux lancements), annulation
+ * et compte-rendu. Les fichiers non lisibles par iOS (ex. MKV) sont convertis en
+ * MP4 par le serveur pendant le téléchargement. La liste est stockée dans
+ * AsyncStorage — les écritures sont FONCTIONNELLES pour survivre aux
+ * téléchargements groupés concurrents (voir updateDownloads).
+ */
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AccessibilityInfo } from 'react-native';

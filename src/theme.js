@@ -1,3 +1,10 @@
+/**
+ * Thème et utilitaires de formatage.
+ *
+ * Deux palettes (sombre / clair) au contraste vérifié (≥ 4,5:1). Le thème suit
+ * le réglage système d'iOS, résolu une fois à l'import — les styles étant figés
+ * par StyleSheet.create, le changement s'applique au prochain lancement.
+ */
 import { Appearance } from 'react-native';
 
 // Deux palettes. Le choix se fait une fois au démarrage, d'après le réglage

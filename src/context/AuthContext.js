@@ -1,3 +1,11 @@
+/**
+ * Contexte d'authentification.
+ *
+ * Gère plusieurs comptes Jellyfin (multi-utilisateur) : chaque compte, jeton
+ * compris, est stocké chiffré dans le trousseau iOS (expo-secure-store). On peut
+ * basculer d'un compte à l'autre sans ressaisir le mot de passe, en ajouter ou
+ * en retirer. Un jeton expiré (401) déconnecte proprement le compte actif.
+ */
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
