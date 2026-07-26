@@ -65,8 +65,10 @@ Chaque point a un identifiant stable (TV1, REC2…) pour s'y référer à l'oral
   sur 13920) pour que l'app joigne le service, protégée par un **jeton**.
 - [ ] **REC3. Commande ffmpeg** : `-map 0:v:0 -map 0:a` (toutes pistes, dont
   l'AD), `-c copy` si compatible → MP4, transcodage sinon. `-movflags +faststart`.
-- [ ] **REC4. Dossier de sortie** `/volume1/Enregistrements`, ajouté comme
-  **bibliothèque Jellyfin** → les enregistrements apparaissent dans JellyAccess.
+- [ ] **REC4. Dossier de sortie** `/volume1/Films/Enregistrements` — **dans la
+  bibliothèque Films existante** (déjà scannée par Jellyfin, montée
+  `/media/films`), donc les enregistrements apparaissent **automatiquement** dans
+  JellyAccess, sans nouvelle bibliothèque à créer.
 - [ ] **REC5. Nommage** propre (chaîne + titre EPG + date) pour un rangement
   lisible et un bon appariement métadonnées Jellyfin.
 - [ ] **REC6. Détection de la piste AD** : `ffprobe` du flux au lancement ; si
@@ -113,11 +115,11 @@ Chaque point a un identifiant stable (TV1, REC2…) pour s'y référer à l'oral
   est côté client (playlist M3U dans l'app), pas un tuner Jellyfin. Un service
   maison colle mieux et donne le contrôle total (piste AD, format MP4).
 - **Sortie MP4**, copie de flux quand possible.
-- **Emplacement** : `/volume1/Enregistrements` (à confirmer).
+- **Emplacement** : `/volume1/Films/Enregistrements` — dans la bibliothèque Films
+  existante (apparition automatique dans l'app, pas de nouvelle bibliothèque).
 
 ## Décisions à trancher
 
-- Emplacement définitif du dossier d'enregistrement.
 - Source EPG par défaut (ex. XMLTV d'iptv-org) ou saisie manuelle uniquement.
 - Techno du service NAS (script shell + `at`, ou petit serveur Python/Node).
 
