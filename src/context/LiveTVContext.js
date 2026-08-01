@@ -128,12 +128,20 @@ export function LiveTVProvider({ children }) {
   }
 
   // Importe un M3U → AJOUTE une nouvelle playlist et la rend active.
+  // Mise à jour FONCTIONNELLE obligatoire : l'import depuis le partage iOS
+  // (App.js FileOpenHandler, effet à dépendances figées) capture un état figé ;
+  // sans ça, la nouvelle playlist écraserait les précédentes au lieu de s'ajouter.
   function importText(text, name) {
     const chans = parseM3U(text);
     if (!chans.length) throw new Error('Aucune chaîne trouvée dans ce fichier M3U.');
     const id = newId();
-    const pl = { id, name: name || `Playlist ${playlists.length + 1}`, channels: chans };
-    persist([...playlists, pl], id);
+    setPlaylists((prev) => {
+      const pl = { id, name: name || `Playlist ${prev.length + 1}`, channels: chans };
+      const next = [...prev, pl];
+      AsyncStorage.setItem(KEY, JSON.stringify({ playlists: next, activeId: id }));
+      return next;
+    });
+    setActiveId(id);
     return chans.length;
   }
 
