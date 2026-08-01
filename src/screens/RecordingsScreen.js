@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
-  FlatList,
+  SectionList,
   Pressable,
   StyleSheet,
   ActivityIndicator,
@@ -63,13 +63,17 @@ export default function RecordingsScreen({ navigation }) {
     setRefreshing(false);
   }
 
-  // « Programmer un enregistrement » : la programmation se fait depuis une chaîne
-  // (rotor). On renvoie donc vers la liste des chaînes avec la marche à suivre.
   function goSchedule() {
     AccessibilityInfo.announceForAccessibility(
       'Choisis une chaîne, puis « Programmer un enregistrement » dans le rotor'
     );
     navigation.navigate('LiveTVMain');
+  }
+
+  function playRecording(job) {
+    const u = recorder.recordingFileUrl(settings, job.id);
+    if (!u) return Alert.alert('Service non configuré', 'Renseigne l’adresse et le jeton dans Réglages → Enregistrement TV.');
+    navigation.navigate('RecordingPlayer', { url: u, name: job.name });
   }
 
   function confirmCancel(job) {
@@ -85,21 +89,15 @@ export default function RecordingsScreen({ navigation }) {
           onPress: async () => {
             try {
               await recorder.cancelRecording(settings, job.id);
-              AccessibilityInfo.announceForAccessibility(`${job.name} supprimé`);
+              AccessibilityInfo.announceForAccessibility(`${job.name} ${isPending ? 'supprimé' : 'arrêté'}`);
               load();
             } catch (e) {
-              Alert.alert('Erreur', e.message || 'Suppression impossible.');
+              Alert.alert('Erreur', e.message || 'Opération impossible.');
             }
           },
         },
       ]
     );
-  }
-
-  function playRecording(job) {
-    const u = recorder.recordingFileUrl(settings, job.id);
-    if (!u) return Alert.alert('Service non configuré', 'Renseigne l’adresse et le jeton dans Réglages → Enregistrement TV.');
-    navigation.navigate('RecordingPlayer', { url: u, name: job.name });
   }
 
   function confirmDelete(job) {
@@ -121,6 +119,72 @@ export default function RecordingsScreen({ navigation }) {
     ]);
   }
 
+  function doExtend(job, deltaSec) {
+    recorder
+      .extendRecording(settings, job.id, deltaSec)
+      .then((r) => {
+        AccessibilityInfo.announceForAccessibility(
+          `Durée mise à jour : ${Math.round((r?.duration || 0) / 60)} minutes`
+        );
+        load();
+      })
+      .catch((e) => Alert.alert('Erreur', e.message || 'Modification impossible.'));
+  }
+
+  function promptExtend(job, sign) {
+    if (!Alert.prompt) return;
+    Alert.prompt(
+      sign > 0 ? 'Prolonger de' : 'Réduire de',
+      'Nombre de minutes',
+      (val) => {
+        const m = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
+        if (!m || m < 1) return;
+        doExtend(job, sign * m * 60);
+      },
+      'plain-text',
+      '',
+      'number-pad'
+    );
+  }
+
+  function extendMenu(job, sign) {
+    const title = sign > 0 ? 'Prolonger la durée' : 'Réduire la durée';
+    const steps = sign > 0 ? [15, 30, 60] : [15, 30];
+    Alert.alert(title, 'De combien ?', [
+      ...steps.map((m) => ({
+        text: `${sign > 0 ? '+' : '−'}${m} min`,
+        onPress: () => doExtend(job, sign * m * 60),
+      })),
+      { text: 'Personnalisé…', onPress: () => promptExtend(job, sign) },
+      { text: 'Annuler', style: 'cancel' },
+    ]);
+  }
+
+  // Actions rotor selon le statut.
+  function actionsFor(item) {
+    if (item.status === 'done') {
+      return [
+        { name: 'Lire', onPress: () => playRecording(item) },
+        { name: 'Supprimer', onPress: () => confirmDelete(item) },
+      ];
+    }
+    if (item.status === 'recording') {
+      return [
+        { name: 'Annuler l’enregistrement', onPress: () => confirmCancel(item) },
+        { name: 'Prolonger la durée', onPress: () => extendMenu(item, 1) },
+        { name: 'Réduire la durée', onPress: () => extendMenu(item, -1) },
+      ];
+    }
+    if (item.status === 'pending') {
+      return [
+        { name: 'Supprimer la programmation', onPress: () => confirmCancel(item) },
+        { name: 'Prolonger la durée', onPress: () => extendMenu(item, 1) },
+        { name: 'Réduire la durée', onPress: () => extendMenu(item, -1) },
+      ];
+    }
+    return [{ name: 'Supprimer', onPress: () => confirmDelete(item) }];
+  }
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -134,12 +198,20 @@ export default function RecordingsScreen({ navigation }) {
     return <ErrorView message={error} onRetry={onRefresh} />;
   }
 
+  // Deux sections : en cours & programmés d'abord, puis le reste.
+  const activeJobs = jobs.filter((j) => j.status === 'recording' || j.status === 'pending');
+  const restJobs = jobs.filter((j) => j.status !== 'recording' && j.status !== 'pending');
+  const sections = [];
+  if (activeJobs.length) sections.push({ title: 'En cours et programmés', data: activeJobs });
+  sections.push({ title: 'Enregistrements', data: restJobs });
+
   return (
-    <FlatList
+    <SectionList
       style={styles.screen}
       contentContainerStyle={styles.content}
-      data={jobs}
+      sections={sections}
       keyExtractor={(j) => j.id}
+      stickySectionHeadersEnabled={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
       ListHeaderComponent={
         <Pressable
@@ -153,61 +225,41 @@ export default function RecordingsScreen({ navigation }) {
           <Text style={styles.scheduleText} accessible={false}>＋ Programmer un enregistrement</Text>
         </Pressable>
       }
-      ListEmptyComponent={<Text style={styles.dim}>Aucun enregistrement pour l’instant.</Text>}
+      renderSectionHeader={({ section }) =>
+        section.data.length ? (
+          <Text style={styles.sectionHeader} accessibilityRole="header">{section.title}</Text>
+        ) : (
+          <Text style={styles.dim}>Aucun enregistrement pour l’instant.</Text>
+        )
+      }
       renderItem={({ item }) => {
         const st = STATUS_LABEL[item.status] || item.status;
-        const cancelable = item.status === 'pending' || item.status === 'recording';
         const repeat = item.repeat === 'daily' ? ', tous les jours' : item.repeat === 'weekly' ? ', chaque semaine' : '';
+        const acts = actionsFor(item);
+        const onPress = item.status === 'done' ? () => playRecording(item) : undefined;
+        const hint =
+          item.status === 'done'
+            ? 'Toucher deux fois pour lire. Autres actions dans le rotor.'
+            : 'Actions dans le rotor.';
         return (
-          <View style={styles.card}>
-            <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
-            <Text
-              style={styles.meta}
-              accessibilityLabel={`${item.name}. ${st}. ${when(item.start)}${repeat}`}
-            >
+          <Pressable
+            style={styles.card}
+            onPress={onPress}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.name}. ${st}. ${when(item.start)}${repeat}, ${Math.round((item.duration || 0) / 60)} minutes`}
+            accessibilityHint={hint}
+            accessibilityActions={acts.map((a) => ({ name: a.name, label: a.name }))}
+            onAccessibilityAction={(e) => {
+              const f = acts.find((a) => a.name === e.nativeEvent.actionName);
+              if (f) f.onPress();
+            }}
+          >
+            <Text style={styles.name} numberOfLines={2} accessible={false}>{item.name}</Text>
+            <Text style={styles.meta} accessible={false}>
               {st} · {when(item.start)} · {Math.round((item.duration || 0) / 60)} min{repeat}
             </Text>
-            <View style={styles.actions}>
-              {item.status === 'done' ? (
-                <Pressable
-                  style={styles.play}
-                  onPress={() => playRecording(item)}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Lire ${item.name}`}
-                >
-                  <Text style={styles.playText} accessible={false}>▶ Lire</Text>
-                </Pressable>
-              ) : null}
-              {cancelable ? (
-                <Pressable
-                  style={styles.cancel}
-                  onPress={() => confirmCancel(item)}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    item.status === 'pending'
-                      ? `Supprimer la programmation de ${item.name}`
-                      : `Arrêter l'enregistrement de ${item.name}`
-                  }
-                >
-                  <Text style={styles.cancelText} accessible={false}>
-                    {item.status === 'pending' ? 'Supprimer la programmation' : 'Arrêter'}
-                  </Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  style={styles.cancel}
-                  onPress={() => confirmDelete(item)}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Supprimer ${item.name}`}
-                >
-                  <Text style={styles.cancelText} accessible={false}>Supprimer</Text>
-                </Pressable>
-              )}
-            </View>
-          </View>
+          </Pressable>
         );
       }}
     />
@@ -226,9 +278,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minHeight: 52,
     justifyContent: 'center',
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   scheduleText: { color: colors.onAccent, fontSize: 17, fontWeight: '700' },
+  sectionHeader: {
+    color: colors.accent,
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+  },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 10,
@@ -236,12 +295,9 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     borderWidth: 1,
     borderColor: colors.border,
+    minHeight: 56,
+    justifyContent: 'center',
   },
   name: { color: colors.text, fontSize: 17, fontWeight: '600' },
   meta: { color: colors.textDim, fontSize: 14, marginTop: 3 },
-  actions: { flexDirection: 'row', gap: spacing.lg, alignItems: 'center', marginTop: spacing.xs },
-  cancel: { paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
-  cancelText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
-  play: { paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
-  playText: { color: colors.accent, fontSize: 15, fontWeight: '700' },
 });

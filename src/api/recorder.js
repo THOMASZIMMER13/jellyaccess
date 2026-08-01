@@ -88,6 +88,12 @@ export function deleteRecording(settings, id) {
   return call(settings, '/delete', { method: 'POST', body: { id } });
 }
 
+// Modifie la durée d'un enregistrement programmé ou en cours (delta en secondes,
+// positif pour prolonger, négatif pour réduire).
+export function extendRecording(settings, id, deltaSec) {
+  return call(settings, '/extend', { method: 'POST', body: { id, delta: deltaSec } });
+}
+
 // URL de lecture d'un enregistrement (le jeton passe en paramètre car le lecteur
 // vidéo ne peut pas ajouter d'en-tête). On utilise l'adresse locale en priorité.
 export function recordingFileUrl(settings, id) {
