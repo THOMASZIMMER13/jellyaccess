@@ -1,9 +1,31 @@
-import React from 'react';
-import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import * as recorder from '../api/recorder';
 import { colors, spacing, isLight } from '../theme';
+
+// Catégorie dépliable : son contenu ne s'affiche que si on la touche.
+function Section({ title, k, open, onToggle, children }) {
+  const expanded = open === k;
+  return (
+    <View style={styles.section}>
+      <Pressable
+        style={[styles.sectionHeader, expanded && styles.sectionHeaderOpen]}
+        onPress={() => onToggle(k)}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        accessibilityState={{ expanded }}
+      >
+        <Text style={styles.sectionHeaderText} accessible={false}>{title}</Text>
+        <Text style={styles.chevron} accessible={false}>{expanded ? '▾' : '▸'}</Text>
+      </Pressable>
+      {expanded ? <View style={styles.sectionBody}>{children}</View> : null}
+    </View>
+  );
+}
 
 function Row({ label, hint, children }) {
   return (
@@ -17,243 +39,275 @@ function Row({ label, hint, children }) {
   );
 }
 
+function Toggle({ label, hint, value, onValueChange, a11y }) {
+  return (
+    <Row label={label} hint={hint}>
+      <Switch
+        value={value}
+        onValueChange={onValueChange}
+        accessibilityLabel={a11y || label}
+        trackColor={{ true: colors.accent, false: colors.border }}
+      />
+    </Row>
+  );
+}
+
+function Chips({ options, selected, onSelect, labelFor, a11yFor }) {
+  return (
+    <View style={styles.chipRowWrap}>
+      {options.map((o) => {
+        const active = selected === o.value;
+        return (
+          <Pressable
+            key={String(o.value)}
+            style={[styles.chip, active && styles.chipActive]}
+            onPress={() => onSelect(o.value)}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel={a11yFor(o)}
+            accessibilityState={{ selected: active }}
+          >
+            <Text style={styles.chipText} accessible={false}>{labelFor(o)}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export default function SettingsScreen() {
   const { auth, accounts, logout, switchAccount, beginAddAccount, removeAccount } = useAuth();
   const { settings, update } = useSettings();
   const titleRef = useA11yFocus();
+  const [open, setOpen] = useState(null); // catégorie dépliée
+  const [testResult, setTestResult] = useState(null);
+
+  const toggle = (k) => setOpen((o) => (o === k ? null : k));
+
+  async function testRecorder() {
+    setTestResult('Test en cours…');
+    AccessibilityInfo.announceForAccessibility('Test en cours');
+    try {
+      await recorder.health(settings);
+      setTestResult('✓ Service joignable, adresse et jeton valides');
+      AccessibilityInfo.announceForAccessibility('Service d’enregistrement joignable, tout est bon');
+    } catch (e) {
+      setTestResult('✗ ' + (e.message || 'Service injoignable'));
+      AccessibilityInfo.announceForAccessibility('Échec : ' + (e.message || 'service injoignable'));
+    }
+  }
+
+  const skipBack = [10, 15, 30].map((v) => ({ value: v }));
+  const skipFwd = [15, 30, 60].map((v) => ({ value: v }));
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Text ref={titleRef} style={styles.header} accessibilityRole="header">
-        Réglages
-      </Text>
+      <Text ref={titleRef} style={styles.header} accessibilityRole="header">Réglages</Text>
 
-      <Text style={styles.section} accessibilityRole="header">Comptes</Text>
-      {accounts.map((a) => {
-        const activeAcc = a.userId === auth?.userId;
-        return (
-          <Pressable
-            key={a.userId}
-            style={[styles.accountRow, activeAcc && styles.accountRowActive]}
-            onPress={() => !activeAcc && switchAccount(a.userId)}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel={
-              activeAcc
-                ? `${a.userName}, compte actif, sur ${a.server}`
-                : `Basculer vers ${a.userName} sur ${a.server}`
-            }
-            accessibilityState={{ selected: activeAcc }}
-          >
-            <View style={styles.rowText}>
-              <Text style={styles.rowLabel} accessible={false}>
-                {a.userName} {activeAcc ? '· actif' : ''}
-              </Text>
-              <Text style={styles.rowHint} accessible={false}>{a.server}</Text>
-            </View>
-            {accounts.length > 1 ? (
-              <Pressable
-                onPress={() =>
-                  Alert.alert('Retirer ce compte', `Retirer « ${a.userName} » ?`, [
-                    { text: 'Annuler', style: 'cancel' },
-                    { text: 'Retirer', style: 'destructive', onPress: () => removeAccount(a.userId) },
-                  ])
-                }
-                accessible={true}
-                accessibilityRole="button"
-                accessibilityLabel={`Retirer le compte ${a.userName}`}
-                style={styles.removeAcc}
-              >
-                <Text style={styles.removeAccText} accessible={false}>Retirer</Text>
-              </Pressable>
-            ) : null}
-          </Pressable>
-        );
-      })}
-      <Pressable
-        style={styles.addAcc}
-        onPress={beginAddAccount}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel="Ajouter un compte"
-      >
-        <Text style={styles.addAccText} accessible={false}>+ Ajouter un compte</Text>
-      </Pressable>
+      {/* ------- COMPTES ------- */}
+      <Section title="Comptes" k="comptes" open={open} onToggle={toggle}>
+        {accounts.map((a) => {
+          const activeAcc = a.userId === auth?.userId;
+          return (
+            <Pressable
+              key={a.userId}
+              style={[styles.accountRow, activeAcc && styles.accountRowActive]}
+              onPress={() => !activeAcc && switchAccount(a.userId)}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={
+                activeAcc
+                  ? `${a.userName}, compte actif, sur ${a.server}`
+                  : `Basculer vers ${a.userName} sur ${a.server}`
+              }
+              accessibilityState={{ selected: activeAcc }}
+            >
+              <View style={styles.rowText}>
+                <Text style={styles.rowLabel} accessible={false}>
+                  {a.userName} {activeAcc ? '· actif' : ''}
+                </Text>
+                <Text style={styles.rowHint} accessible={false}>{a.server}</Text>
+              </View>
+              {accounts.length > 1 ? (
+                <Pressable
+                  onPress={() =>
+                    Alert.alert('Retirer ce compte', `Retirer « ${a.userName} » ?`, [
+                      { text: 'Annuler', style: 'cancel' },
+                      { text: 'Retirer', style: 'destructive', onPress: () => removeAccount(a.userId) },
+                    ])
+                  }
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Retirer le compte ${a.userName}`}
+                  style={styles.removeAcc}
+                >
+                  <Text style={styles.removeAccText} accessible={false}>Retirer</Text>
+                </Pressable>
+              ) : null}
+            </Pressable>
+          );
+        })}
+        <Pressable
+          style={styles.addAcc}
+          onPress={beginAddAccount}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Ajouter un compte"
+        >
+          <Text style={styles.addAccText} accessible={false}>+ Ajouter un compte</Text>
+        </Pressable>
 
-      <Row
-        label="Synchroniser mes réglages"
-        hint="Partager mes réglages entre tous mes appareils, via le serveur Jellyfin"
-      >
-        <Switch
+        <Toggle
+          label="Synchroniser mes réglages"
+          hint="Partager mes réglages entre tous mes appareils, via le serveur Jellyfin"
           value={settings.syncSettings !== false}
           onValueChange={(v) => update({ syncSettings: v })}
-          accessibilityLabel="Synchroniser les réglages entre appareils"
-          trackColor={{ true: colors.accent, false: colors.border }}
+          a11y="Synchroniser les réglages entre appareils"
         />
-      </Row>
 
-      <Text style={styles.section} accessibilityRole="header">Lecture</Text>
+        <Pressable
+          style={styles.logout}
+          onPress={logout}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Se déconnecter"
+        >
+          <Text style={styles.logoutText} accessible={false}>Se déconnecter</Text>
+        </Pressable>
+      </Section>
 
-      <Row
-        label="Audiodescription automatique"
-        hint="Choisir la piste audiodescription quand elle existe"
-      >
-        <Switch
+      {/* ------- LECTURE ------- */}
+      <Section title="Lecture" k="lecture" open={open} onToggle={toggle}>
+        <Toggle
+          label="Audiodescription automatique"
+          hint="Choisir la piste audiodescription quand elle existe"
           value={settings.preferAudioDescription}
           onValueChange={(v) => update({ preferAudioDescription: v })}
-          accessibilityLabel="Audiodescription automatique"
-          trackColor={{ true: colors.accent, false: colors.border }}
         />
-      </Row>
-
-      <Row label="Épisode suivant automatique" hint="Enchaîner sans toucher l'écran">
-        <Switch
+        <Toggle
+          label="Épisode suivant automatique"
+          hint="Enchaîner sans toucher l'écran"
           value={settings.autoPlayNext}
           onValueChange={(v) => update({ autoPlayNext: v })}
-          accessibilityLabel="Épisode suivant automatique"
-          trackColor={{ true: colors.accent, false: colors.border }}
         />
-      </Row>
-
-      <Row
-        label="Supprimer après visionnage"
-        hint="Effacer un épisode téléchargé une fois terminé, pour libérer de l'espace"
-      >
-        <Switch
+        <Toggle
+          label="Supprimer après visionnage"
+          hint="Effacer un épisode téléchargé une fois terminé, pour libérer de l'espace"
           value={settings.autoDeleteWatched}
           onValueChange={(v) => update({ autoDeleteWatched: v })}
-          accessibilityLabel="Supprimer automatiquement les téléchargements après visionnage"
-          trackColor={{ true: colors.accent, false: colors.border }}
+          a11y="Supprimer automatiquement les téléchargements après visionnage"
         />
-      </Row>
-
-      <Row
-        label="Télécharger le prochain épisode"
-        hint="Pré-télécharger l'épisode suivant, uniquement en Wi-Fi"
-      >
-        <Switch
+        <Toggle
+          label="Télécharger le prochain épisode"
+          hint="Pré-télécharger l'épisode suivant, uniquement en Wi-Fi"
           value={settings.autoDownloadNext}
           onValueChange={(v) => update({ autoDownloadNext: v })}
-          accessibilityLabel="Télécharger automatiquement le prochain épisode en Wi-Fi"
-          trackColor={{ true: colors.accent, false: colors.border }}
+          a11y="Télécharger automatiquement le prochain épisode en Wi-Fi"
         />
-      </Row>
+        <Row label="Reculer de">
+          <Chips
+            options={skipBack}
+            selected={settings.skipBackwardSeconds}
+            onSelect={(v) => update({ skipBackwardSeconds: v })}
+            labelFor={(o) => `${o.value}s`}
+            a11yFor={(o) => `Reculer de ${o.value} secondes`}
+          />
+        </Row>
+        <Row label="Avancer de">
+          <Chips
+            options={skipFwd}
+            selected={settings.skipForwardSeconds}
+            onSelect={(v) => update({ skipForwardSeconds: v })}
+            labelFor={(o) => `${o.value}s`}
+            a11yFor={(o) => `Avancer de ${o.value} secondes`}
+          />
+        </Row>
+      </Section>
 
-      <Text style={styles.section} accessibilityRole="header">Qualité de lecture</Text>
-      <Text style={styles.sectionHint}>
-        « Origine » lit le fichier tel quel, sans effort pour le NAS. Un plafond réduit les
-        coupures en 4G mais fait travailler le serveur.
-      </Text>
-      <View style={styles.chipRowWrap}>
-        {BITRATE_OPTIONS.map((o) => (
-          <Pressable
-            key={o.value}
-            style={[styles.chip, settings.maxBitrate === o.value && styles.chipActive]}
-            onPress={() => update({ maxBitrate: o.value })}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel={o.a11y}
-            accessibilityState={{ selected: settings.maxBitrate === o.value }}
+      {/* ------- QUALITÉ ------- */}
+      <Section title="Qualité de lecture" k="qualite" open={open} onToggle={toggle}>
+        <Text style={styles.sectionHint}>
+          « Origine » lit le fichier tel quel, sans effort pour le serveur. Un plafond réduit les
+          coupures en 4G mais fait travailler le serveur.
+        </Text>
+        <Chips
+          options={BITRATE_OPTIONS}
+          selected={settings.maxBitrate}
+          onSelect={(v) => update({ maxBitrate: v })}
+          labelFor={(o) => o.label}
+          a11yFor={(o) => o.a11y}
+        />
+      </Section>
+
+      {/* ------- ENREGISTREMENT TV ------- */}
+      <Section title="Enregistrement TV" k="enregistrement" open={open} onToggle={toggle}>
+        <Text style={styles.displayInfo}>
+          Adresse et jeton du service d'enregistrement (fournis lors de la configuration du service
+          sur ton serveur).
+        </Text>
+        <Text style={styles.rowLabel}>Adresse du service</Text>
+        <TextInput
+          style={styles.input}
+          value={settings.recorderUrl}
+          onChangeText={(v) => update({ recorderUrl: v })}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          accessibilityLabel="Adresse du service d'enregistrement"
+          placeholder="http://192.168.1.10:8097"
+          placeholderTextColor={colors.textDim}
+        />
+        <Text style={styles.rowLabel}>Jeton du service</Text>
+        <TextInput
+          style={styles.input}
+          value={settings.recorderToken}
+          onChangeText={(v) => update({ recorderToken: v.trim() })}
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel="Jeton du service d'enregistrement"
+          placeholder="jeton…"
+          placeholderTextColor={colors.textDim}
+        />
+        <Text style={styles.rowLabel}>Adresse distante (optionnel)</Text>
+        <TextInput
+          style={styles.input}
+          value={settings.recorderUrlRemote}
+          onChangeText={(v) => update({ recorderUrlRemote: v.trim() })}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          accessibilityLabel="Adresse distante du service, pour enregistrer hors de chez soi"
+          placeholder="https://…  (via proxy inversé)"
+          placeholderTextColor={colors.textDim}
+        />
+        <Pressable
+          style={styles.testBtn}
+          onPress={testRecorder}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Tester la connexion au service d'enregistrement"
+        >
+          <Text style={styles.testBtnText} accessible={false}>Tester la connexion</Text>
+        </Pressable>
+        {testResult ? (
+          <Text
+            style={[styles.testResult, testResult.startsWith('✓') && styles.testOk]}
+            accessibilityLiveRegion="polite"
           >
-            <Text style={styles.chipText} accessible={false}>{o.label}</Text>
-          </Pressable>
-        ))}
-      </View>
+            {testResult}
+          </Text>
+        ) : null}
+      </Section>
 
-      <Text style={styles.section} accessibilityRole="header">Saut avant / arrière</Text>
-      <Row label="Reculer">
-        <View style={styles.chipRow}>
-          {[10, 15, 30].map((s) => (
-            <Pressable
-              key={s}
-              style={[styles.chip, settings.skipBackwardSeconds === s && styles.chipActive]}
-              onPress={() => update({ skipBackwardSeconds: s })}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel={`Reculer de ${s} secondes`}
-              accessibilityState={{ selected: settings.skipBackwardSeconds === s }}
-            >
-              <Text style={styles.chipText} accessible={false}>{s}s</Text>
-            </Pressable>
-          ))}
-        </View>
-      </Row>
-      <Row label="Avancer">
-        <View style={styles.chipRow}>
-          {[15, 30, 60].map((s) => (
-            <Pressable
-              key={s}
-              style={[styles.chip, settings.skipForwardSeconds === s && styles.chipActive]}
-              onPress={() => update({ skipForwardSeconds: s })}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel={`Avancer de ${s} secondes`}
-              accessibilityState={{ selected: settings.skipForwardSeconds === s }}
-            >
-              <Text style={styles.chipText} accessible={false}>{s}s</Text>
-            </Pressable>
-          ))}
-        </View>
-      </Row>
-
-      <Text style={styles.section} accessibilityRole="header">Enregistrement TV</Text>
-      <Text style={styles.displayInfo}>
-        Adresse et jeton du service d'enregistrement de ton NAS (le jeton est dans
-        ~/jellyaccess-recorder/token.txt).
-      </Text>
-      <Text style={styles.rowLabel}>Adresse du service</Text>
-      <TextInput
-        style={styles.input}
-        value={settings.recorderUrl}
-        onChangeText={(v) => update({ recorderUrl: v })}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        accessibilityLabel="Adresse du service d'enregistrement"
-        placeholder="http://192.168.1.120:8097"
-        placeholderTextColor={colors.textDim}
-      />
-      <Text style={styles.rowLabel}>Jeton du service</Text>
-      <TextInput
-        style={styles.input}
-        value={settings.recorderToken}
-        onChangeText={(v) => update({ recorderToken: v.trim() })}
-        autoCapitalize="none"
-        autoCorrect={false}
-        accessibilityLabel="Jeton du service d'enregistrement"
-        placeholder="jeton…"
-        placeholderTextColor={colors.textDim}
-      />
-      <Text style={styles.rowLabel}>Adresse distante (optionnel)</Text>
-      <TextInput
-        style={styles.input}
-        value={settings.recorderUrlRemote}
-        onChangeText={(v) => update({ recorderUrlRemote: v.trim() })}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        accessibilityLabel="Adresse distante du service, pour enregistrer hors de chez soi"
-        placeholder="https://…  (via proxy inversé)"
-        placeholderTextColor={colors.textDim}
-      />
-
-      <Text style={styles.section} accessibilityRole="header">Affichage et accessibilité</Text>
-      <Text style={styles.displayInfo}>
-        JellyAccess suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (change dans
-        Réglages iOS, Luminosité et affichage) ; taille du texte (Réglages iOS, Accessibilité,
-        Taille du texte) ; inversion des couleurs (Smart Invert) — les affiches ne sont pas
-        inversées. Le zoom d'iOS fonctionne aussi par-dessus l'app.
-      </Text>
-
-      <Pressable
-        style={styles.logout}
-        onPress={logout}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel="Se déconnecter"
-      >
-        <Text style={styles.logoutText} accessible={false}>Se déconnecter</Text>
-      </Pressable>
+      {/* ------- AFFICHAGE ------- */}
+      <Section title="Affichage et accessibilité" k="affichage" open={open} onToggle={toggle}>
+        <Text style={styles.displayInfo}>
+          L'application suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (Réglages iOS,
+          Luminosité et affichage) ; taille du texte (Réglages iOS, Accessibilité, Taille du texte) ;
+          inversion des couleurs (Smart Invert) — les affiches ne sont pas inversées. Le zoom d'iOS
+          fonctionne aussi par-dessus l'app.
+        </Text>
+      </Section>
     </ScrollView>
   );
 }
@@ -262,10 +316,23 @@ const styles = StyleSheet.create({
   screen: { backgroundColor: colors.bg },
   content: { padding: spacing.lg },
   header: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: spacing.md },
-  section: { color: colors.accent, fontSize: 15, fontWeight: '700', marginTop: spacing.xl, marginBottom: spacing.sm, textTransform: 'uppercase', letterSpacing: 0.5 },
-  account: { color: colors.text, fontSize: 17 },
-  accountDim: { color: colors.textDim, fontSize: 14, marginTop: 2 },
-  displayInfo: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginTop: spacing.xs },
+  section: { marginBottom: spacing.sm },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    padding: spacing.md,
+    minHeight: 56,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  sectionHeaderOpen: { borderColor: colors.accent },
+  sectionHeaderText: { color: colors.text, fontSize: 18, fontWeight: '700' },
+  chevron: { color: colors.accent, fontSize: 18, fontWeight: '700' },
+  sectionBody: { paddingTop: spacing.sm, paddingHorizontal: spacing.xs },
+  displayInfo: { color: colors.textDim, fontSize: 14, lineHeight: 20, marginBottom: spacing.sm },
   input: {
     backgroundColor: colors.surface,
     color: colors.text,
@@ -305,7 +372,6 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, marginRight: spacing.md },
   rowLabel: { color: colors.text, fontSize: 17 },
   rowHint: { color: colors.textDim, fontSize: 13, marginTop: 2 },
-  chipRow: { flexDirection: 'row', gap: spacing.sm },
   chipRowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
   sectionHint: { color: colors.textDim, fontSize: 13, lineHeight: 19 },
   chip: {
@@ -321,7 +387,7 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   logout: {
-    marginTop: spacing.xl * 2,
+    marginTop: spacing.lg,
     padding: spacing.md,
     borderRadius: 10,
     borderWidth: 1,
@@ -329,4 +395,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   logoutText: { color: colors.danger, fontSize: 17, fontWeight: '700' },
+  testBtn: {
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: 10,
+    padding: spacing.md,
+    alignItems: 'center',
+    minHeight: 48,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.accent,
+    marginTop: spacing.xs,
+  },
+  testBtnText: { color: colors.accent, fontSize: 16, fontWeight: '700' },
+  testResult: { color: colors.danger, fontSize: 14, marginTop: spacing.sm, fontWeight: '600' },
+  testOk: { color: colors.success },
 });

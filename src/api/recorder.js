@@ -1,14 +1,14 @@
 /**
- * Client du service d'enregistrement tournant sur le NAS (voir PLAN_IPTV.md et
- * ~/jellyaccess-recorder/recorder.py). Toutes les requêtes portent le jeton.
+ * Client du service d'enregistrement (script fourni avec le projet, à installer
+ * sur le NAS ou le serveur). Toutes les requêtes portent le jeton (en-tête X-Token).
  *
- * Deux adresses possibles : locale (chez soi, ex. http://192.168.1.120:8097) et
- * distante (via proxy inversé, pour enregistrer en déplacement). On essaie la
- * locale d'abord (rapide), puis la distante en repli.
+ * Deux adresses possibles : locale (réseau domestique) et distante (via proxy
+ * inversé, pour enregistrer en déplacement). On essaie la locale d'abord
+ * (rapide), puis la distante en repli.
  *
- * Le service enregistre la chaîne sur le NAS (ffmpeg, toutes pistes audio
- * conservées) au format MP4 dans la bibliothèque Films — l'enregistrement
- * apparaît ensuite dans l'app. `repeat` (daily/weekly) = enregistrement récurrent.
+ * Le service enregistre la chaîne (ffmpeg, toutes les pistes audio conservées)
+ * au format MP4 — l'enregistrement apparaît ensuite dans l'app. `repeat`
+ * (daily/weekly) = enregistrement récurrent.
  */
 function endpoints(settings) {
   return [settings.recorderUrl, settings.recorderUrlRemote]
@@ -81,4 +81,17 @@ export function listRecordings(settings) {
 
 export function cancelRecording(settings, id) {
   return call(settings, '/cancel', { method: 'POST', body: { id } });
+}
+
+// Supprime définitivement un enregistrement (fichier + entrée).
+export function deleteRecording(settings, id) {
+  return call(settings, '/delete', { method: 'POST', body: { id } });
+}
+
+// URL de lecture d'un enregistrement (le jeton passe en paramètre car le lecteur
+// vidéo ne peut pas ajouter d'en-tête). On utilise l'adresse locale en priorité.
+export function recordingFileUrl(settings, id) {
+  const base = endpoints(settings)[0];
+  if (!base) return null;
+  return `${base}/file?id=${encodeURIComponent(id)}&token=${encodeURIComponent(settings.recorderToken || '')}`;
 }

@@ -35,6 +35,7 @@ import PlayerScreen from './src/screens/PlayerScreen';
 import LiveTVScreen from './src/screens/LiveTVScreen';
 import LivePlayerScreen from './src/screens/LivePlayerScreen';
 import RecordingsScreen from './src/screens/RecordingsScreen';
+import RecordingPlayerScreen from './src/screens/RecordingPlayerScreen';
 import * as api from './src/api/jellyfin';
 import { colors, isLight } from './src/theme';
 
@@ -134,6 +135,7 @@ function LiveTVStack() {
       <Stack.Screen name="LiveTVMain" component={LiveTVScreen} options={{ title: 'TV en direct' }} />
       <Stack.Screen name="LivePlayer" component={LivePlayerScreen} options={{ title: 'Direct' }} />
       <Stack.Screen name="Recordings" component={RecordingsScreen} options={{ title: 'Enregistrements' }} />
+      <Stack.Screen name="RecordingPlayer" component={RecordingPlayerScreen} options={{ title: 'Lecture' }} />
     </Stack.Navigator>
   );
 }

@@ -23,9 +23,9 @@ const DEFAULTS = {
   autoDeleteWatched: false, // supprimer un téléchargement une fois l'épisode terminé
   autoDownloadNext: false, // pré-télécharger l'épisode suivant en Wi-Fi
   syncSettings: true, // synchroniser les réglages entre appareils via le serveur
-  recorderUrl: 'http://192.168.1.120:8097', // service d'enregistrement du NAS (local)
+  recorderUrl: '', // adresse locale du service d'enregistrement (à renseigner)
   recorderUrlRemote: '', // adresse distante du service (proxy inversé), optionnelle
-  recorderToken: '', // jeton du service (copié depuis le NAS)
+  recorderToken: '', // jeton du service d'enregistrement
 };
 
 // Plafonds de débit proposés, en bits par seconde.

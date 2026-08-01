@@ -96,6 +96,31 @@ export default function RecordingsScreen({ navigation }) {
     );
   }
 
+  function playRecording(job) {
+    const u = recorder.recordingFileUrl(settings, job.id);
+    if (!u) return Alert.alert('Service non configuré', 'Renseigne l’adresse et le jeton dans Réglages → Enregistrement TV.');
+    navigation.navigate('RecordingPlayer', { url: u, name: job.name });
+  }
+
+  function confirmDelete(job) {
+    Alert.alert('Supprimer l’enregistrement', `Supprimer définitivement « ${job.name} » ?`, [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await recorder.deleteRecording(settings, job.id);
+            AccessibilityInfo.announceForAccessibility(`${job.name} supprimé`);
+            load();
+          } catch (e) {
+            Alert.alert('Erreur', e.message || 'Suppression impossible.');
+          }
+        },
+      },
+    ]);
+  }
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -142,23 +167,46 @@ export default function RecordingsScreen({ navigation }) {
             >
               {st} · {when(item.start)} · {Math.round((item.duration || 0) / 60)} min{repeat}
             </Text>
-            {cancelable ? (
-              <Pressable
-                style={styles.cancel}
-                onPress={() => confirmCancel(item)}
-                accessible={true}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  item.status === 'pending'
-                    ? `Supprimer la programmation de ${item.name}`
-                    : `Arrêter l'enregistrement de ${item.name}`
-                }
-              >
-                <Text style={styles.cancelText} accessible={false}>
-                  {item.status === 'pending' ? 'Supprimer la programmation' : 'Arrêter'}
-                </Text>
-              </Pressable>
-            ) : null}
+            <View style={styles.actions}>
+              {item.status === 'done' ? (
+                <Pressable
+                  style={styles.play}
+                  onPress={() => playRecording(item)}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Lire ${item.name}`}
+                >
+                  <Text style={styles.playText} accessible={false}>▶ Lire</Text>
+                </Pressable>
+              ) : null}
+              {cancelable ? (
+                <Pressable
+                  style={styles.cancel}
+                  onPress={() => confirmCancel(item)}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    item.status === 'pending'
+                      ? `Supprimer la programmation de ${item.name}`
+                      : `Arrêter l'enregistrement de ${item.name}`
+                  }
+                >
+                  <Text style={styles.cancelText} accessible={false}>
+                    {item.status === 'pending' ? 'Supprimer la programmation' : 'Arrêter'}
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  style={styles.cancel}
+                  onPress={() => confirmDelete(item)}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Supprimer ${item.name}`}
+                >
+                  <Text style={styles.cancelText} accessible={false}>Supprimer</Text>
+                </Pressable>
+              )}
+            </View>
           </View>
         );
       }}
@@ -191,6 +239,9 @@ const styles = StyleSheet.create({
   },
   name: { color: colors.text, fontSize: 17, fontWeight: '600' },
   meta: { color: colors.textDim, fontSize: 14, marginTop: 3 },
-  cancel: { marginTop: spacing.sm, paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
+  actions: { flexDirection: 'row', gap: spacing.lg, alignItems: 'center', marginTop: spacing.xs },
+  cancel: { paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
   cancelText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
+  play: { paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
+  playText: { color: colors.accent, fontSize: 15, fontWeight: '700' },
 });

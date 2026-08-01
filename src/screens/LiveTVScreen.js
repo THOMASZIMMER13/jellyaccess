@@ -69,12 +69,29 @@ export default function LiveTVScreen({ navigation }) {
     }
   }
 
+  function customDuration(channel) {
+    if (!Alert.prompt) return Alert.alert('Non disponible', 'La durée personnalisée nécessite iOS.');
+    Alert.prompt(
+      'Durée personnalisée',
+      'Nombre de minutes',
+      (val) => {
+        const m = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
+        if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
+        sendRecord(channel, { durationSec: m * 60 }, `${channel.name} : enregistrement de ${m} min lancé`);
+      },
+      'plain-text',
+      '',
+      'number-pad'
+    );
+  }
+
   function recordNow(channel) {
     Alert.alert('Enregistrer maintenant', 'Durée ?', [
       ...REC_DURATIONS.map((m) => ({
         text: `${m} min`,
         onPress: () => sendRecord(channel, { durationSec: m * 60 }, `${channel.name} : enregistrement de ${m} min lancé`),
       })),
+      { text: 'Durée personnalisée…', onPress: () => customDuration(channel) },
       { text: 'Annuler', style: 'cancel' },
     ]);
   }

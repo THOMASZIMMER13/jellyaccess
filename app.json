@@ -25,7 +25,7 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
-        "NSLocalNetworkUsageDescription": "Pour joindre le service d'enregistrement de ton NAS sur le réseau local.",
+        "NSLocalNetworkUsageDescription": "Pour joindre le service d'enregistrement sur le réseau local.",
         "CFBundleDocumentTypes": [
           {
             "CFBundleTypeName": "Playlist M3U",

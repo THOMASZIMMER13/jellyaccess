@@ -97,6 +97,22 @@ export default function LivePlayerScreen({ route, navigation }) {
     }
   }
 
+  function customDuration() {
+    if (!Alert.prompt) return Alert.alert('Non disponible', 'La durée personnalisée nécessite iOS.');
+    Alert.prompt(
+      'Durée personnalisée',
+      'Nombre de minutes',
+      (val) => {
+        const m = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
+        if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
+        doRecord(m);
+      },
+      'plain-text',
+      '',
+      'number-pad'
+    );
+  }
+
   function promptRecord() {
     const opts = REC_DURATIONS.map((m) => ({
       text: `${m} min`,
@@ -104,6 +120,7 @@ export default function LivePlayerScreen({ route, navigation }) {
     }));
     Alert.alert('Enregistrer cette chaîne', 'Durée de l’enregistrement ?', [
       ...opts,
+      { text: 'Durée personnalisée…', onPress: customDuration },
       { text: 'Annuler', style: 'cancel' },
     ]);
   }

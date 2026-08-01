@@ -51,7 +51,7 @@ async function request(server, path, { method = 'GET', token, body, timeoutMs = 
       );
     }
     throw new Error(
-      'Connexion réseau impossible. Si LocalDevVPN est connecté, déconnecte-le puis réessaie (il bloque le réseau des apps SideStore).'
+      'Connexion réseau impossible. Vérifie l’adresse du serveur et ta connexion internet.'
     );
   }
   clearTimeout(timer);
