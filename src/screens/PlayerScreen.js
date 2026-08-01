@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -708,7 +708,6 @@ const styles = StyleSheet.create({
   video: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 12 },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
   sub: { color: colors.textDim, fontSize: 15, marginTop: 2 },
-  time: { color: colors.textDim, fontSize: 16, marginTop: spacing.md, textAlign: 'center' },
   controls: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.md, gap: spacing.md },
   ctrl: {
     backgroundColor: colors.surface,
@@ -758,7 +757,6 @@ const styles = StyleSheet.create({
   },
   speedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   speedChipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  sectionLabel: { color: colors.text, fontSize: 18, fontWeight: '700', marginTop: spacing.lg },
   chapterRow: {
     backgroundColor: colors.surface,
     borderRadius: 8,

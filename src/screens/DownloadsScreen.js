@@ -1,7 +1,6 @@
 import React from 'react';
 import { View, Text, FlatList, Pressable, StyleSheet, Alert } from 'react-native';
 import { useDownloads } from '../context/DownloadContext';
-import { useAuth } from '../context/AuthContext';
 import MediaCard from '../components/MediaCard';
 import { colors, spacing, formatBytes } from '../theme';
 

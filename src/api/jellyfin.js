@@ -110,11 +110,6 @@ export function getResume(server, token, userId) {
   return request(server, `/Users/${userId}/Items/Resume?${q}`, { token }).then((r) => r.Items || []);
 }
 
-export function getNextUp(server, token, userId) {
-  const q = new URLSearchParams({ UserId: userId, Limit: 20 }).toString();
-  return request(server, `/Shows/NextUp?${q}`, { token }).then((r) => r.Items || []);
-}
-
 // Playlists de l'utilisateur (dossiers navigables).
 export function getPlaylists(server, token, userId) {
   return getItems(server, token, userId, {
@@ -258,11 +253,6 @@ export function search(server, token, userId, term) {
 export function imageUrl(server, itemId, tag, type = 'Primary') {
   const base = `${server.replace(/\/$/, '')}/Items/${itemId}/Images/${type}`;
   return tag ? `${base}?tag=${tag}&quality=90` : base;
-}
-
-export function streamUrl(server, token, itemId) {
-  // Lecture directe du fichier d'origine (uniquement pour les conteneurs lisibles par iOS).
-  return `${server.replace(/\/$/, '')}/Videos/${itemId}/stream?static=true&api_key=${token}`;
 }
 
 // Conteneurs que le lecteur iOS (AVPlayer) sait ouvrir directement.

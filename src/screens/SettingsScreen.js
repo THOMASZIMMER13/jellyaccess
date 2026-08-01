@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Switch, Pressable, ScrollView, StyleSheet, AccessibilityInfo, Alert, TextInput } from 'react-native';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
