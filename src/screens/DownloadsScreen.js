@@ -26,9 +26,6 @@ export default function DownloadsScreen({ navigation }) {
       keyExtractor={(d) => d.item.Id}
       ListHeaderComponent={
         <View>
-          <Text style={styles.header} accessibilityRole="header">
-            Téléchargements
-          </Text>
           <Text
             style={styles.storage}
             accessibilityLabel={`Stockage utilisé : ${formatBytes(totalBytes)}, ${list.length} éléments`}

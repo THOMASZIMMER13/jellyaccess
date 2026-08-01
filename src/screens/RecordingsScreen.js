@@ -12,7 +12,6 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSettings } from '../context/SettingsContext';
-import { useA11yFocus } from '../hooks/useA11yFocus';
 import ErrorView from '../components/ErrorView';
 import * as recorder from '../api/recorder';
 import { colors, spacing } from '../theme';
@@ -33,19 +32,17 @@ function when(epoch) {
   ).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export default function RecordingsScreen() {
+export default function RecordingsScreen({ navigation }) {
   const { settings } = useSettings();
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
-  const titleRef = useA11yFocus();
 
   const load = useCallback(async () => {
     setError(null);
     try {
       const r = await recorder.listRecordings(settings);
-      // Les plus récents/à venir d'abord.
       const list = (r?.jobs || []).sort((a, b) => (b.start || 0) - (a.start || 0));
       setJobs(list);
     } catch (e) {
@@ -66,32 +63,44 @@ export default function RecordingsScreen() {
     setRefreshing(false);
   }
 
+  // « Programmer un enregistrement » : la programmation se fait depuis une chaîne
+  // (rotor). On renvoie donc vers la liste des chaînes avec la marche à suivre.
+  function goSchedule() {
+    AccessibilityInfo.announceForAccessibility(
+      'Choisis une chaîne, puis « Programmer un enregistrement » dans le rotor'
+    );
+    navigation.navigate('LiveTVMain');
+  }
+
   function confirmCancel(job) {
-    Alert.alert('Annuler l’enregistrement', `Annuler « ${job.name} » ?`, [
-      { text: 'Non', style: 'cancel' },
-      {
-        text: 'Annuler l’enregistrement',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await recorder.cancelRecording(settings, job.id);
-            AccessibilityInfo.announceForAccessibility(`${job.name} annulé`);
-            load();
-          } catch (e) {
-            Alert.alert('Erreur', e.message || 'Annulation impossible.');
-          }
+    const isPending = job.status === 'pending';
+    Alert.alert(
+      isPending ? 'Supprimer la programmation' : 'Arrêter l’enregistrement',
+      `${isPending ? 'Supprimer la programmation de' : 'Arrêter'} « ${job.name} » ?`,
+      [
+        { text: 'Non', style: 'cancel' },
+        {
+          text: 'Oui',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await recorder.cancelRecording(settings, job.id);
+              AccessibilityInfo.announceForAccessibility(`${job.name} supprimé`);
+              load();
+            } catch (e) {
+              Alert.alert('Erreur', e.message || 'Suppression impossible.');
+            }
+          },
         },
-      },
-    ]);
+      ]
+    );
   }
 
   if (loading) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
-        <Text style={styles.dim} accessibilityLiveRegion="polite">
-          Chargement des enregistrements…
-        </Text>
+        <Text style={styles.dim} accessibilityLiveRegion="polite">Chargement des enregistrements…</Text>
       </View>
     );
   }
@@ -108,9 +117,16 @@ export default function RecordingsScreen() {
       keyExtractor={(j) => j.id}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
       ListHeaderComponent={
-        <Text ref={titleRef} style={styles.header} accessibilityRole="header">
-          Mes enregistrements
-        </Text>
+        <Pressable
+          style={styles.scheduleBtn}
+          onPress={goSchedule}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Programmer un enregistrement"
+          accessibilityHint="Ouvre la liste des chaînes ; choisis-en une puis Programmer dans le rotor"
+        >
+          <Text style={styles.scheduleText} accessible={false}>＋ Programmer un enregistrement</Text>
+        </Pressable>
       }
       ListEmptyComponent={<Text style={styles.dim}>Aucun enregistrement pour l’instant.</Text>}
       renderItem={({ item }) => {
@@ -119,9 +135,7 @@ export default function RecordingsScreen() {
         const repeat = item.repeat === 'daily' ? ', tous les jours' : item.repeat === 'weekly' ? ', chaque semaine' : '';
         return (
           <View style={styles.card}>
-            <Text style={styles.name} numberOfLines={2}>
-              {item.name}
-            </Text>
+            <Text style={styles.name} numberOfLines={2}>{item.name}</Text>
             <Text
               style={styles.meta}
               accessibilityLabel={`${item.name}. ${st}. ${when(item.start)}${repeat}`}
@@ -134,10 +148,14 @@ export default function RecordingsScreen() {
                 onPress={() => confirmCancel(item)}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel={`Annuler l'enregistrement de ${item.name}`}
+                accessibilityLabel={
+                  item.status === 'pending'
+                    ? `Supprimer la programmation de ${item.name}`
+                    : `Arrêter l'enregistrement de ${item.name}`
+                }
               >
                 <Text style={styles.cancelText} accessible={false}>
-                  Annuler
+                  {item.status === 'pending' ? 'Supprimer la programmation' : 'Arrêter'}
                 </Text>
               </Pressable>
             ) : null}
@@ -152,8 +170,17 @@ const styles = StyleSheet.create({
   screen: { backgroundColor: colors.bg },
   content: { padding: spacing.lg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
-  header: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: spacing.md },
   dim: { color: colors.textDim, fontSize: 16, marginTop: spacing.md, textAlign: 'center' },
+  scheduleBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: 10,
+    padding: spacing.md,
+    alignItems: 'center',
+    minHeight: 52,
+    justifyContent: 'center',
+    marginBottom: spacing.lg,
+  },
+  scheduleText: { color: colors.onAccent, fontSize: 17, fontWeight: '700' },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 10,

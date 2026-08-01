@@ -54,9 +54,6 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState('');
-  const [adOnly, setAdOnly] = useState(false);
-  const [adIds, setAdIds] = useState(null); // identifiants ayant une piste AD
-  const [adScanning, setAdScanning] = useState(false);
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [sortKey, setSortKey] = useState('name');
@@ -95,8 +92,6 @@ export default function LibraryItemsScreen({ route, navigation }) {
       let alive = true;
       setLoading(true);
       setError(null);
-      setAdOnly(false);
-      setAdIds(null);
       fetchPage(0)
         .then((r) => {
           if (!alive) return;
@@ -127,54 +122,6 @@ export default function LibraryItemsScreen({ route, navigation }) {
     }
   }
 
-  // L'analyse des pistes audio est lancée seulement si tu demandes le filtre,
-  // avec un délai plus large car le serveur doit ouvrir chaque fichier.
-  async function toggleAdOnly() {
-    if (adOnly) {
-      setAdOnly(false);
-      AccessibilityInfo.announceForAccessibility('Filtre audiodescription désactivé');
-      return;
-    }
-    if (adIds) {
-      setAdOnly(true);
-      AccessibilityInfo.announceForAccessibility('Filtre audiodescription activé');
-      return;
-    }
-    setAdScanning(true);
-    AccessibilityInfo.announceForAccessibility(
-      'Analyse des pistes audio en cours, cela peut prendre un moment'
-    );
-    try {
-      const scanned = await api.getItems(
-        auth.server,
-        auth.token,
-        auth.userId,
-        {
-          ParentId: parentId,
-          SortBy: 'SortName',
-          SortOrder: 'Ascending',
-          Fields: 'MediaStreams',
-          Limit: 500,
-        },
-        { timeoutMs: 120000 }
-      );
-      const ids = new Set(
-        scanned.filter((i) => api.findAudioDescriptionIndex(i) != null).map((i) => i.Id)
-      );
-      setAdIds(ids);
-      setAdOnly(true);
-      AccessibilityInfo.announceForAccessibility(
-        `${ids.size} titre${ids.size > 1 ? 's' : ''} avec audiodescription`
-      );
-    } catch (e) {
-      AccessibilityInfo.announceForAccessibility(
-        'Analyse impossible : ' + (e.message || 'le serveur met trop de temps')
-      );
-    } finally {
-      setAdScanning(false);
-    }
-  }
-
   function openItem(item) {
     if (item.Type === 'Movie' || item.Type === 'Episode') {
       navigation.navigate('Player', { itemId: item.Id });
@@ -189,13 +136,9 @@ export default function LibraryItemsScreen({ route, navigation }) {
     }
   }
 
-  let filtered = filter
+  const filtered = filter
     ? items.filter((i) => i.Name?.toLowerCase().includes(filter.toLowerCase()))
     : items;
-  // Les séries ne sont jamais masquées : leurs pistes ne sont pas exposées ici.
-  if (adOnly && adIds) {
-    filtered = filtered.filter((i) => i.Type === 'Series' || adIds.has(i.Id));
-  }
 
   if (loading) {
     return (
@@ -260,24 +203,6 @@ export default function LibraryItemsScreen({ route, navigation }) {
               </Pressable>
             ))}
           </View>
-          <Pressable
-            style={[styles.adBtn, adOnly && styles.adBtnActive]}
-            onPress={toggleAdOnly}
-            disabled={adScanning}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Afficher uniquement les titres avec audiodescription"
-            accessibilityHint="La première utilisation analyse les pistes audio, cela peut prendre un moment"
-            accessibilityState={{ selected: adOnly, disabled: adScanning }}
-          >
-            <Text style={[styles.adBtnText, adOnly && styles.adBtnTextActive]} accessible={false}>
-              {adScanning
-                ? 'Analyse en cours…'
-                : adOnly
-                  ? 'Audiodescription seulement : activé'
-                  : 'Audiodescription seulement'}
-            </Text>
-          </Pressable>
           <Text style={styles.count} accessibilityLiveRegion="polite">
             {filtered.length} élément{filtered.length > 1 ? 's' : ''}
             {total > items.length ? ` sur ${total}` : ''}
@@ -320,19 +245,6 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   empty: { color: colors.textDim, textAlign: 'center', marginTop: spacing.xl, fontSize: 16 },
-  adBtn: {
-    backgroundColor: colors.surface,
-    borderRadius: 10,
-    padding: spacing.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  adBtnActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  adBtnText: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  adBtnTextActive: { color: colors.bg },
   count: { color: colors.textDim, fontSize: 14, marginTop: spacing.sm, marginBottom: spacing.sm },
   loadingText: { color: colors.textDim, marginTop: spacing.md, fontSize: 15 },
   footer: { paddingVertical: spacing.lg, alignItems: 'center' },

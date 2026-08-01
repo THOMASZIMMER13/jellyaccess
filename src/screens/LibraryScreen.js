@@ -5,7 +5,6 @@ import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
-import { useA11yFocus } from '../hooks/useA11yFocus';
 import { colors, spacing } from '../theme';
 
 function orderViews(views) {
@@ -22,7 +21,6 @@ export default function LibraryScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const titleRef = useA11yFocus();
 
   useFocusEffect(
     useCallback(() => {
@@ -61,11 +59,6 @@ export default function LibraryScreen({ navigation }) {
       contentContainerStyle={styles.content}
       data={views}
       keyExtractor={(item) => item.Id}
-      ListHeaderComponent={
-        <Text ref={titleRef} style={styles.header} accessibilityRole="header">
-          Bibliothèques
-        </Text>
-      }
       renderItem={({ item }) => (
         <MediaCard
           item={item}

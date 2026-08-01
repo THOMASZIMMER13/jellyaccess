@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -28,8 +28,7 @@ function decodeXml(s) {
     .replace(/&amp;/g, '&');
 }
 
-// Analyse un guide XMLTV. On ne garde que les chaînes présentes dans la playlist
-// (keepIds) pour rester léger.
+// Analyse un guide XMLTV. On ne garde que les chaînes présentes dans keepIds.
 export function parseXMLTV(xml, keepIds) {
   const keep = keepIds && keepIds.size ? keepIds : null;
   const map = {};
@@ -48,9 +47,8 @@ export function parseXMLTV(xml, keepIds) {
   return map;
 }
 
-// Analyse une playlist M3U/M3U8 (format IPTV classique).
-// #EXTINF:-1 tvg-name="" tvg-logo="" group-title="Groupe",Nom de la chaîne
-// http://.../flux.m3u8
+// Analyse une playlist M3U/M3U8. Capture aussi le User-Agent éventuel, réutilisé
+// à la lecture et à l'enregistrement.
 export function parseM3U(text) {
   const lines = String(text || '').split(/\r?\n/);
   const channels = [];
@@ -63,17 +61,18 @@ export function parseM3U(text) {
       const group = (line.match(/group-title="([^"]*)"/i) || [])[1] || '';
       const logo = (line.match(/tvg-logo="([^"]*)"/i) || [])[1] || '';
       const tvgName = (line.match(/tvg-name="([^"]*)"/i) || [])[1] || '';
-      // tvg-id : sert à relier la chaîne à son programme dans le guide EPG.
       const tvgId = (line.match(/tvg-id="([^"]*)"/i) || [])[1] || '';
-      cur = { name: name || tvgName || 'Chaîne', group: group || 'Autres', logo, tvgId };
+      const ua = (line.match(/http-user-agent="([^"]*)"/i) || [])[1] || '';
+      cur = { name: name || tvgName || 'Chaîne', group: group || 'Autres', logo, tvgId, userAgent: ua };
+    } else if (line.startsWith('#EXTVLCOPT') && cur) {
+      const m = line.match(/http-user-agent=(.*)/i);
+      if (m) cur.userAgent = m[1].trim();
     } else if (!line.startsWith('#')) {
-      // Ligne d'URL : clôt la chaîne en cours.
       if (cur) {
         cur.url = line;
         channels.push(cur);
         cur = null;
       } else {
-        // URL sans #EXTINF : on l'ajoute quand même.
         channels.push({ name: 'Chaîne', group: 'Autres', logo: '', url: line });
       }
     }
@@ -81,9 +80,15 @@ export function parseM3U(text) {
   return channels;
 }
 
+let idSeq = 0;
+function newId() {
+  return `pl_${Date.now()}_${idSeq++}`;
+}
+
 export function LiveTVProvider({ children }) {
-  const [channels, setChannels] = useState([]);
-  const [source, setSource] = useState(null); // { name, count, updatedAt }
+  // Plusieurs playlists : [{ id, name, channels }]. `activeId` = celle affichée.
+  const [playlists, setPlaylists] = useState([]);
+  const [activeId, setActiveId] = useState(null);
   const [epg, setEpg] = useState({}); // { [tvgId]: [{start, stop, title}] }
   const [epgSource, setEpgSource] = useState(null);
   const [ready, setReady] = useState(false);
@@ -93,8 +98,16 @@ export function LiveTVProvider({ children }) {
       .then(([raw, epgRaw]) => {
         if (raw) {
           const data = JSON.parse(raw);
-          setChannels(data.channels || []);
-          setSource(data.source || null);
+          if (Array.isArray(data.playlists)) {
+            setPlaylists(data.playlists);
+            setActiveId(data.activeId || data.playlists[0]?.id || null);
+          } else if (data.channels) {
+            // Migration depuis l'ancien format mono-playlist.
+            const id = newId();
+            const pl = { id, name: data.source?.name || 'Playlist', channels: data.channels };
+            setPlaylists([pl]);
+            setActiveId(id);
+          }
         }
         if (epgRaw) {
           const e = JSON.parse(epgRaw);
@@ -105,11 +118,50 @@ export function LiveTVProvider({ children }) {
       .finally(() => setReady(true));
   }, []);
 
-  // Importe un guide XMLTV depuis une URL, filtré sur les chaînes de la playlist.
+  const active = playlists.find((p) => p.id === activeId) || playlists[0] || null;
+  const channels = active?.channels || [];
+
+  function persist(nextPlaylists, nextActive) {
+    setPlaylists(nextPlaylists);
+    setActiveId(nextActive);
+    AsyncStorage.setItem(KEY, JSON.stringify({ playlists: nextPlaylists, activeId: nextActive }));
+  }
+
+  // Importe un M3U → AJOUTE une nouvelle playlist et la rend active.
+  function importText(text, name) {
+    const chans = parseM3U(text);
+    if (!chans.length) throw new Error('Aucune chaîne trouvée dans ce fichier M3U.');
+    const id = newId();
+    const pl = { id, name: name || `Playlist ${playlists.length + 1}`, channels: chans };
+    persist([...playlists, pl], id);
+    return chans.length;
+  }
+
+  async function importFromUri(uri, name) {
+    const text = await FileSystem.readAsStringAsync(uri);
+    return importText(text, name || 'Fichier M3U');
+  }
+
+  function switchPlaylist(id) {
+    if (playlists.some((p) => p.id === id)) {
+      setActiveId(id);
+      AsyncStorage.setItem(KEY, JSON.stringify({ playlists, activeId: id }));
+    }
+  }
+
+  function removePlaylist(id) {
+    const rest = playlists.filter((p) => p.id !== id);
+    const nextActive = id === activeId ? rest[0]?.id || null : activeId;
+    persist(rest, nextActive);
+  }
+
+  // Importe un guide XMLTV, filtré sur les chaînes de TOUTES les playlists.
   async function importEpg(url) {
     const resp = await fetch(url.trim());
     const xml = await resp.text();
-    const keepIds = new Set(channels.map((c) => c.tvgId).filter(Boolean));
+    const keepIds = new Set(
+      playlists.flatMap((p) => p.channels.map((c) => c.tvgId)).filter(Boolean)
+    );
     const map = parseXMLTV(xml, keepIds);
     const count = Object.keys(map).length;
     if (!count) throw new Error('Aucun programme correspondant à tes chaînes dans ce guide.');
@@ -120,7 +172,7 @@ export function LiveTVProvider({ children }) {
     return count;
   }
 
-  // Programme en cours (et suivant) d'une chaîne, d'après son tvg-id.
+  // Programme en cours (et suivant), d'après le tvg-id d'une chaîne.
   function programsFor(tvgId) {
     const list = tvgId && epg[tvgId];
     if (!list || !list.length) return { now: null, next: null };
@@ -142,25 +194,12 @@ export function LiveTVProvider({ children }) {
     return { now, next };
   }
 
-  function persist(chans, src) {
-    setChannels(chans);
-    setSource(src);
-    AsyncStorage.setItem(KEY, JSON.stringify({ channels: chans, source: src }));
-  }
-
-  // Importe depuis le texte brut d'un M3U. Renvoie le nombre de chaînes.
-  function importText(text, name) {
-    const chans = parseM3U(text);
-    if (!chans.length) throw new Error('Aucune chaîne trouvée dans ce fichier M3U.');
-    const src = { name: name || 'Playlist', count: chans.length, updatedAt: Date.now() };
-    persist(chans, src);
-    return chans.length;
-  }
-
-  // Importe un fichier .m3u reçu via « Ouvrir dans JellyAccess » (partage iOS).
-  async function importFromUri(uri, name) {
-    const text = await FileSystem.readAsStringAsync(uri);
-    return importText(text, name || 'Fichier M3U');
+  // Prochains programmes d'une chaîne (pour « Programmer un enregistrement »).
+  function upcomingFor(tvgId, limit = 6) {
+    const list = tvgId && epg[tvgId];
+    if (!list) return [];
+    const t = Date.now();
+    return list.filter((p) => (p.stop || p.start) > t).slice(0, limit);
   }
 
   function clear() {
@@ -170,17 +209,29 @@ export function LiveTVProvider({ children }) {
     AsyncStorage.removeItem(EPG_KEY);
   }
 
+  // Groupes de la playlist active (triés).
+  const groups = useMemo(() => {
+    const set = new Set(channels.map((c) => c.group || 'Autres'));
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [channels]);
+
   return (
     <LiveTVContext.Provider
       value={{
+        playlists,
+        activeId,
+        active,
         channels,
-        source,
+        groups,
         epgSource,
         ready,
         importText,
         importFromUri,
+        switchPlaylist,
+        removePlaylist,
         importEpg,
         programsFor,
+        upcomingFor,
         clear,
       }}
     >

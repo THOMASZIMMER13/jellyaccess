@@ -23,7 +23,7 @@ export default function LoginScreen() {
       );
     }
   }, [sessionExpired]);
-  const [server, setServer] = useState('https://jellyfin.example.com');
+  const [server, setServer] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
