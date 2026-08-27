@@ -131,6 +131,10 @@ export default function PlayerScreen({ route, navigation }) {
   // C'est showNowPlayingNotification qui enregistre l'app comme « En cours de
   // lecture » : sans lui, ni écran verrouillé ni magic tap VoiceOver.
   const configuredRef = useRef(false);
+  // Intention de lecture : vraie au chargement d'un média, remise à faux
+  // seulement quand l'utilisateur met volontairement en pause. Sert de filet
+  // de sécurité pour l'enchaînement automatique (voir l'effet readyToPlay).
+  const wantsPlayRef = useRef(true);
   useEffect(() => {
     if (!player || !source || configuredRef.current) return;
     configuredRef.current = true;
@@ -145,9 +149,10 @@ export default function PlayerScreen({ route, navigation }) {
     } catch (e) {}
   }, [player, source, startSeconds]);
 
-  // Nouvelle source (épisode suivant) → reconfigurer.
+  // Nouvelle source (épisode suivant) → reconfigurer et relancer la lecture.
   useEffect(() => {
     configuredRef.current = false;
+    wantsPlayRef.current = true;
   }, [itemId]);
 
   const { status } = useEvent(player, 'statusChange', { status: player?.status });
@@ -158,6 +163,15 @@ export default function PlayerScreen({ route, navigation }) {
   useEffect(() => {
     if (status !== 'readyToPlay' || !player) return;
     setReady(true);
+    // Filet de sécurité pour l'enchaînement : à chaque nouvel épisode le lecteur
+    // natif est recréé, et le player.play() de l'effet de configuration peut être
+    // émis avant que la source soit prête, puis perdu. Ici la source est
+    // réellement prête → on (re)lance, sauf si l'utilisateur a mis en pause.
+    if (wantsPlayRef.current) {
+      try {
+        player.play();
+      } catch (e) {}
+    }
     try {
       const aTracks = player.availableAudioTracks || [];
       const sTracks = player.availableSubtitleTracks || [];
@@ -301,8 +315,10 @@ export default function PlayerScreen({ route, navigation }) {
   function togglePlay() {
     if (player.playing) {
       player.pause();
+      wantsPlayRef.current = false;
       AccessibilityInfo.announceForAccessibility('Pause');
     } else {
+      wantsPlayRef.current = true;
       player.play();
       AccessibilityInfo.announceForAccessibility('Lecture');
     }
@@ -705,7 +721,14 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   loadingText: { color: colors.textDim, marginTop: spacing.md },
   errorText: { color: colors.danger, fontSize: 16, textAlign: 'center', padding: spacing.xl },
-  video: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 12 },
+  // Vidéo pleine largeur, tout en haut de l'écran, la plus grande possible sans
+  // déformer l'image ; les contrôles accessibles restent juste en dessous.
+  video: {
+    marginHorizontal: -spacing.lg,
+    marginTop: -spacing.lg,
+    aspectRatio: 16 / 9,
+    backgroundColor: '#000',
+  },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
   sub: { color: colors.textDim, fontSize: 15, marginTop: 2 },
   controls: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.md, gap: spacing.md },
