@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,9 +7,12 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
 import { useEvent } from 'expo';
+import { useFocusEffect } from '@react-navigation/native';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Network from 'expo-network';
 import { useAuth } from '../context/AuthContext';
@@ -36,6 +39,20 @@ export default function PlayerScreen({ route, navigation }) {
   const { localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
   const { settings, update } = useSettings();
   useKeepAwake();
+
+  // Bascule en paysage pendant la lecture (vidéo la plus grande possible), même
+  // si le verrouillage de rotation de l'iPhone est actif — lockAsync le force.
+  // Retour au portrait en quittant l'écran.
+  useFocusEffect(
+    useCallback(() => {
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+      return () => {
+        ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+      };
+    }, [])
+  );
+
+  const { width: winW, height: winH } = useWindowDimensions();
 
   const { itemId } = route.params;
   const [item, setItem] = useState(null);
@@ -412,6 +429,10 @@ export default function PlayerScreen({ route, navigation }) {
 
   const duration = player?.duration || 0;
   const pos = currentTime || 0;
+  // En paysage : vidéo occupant ~72 % de la hauteur (le reste laisse voir les
+  // premières commandes). En portrait : ratio 16/9 naturel, pleine largeur.
+  const landscape = winW > winH;
+  const videoHeight = landscape ? Math.round(winH * 0.72) : Math.round((winW * 9) / 16);
 
   return (
     // onMagicTap : geste VoiceOver « double tap à deux doigts » → lecture/pause.
@@ -424,7 +445,7 @@ export default function PlayerScreen({ route, navigation }) {
       onMagicTap={togglePlay}
     >
       <VideoView
-        style={styles.video}
+        style={[styles.video, { height: videoHeight }]}
         player={player}
         allowsFullscreen
         allowsPictureInPicture
@@ -721,12 +742,11 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   loadingText: { color: colors.textDim, marginTop: spacing.md },
   errorText: { color: colors.danger, fontSize: 16, textAlign: 'center', padding: spacing.xl },
-  // Vidéo pleine largeur, tout en haut de l'écran, la plus grande possible sans
-  // déformer l'image ; les contrôles accessibles restent juste en dessous.
+  // Vidéo pleine largeur, tout en haut de l'écran (hauteur calculée selon
+  // l'orientation) ; les contrôles accessibles restent juste en dessous.
   video: {
     marginHorizontal: -spacing.lg,
     marginTop: -spacing.lg,
-    aspectRatio: 16 / 9,
     backgroundColor: '#000',
   },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
