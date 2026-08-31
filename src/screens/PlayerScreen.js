@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
-  useWindowDimensions,
 } from 'react-native';
 import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
 import { useEvent } from 'expo';
@@ -40,19 +39,21 @@ export default function PlayerScreen({ route, navigation }) {
   const { settings, update } = useSettings();
   useKeepAwake();
 
-  // Bascule en paysage pendant la lecture (vidéo la plus grande possible), même
-  // si le verrouillage de rotation de l'iPhone est actif — lockAsync le force.
-  // Retour au portrait en quittant l'écran.
+  // Lecture immersive : paysage forcé (même si le verrou de rotation iOS est
+  // actif) et masquage de la barre d'onglets. Tout est restauré en quittant.
   useFocusEffect(
     useCallback(() => {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+      const tabNav = navigation.getParent();
+      tabNav?.setOptions({ tabBarStyle: { display: 'none' } });
       return () => {
         ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+        tabNav?.setOptions({
+          tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+        });
       };
-    }, [])
+    }, [navigation])
   );
-
-  const { width: winW, height: winH } = useWindowDimensions();
 
   const { itemId } = route.params;
   const [item, setItem] = useState(null);
@@ -69,6 +70,9 @@ export default function PlayerScreen({ route, navigation }) {
   const [currentAudioId, setCurrentAudioId] = useState(null);
   const [currentSubId, setCurrentSubId] = useState(null);
   const [panel, setPanel] = useState(null); // section dépliée : 'speed' | 'audio' | 'subs' | 'chapters' | 'sleep'
+  // Lecture immersive : la vidéo occupe tout l'écran et les commandes sont
+  // masquées ; un toucher sur l'écran les affiche (puis les masque).
+  const [controlsVisible, setControlsVisible] = useState(false);
   // Le minuteur ne vaut que pour cette lecture : s'il était enregistré dans les
   // réglages, il couperait toutes les lectures suivantes sans prévenir.
   const [sleepMinutes, setSleepMinutes] = useState(0);
@@ -341,6 +345,19 @@ export default function PlayerScreen({ route, navigation }) {
     }
   }
 
+  function toggleControls() {
+    setControlsVisible((v) => {
+      const next = !v;
+      AccessibilityInfo.announceForAccessibility(next ? 'Commandes affichées' : 'Commandes masquées');
+      return next;
+    });
+  }
+
+  function hideControls() {
+    setControlsVisible(false);
+    AccessibilityInfo.announceForAccessibility('Commandes masquées');
+  }
+
   function skip(seconds) {
     const target = Math.max(0, (player.currentTime || 0) + seconds);
     player.currentTime = target;
@@ -429,38 +446,64 @@ export default function PlayerScreen({ route, navigation }) {
 
   const duration = player?.duration || 0;
   const pos = currentTime || 0;
-  // En paysage : vidéo occupant ~72 % de la hauteur (le reste laisse voir les
-  // premières commandes). En portrait : ratio 16/9 naturel, pleine largeur.
-  const landscape = winW > winH;
-  const videoHeight = landscape ? Math.round(winH * 0.72) : Math.round((winW * 9) / 16);
 
   return (
-    // onMagicTap : geste VoiceOver « double tap à deux doigts » → lecture/pause.
-    // onAccessibilityMagicTap active le drapeau natif (voir patches/react-native),
-    // onMagicTap reçoit l'événement émis en retour.
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      onAccessibilityMagicTap={true}
-      onMagicTap={togglePlay}
-    >
+    // Lecture immersive : la vidéo occupe tout l'écran ; un toucher affiche les
+    // commandes (Pressable ci-dessous). Magic tap VoiceOver = lecture/pause.
+    <View style={styles.screen} onAccessibilityMagicTap={true} onMagicTap={togglePlay}>
       <VideoView
-        style={[styles.video, { height: videoHeight }]}
+        style={StyleSheet.absoluteFill}
         player={player}
         allowsFullscreen
         allowsPictureInPicture
         startsPictureInPictureAutomatically
         nativeControls={false}
-        accessible={true}
-        accessibilityLabel={`Vidéo : ${item.Name}`}
+        accessible={false}
+      />
+
+      {/* Couche de toucher plein écran : affiche / masque les commandes. Retirée
+          du lecteur d'écran quand les commandes sont visibles, pour ne pas gêner
+          la navigation VoiceOver dans le panneau. */}
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={toggleControls}
+        accessible={!controlsVisible}
+        accessibilityElementsHidden={controlsVisible}
+        importantForAccessibility={controlsVisible ? 'no-hide-descendants' : 'auto'}
+        accessibilityRole="button"
+        accessibilityLabel={`Vidéo : ${item.Name}. Toucher pour afficher les commandes`}
         onAccessibilityMagicTap={true}
         onMagicTap={togglePlay}
       />
 
-      <Text style={styles.title} accessibilityRole="header">
-        {item.Name}
-      </Text>
-      {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
+      {controlsVisible ? (
+        <View style={styles.overlay} pointerEvents="box-none">
+          <ScrollView style={styles.overlayScroll} contentContainerStyle={styles.content}>
+            <View style={styles.topRow}>
+              <Pressable
+                style={styles.backBtn}
+                onPress={() => navigation.goBack()}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel="Retour à l'application"
+              >
+                <Text style={styles.backBtnText} accessible={false}>‹ Retour</Text>
+              </Pressable>
+              <Pressable
+                style={styles.backBtn}
+                onPress={hideControls}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel="Masquer les commandes"
+              >
+                <Text style={styles.backBtnText} accessible={false}>Masquer</Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.title} accessibilityRole="header">
+              {item.Name}
+            </Text>
+            {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
 
       {/* Bouton AirPlay : ouvre le sélecteur d'appareils (Apple TV, enceintes…). */}
       <View
@@ -696,7 +739,10 @@ export default function PlayerScreen({ route, navigation }) {
           ))}
         </View>
       ) : null}
-    </ScrollView>
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -737,18 +783,34 @@ function Chip({ label, a11y, selected, onPress }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { backgroundColor: colors.bg },
-  content: { padding: spacing.lg },
+  // Plein écran noir : la vidéo occupe tout l'espace.
+  screen: { flex: 1, backgroundColor: '#000' },
+  content: { padding: spacing.lg, paddingBottom: spacing.xl },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   loadingText: { color: colors.textDim, marginTop: spacing.md },
   errorText: { color: colors.danger, fontSize: 16, textAlign: 'center', padding: spacing.xl },
-  // Vidéo pleine largeur, tout en haut de l'écran (hauteur calculée selon
-  // l'orientation) ; les contrôles accessibles restent juste en dessous.
-  video: {
-    marginHorizontal: -spacing.lg,
-    marginTop: -spacing.lg,
-    backgroundColor: '#000',
+  // Panneau de commandes superposé à la vidéo (fond assombri pour la lisibilité).
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.6)',
   },
+  overlayScroll: { flex: 1 },
+  topRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+  backBtn: {
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    minHeight: 48,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  backBtnText: { color: colors.text, fontSize: 16, fontWeight: '700' },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
   sub: { color: colors.textDim, fontSize: 15, marginTop: 2 },
   controls: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.md, gap: spacing.md },

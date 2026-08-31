@@ -94,7 +94,7 @@ function HomeStack() {
       <Stack.Screen name="HomeMain" component={HomeScreen} options={{ title: 'Accueil' }} />
       <Stack.Screen name="LibraryItems" component={LibraryItemsScreen} />
       <Stack.Screen name="Detail" component={DetailScreen} />
-      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }
@@ -105,7 +105,7 @@ function LibraryStack() {
       <Stack.Screen name="LibraryMain" component={LibraryScreen} options={{ title: 'Bibliothèque' }} />
       <Stack.Screen name="LibraryItems" component={LibraryItemsScreen} />
       <Stack.Screen name="Detail" component={DetailScreen} />
-      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }
@@ -115,7 +115,7 @@ function SearchStack() {
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="SearchMain" component={SearchScreen} options={{ title: 'Recherche' }} />
       <Stack.Screen name="Detail" component={DetailScreen} />
-      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }
@@ -124,7 +124,7 @@ function DownloadsStack() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="DownloadsMain" component={DownloadsScreen} options={{ title: 'Téléchargements' }} />
-      <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Lecture' }} />
+      <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }
