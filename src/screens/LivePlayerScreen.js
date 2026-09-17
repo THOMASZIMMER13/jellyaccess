@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, Alert } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, Alert, Platform } from 'react-native';
 import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
 import { useEvent } from 'expo';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useLiveTV } from '../context/LiveTVContext';
 import { useSettings } from '../context/SettingsContext';
+import { usePrompt } from '../context/PromptContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import * as recorder from '../api/recorder';
 import { colors, spacing } from '../theme';
@@ -14,6 +15,7 @@ const REC_DURATIONS = [30, 60, 90, 120, 180];
 export default function LivePlayerScreen({ route, navigation }) {
   const { channels } = useLiveTV();
   const { settings } = useSettings();
+  const prompt = usePrompt();
   useKeepAwake();
   const [index, setIndex] = useState(route.params?.index || 0);
   const channel = channels[index];
@@ -47,7 +49,7 @@ export default function LivePlayerScreen({ route, navigation }) {
 
   useEffect(() => {
     if (status === 'error') {
-      setLoadError('Cette chaîne est injoignable ou dans un format non lu par l’iPhone.');
+      setLoadError('Cette chaîne est injoignable ou dans un format illisible.');
       AccessibilityInfo.announceForAccessibility('Chaîne injoignable');
     } else if (status === 'readyToPlay') {
       setLoadError(null);
@@ -97,20 +99,16 @@ export default function LivePlayerScreen({ route, navigation }) {
     }
   }
 
-  function customDuration() {
-    if (!Alert.prompt) return Alert.alert('Non disponible', 'La durée personnalisée nécessite iOS.');
-    Alert.prompt(
-      'Durée personnalisée',
-      'Nombre de minutes',
-      (val) => {
-        const m = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
-        if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
-        doRecord(m);
-      },
-      'plain-text',
-      '',
-      'number-pad'
-    );
+  async function customDuration() {
+    const val = await prompt({
+      title: 'Durée personnalisée',
+      message: 'Nombre de minutes',
+      keyboardType: 'number-pad',
+    });
+    if (val == null) return;
+    const m = parseInt(String(val).replace(/[^0-9]/g, ''), 10);
+    if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
+    doRecord(m);
   }
 
   function promptRecord() {
@@ -134,7 +132,7 @@ export default function LivePlayerScreen({ route, navigation }) {
   }
 
   return (
-    <View style={styles.screen} onAccessibilityMagicTap={togglePlay}>
+    <View style={styles.screen} onAccessibilityMagicTap={true} onMagicTap={togglePlay}>
       <VideoView
         style={styles.video}
         player={player}
@@ -143,7 +141,8 @@ export default function LivePlayerScreen({ route, navigation }) {
         nativeControls={false}
         accessible={true}
         accessibilityLabel={`Vidéo en direct : ${channel.name}`}
-        onAccessibilityMagicTap={togglePlay}
+        onAccessibilityMagicTap={true}
+        onMagicTap={togglePlay}
       />
 
       <Text ref={titleRef} style={styles.title} accessibilityRole="header">
@@ -158,7 +157,7 @@ export default function LivePlayerScreen({ route, navigation }) {
       ) : status !== 'readyToPlay' ? (
         <View style={styles.loadingRow}>
           <ActivityIndicator color={colors.accent} />
-          <Text style={styles.loadingText}>Connexion à la chaîne…</Text>
+          <Text style={styles.loadingText} accessibilityLiveRegion="polite">Connexion à la chaîne…</Text>
         </View>
       ) : null}
 
@@ -203,15 +202,17 @@ export default function LivePlayerScreen({ route, navigation }) {
         <Text style={styles.recordBtnText} accessible={false}>⏺  Enregistrer cette chaîne</Text>
       </Pressable>
 
-      <View
-        style={styles.airplayRow}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-      >
-        <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-        <VideoAirPlayButton player={player} tint={colors.text} activeTint={colors.accent} style={styles.airplayBtn} />
-      </View>
+      {Platform.OS === 'ios' ? (
+        <View
+          style={styles.airplayRow}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
+        >
+          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
+          <VideoAirPlayButton player={player} tint={colors.text} activeTint={colors.accent} style={styles.airplayBtn} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -248,7 +249,7 @@ const styles = StyleSheet.create({
     minHeight: 52,
     justifyContent: 'center',
   },
-  recordBtnText: { color: '#fff', fontSize: 17, fontWeight: '700' },
+  recordBtnText: { color: colors.onDanger, fontSize: 17, fontWeight: '700' },
   airplayRow: {
     flexDirection: 'row',
     alignItems: 'center',

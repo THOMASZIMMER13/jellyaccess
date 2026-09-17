@@ -7,14 +7,6 @@ import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
 import { colors, spacing } from '../theme';
 
-function orderViews(views) {
-  return [...views].sort((a, b) => {
-    const aAD = /audiodescription/i.test(a.Name) ? 0 : 1;
-    const bAD = /audiodescription/i.test(b.Name) ? 0 : 1;
-    return aAD - bAD;
-  });
-}
-
 export default function LibraryScreen({ navigation }) {
   const { auth } = useAuth();
   const [views, setViews] = useState([]);
@@ -29,7 +21,7 @@ export default function LibraryScreen({ navigation }) {
       setError(null);
       api
         .getViews(auth.server, auth.token, auth.userId)
-        .then((v) => alive && setViews(orderViews(v)))
+        .then((v) => alive && setViews(api.orderViews(v)))
         .catch((e) => alive && setError(e.message || 'Serveur injoignable.'))
         .finally(() => alive && setLoading(false));
       return () => {

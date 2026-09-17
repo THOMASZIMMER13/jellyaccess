@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
 import { useEvent } from 'expo';
@@ -439,7 +440,9 @@ export default function PlayerScreen({ route, navigation }) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
-        <Text style={styles.loadingText}>Préparation de la lecture…</Text>
+        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+          Préparation de la lecture…
+        </Text>
       </View>
     );
   }
@@ -505,21 +508,23 @@ export default function PlayerScreen({ route, navigation }) {
             </Text>
             {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
 
-      {/* Bouton AirPlay : ouvre le sélecteur d'appareils (Apple TV, enceintes…). */}
-      <View
-        style={styles.airplayRow}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-      >
-        <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-        <VideoAirPlayButton
-          player={player}
-          tint={colors.text}
-          activeTint={colors.accent}
-          style={styles.airplayBtn}
-        />
-      </View>
+      {/* Bouton AirPlay : iOS uniquement (Android n'a pas AirPlay). */}
+      {Platform.OS === 'ios' ? (
+        <View
+          style={styles.airplayRow}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
+        >
+          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
+          <VideoAirPlayButton
+            player={player}
+            tint={colors.text}
+            activeTint={colors.accent}
+            style={styles.airplayBtn}
+          />
+        </View>
+      ) : null}
 
       <SeekBar
         position={pos}
@@ -857,7 +862,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: 'center',
   },
   speedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
@@ -869,7 +874,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: 'center',
   },
   chapterText: { color: colors.text, fontSize: 15 },

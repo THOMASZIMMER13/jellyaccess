@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo } from 'react-native';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo, Platform } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
@@ -302,10 +302,13 @@ export default function SettingsScreen() {
       {/* ------- AFFICHAGE ------- */}
       <Section title="Affichage et accessibilité" k="affichage" open={open} onToggle={toggle}>
         <Text style={styles.displayInfo}>
-          L'application suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (Réglages iOS,
-          Luminosité et affichage) ; taille du texte (Réglages iOS, Accessibilité, Taille du texte) ;
-          inversion des couleurs (Smart Invert) — les affiches ne sont pas inversées. Le zoom d'iOS
-          fonctionne aussi par-dessus l'app.
+          {Platform.OS === 'ios'
+            ? `L'application suit les réglages d'iOS : thème ${
+                isLight ? 'clair' : 'sombre'
+              } (Réglages, Luminosité et affichage) ; taille du texte (Réglages, Accessibilité, Taille du texte) ; inversion des couleurs (Smart Invert) — les affiches ne sont pas inversées. Le zoom d'iOS fonctionne aussi par-dessus l'application.`
+            : `L'application suit les réglages d'Android : thème ${
+                isLight ? 'clair' : 'sombre'
+              } (Paramètres, Affichage) ; taille du texte et d'affichage (Paramètres, Affichage, Taille de la police et Taille d'affichage) ; les gestes de TalkBack et le grossissement de l'écran fonctionnent par-dessus l'application.`}
         </Text>
       </Section>
     </ScrollView>
@@ -357,9 +360,9 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   accountRowActive: { borderColor: colors.accent },
-  removeAcc: { paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, minHeight: 44, justifyContent: 'center' },
+  removeAcc: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center' },
   removeAccText: { color: colors.danger, fontSize: 14, fontWeight: '600' },
-  addAcc: { padding: spacing.md, minHeight: 44, justifyContent: 'center' },
+  addAcc: { padding: spacing.md, minHeight: 48, justifyContent: 'center' },
   addAccText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
   row: {
     flexDirection: 'row',
@@ -381,7 +384,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 40,
+    minHeight: 48,
     justifyContent: 'center',
   },
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },

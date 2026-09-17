@@ -5,7 +5,7 @@
  * le réglage système d'iOS, résolu une fois à l'import — les styles étant figés
  * par StyleSheet.create, le changement s'applique au prochain lancement.
  */
-import { Appearance } from 'react-native';
+import { Appearance, Platform } from 'react-native';
 
 // Deux palettes. Le choix se fait une fois au démarrage, d'après le réglage
 // d'iOS : les styles sont créés à l'import des modules, donc un changement de
@@ -22,6 +22,9 @@ const dark = {
   danger: '#ff6b6b',
   success: '#51cf66',
   onAccent: '#0d0f14',
+  // En thème sombre, `danger` est un rouge clair : le texte doit être SOMBRE
+  // pour rester lisible (le blanc dessus tombe à ~2,3:1, sous le seuil WCAG).
+  onDanger: '#0d0f14',
 };
 
 // Contrastes vérifiés : texte 15,8:1 · texte secondaire 5,3:1 · accent 5,1:1
@@ -38,12 +41,20 @@ const light = {
   danger: '#c02626',
   success: '#1e7a35',
   onAccent: '#ffffff',
+  // En thème clair, `danger` est un rouge foncé : texte blanc (≈ 5,9:1).
+  onDanger: '#ffffff',
 };
 
 export const isLight = Appearance.getColorScheme() === 'light';
 export const colors = isLight ? light : dark;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 };
+
+// TalkBack (Android) n'a pas de « rotor » : ses actions personnalisées sont
+// accessibles via le « menu des actions ». On adapte le vocabulaire des
+// annonces à la plateforme pour ne pas envoyer l'utilisateur chercher un geste
+// qui n'existe pas chez lui.
+export const actionsMenu = Platform.OS === 'ios' ? 'le rotor' : 'le menu des actions';
 
 export function formatDuration(ticks) {
   if (!ticks) return '';

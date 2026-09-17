@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, Image, StyleSheet } from 'react-native';
-import { colors, spacing, formatDuration } from '../theme';
+import { colors, spacing, formatDuration, actionsMenu } from '../theme';
 import { imageUrl } from '../api/jellyfin';
 import { useAuth } from '../context/AuthContext';
 
@@ -64,7 +64,7 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
       accessibilityLabel={a11yLabel}
       accessibilityHint={
         (hint || 'Toucher deux fois pour ouvrir') +
-        (actions?.length ? '. Autres actions dans le rotor' : '')
+        (actions?.length ? `. Autres actions dans ${actionsMenu}` : '')
       }
       accessibilityState={{ selected: favorite }}
       accessibilityActions={actions?.map((a) => ({ name: a.name, label: a.name }))}
