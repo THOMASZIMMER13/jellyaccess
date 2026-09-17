@@ -259,7 +259,7 @@ export default function DetailScreen({ route, navigation }) {
   // Série : sélecteur de saison + liste d'épisodes + téléchargements groupés.
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Text style={styles.title} accessibilityRole="header">{item.Name}</Text>
+      <Text ref={titleRef} style={styles.title} accessibilityRole="header">{item.Name}</Text>
       {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
 
       <DownloadButton label="Télécharger la série entière" onPress={downloadSeries} />
