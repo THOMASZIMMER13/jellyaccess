@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo } from 'react-native';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo, Platform } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
@@ -302,10 +302,13 @@ export default function SettingsScreen() {
       {/* ------- AFFICHAGE ------- */}
       <Section title="Affichage et accessibilité" k="affichage" open={open} onToggle={toggle}>
         <Text style={styles.displayInfo}>
-          L'application suit les réglages d'iOS : thème {isLight ? 'clair' : 'sombre'} (Réglages iOS,
-          Luminosité et affichage) ; taille du texte (Réglages iOS, Accessibilité, Taille du texte) ;
-          inversion des couleurs (Smart Invert) — les affiches ne sont pas inversées. Le zoom d'iOS
-          fonctionne aussi par-dessus l'app.
+          {Platform.OS === 'ios'
+            ? `L'application suit les réglages d'iOS : thème ${
+                isLight ? 'clair' : 'sombre'
+              } (Réglages, Luminosité et affichage) ; taille du texte (Réglages, Accessibilité, Taille du texte) ; inversion des couleurs (Smart Invert) — les affiches ne sont pas inversées. Le zoom d'iOS fonctionne aussi par-dessus l'application.`
+            : `L'application suit les réglages d'Android : thème ${
+                isLight ? 'clair' : 'sombre'
+              } (Paramètres, Affichage) ; taille du texte et d'affichage (Paramètres, Affichage, Taille de la police et Taille d'affichage) ; les gestes de TalkBack et le grossissement de l'écran fonctionnent par-dessus l'application.`}
         </Text>
       </Section>
     </ScrollView>

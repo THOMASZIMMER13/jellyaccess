@@ -1,7 +1,9 @@
 // Client API Jellyfin — toutes les requêtes réseau passent par ici.
+import { Platform } from 'react-native';
 
 const CLIENT = 'JellyAccess';
-const DEVICE = 'iPhone';
+// Nom d'appareil affiché dans le tableau de bord Jellyfin (purement cosmétique).
+const DEVICE = Platform.OS === 'ios' ? 'iPhone' : 'Android';
 const VERSION = '1.0.0';
 
 // L'API prévient l'app quand le serveur rejette le jeton (401), pour qu'elle
