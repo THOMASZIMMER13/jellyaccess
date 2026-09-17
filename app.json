@@ -30,23 +30,37 @@
           {
             "CFBundleTypeName": "Playlist M3U",
             "LSHandlerRank": "Owner",
-            "LSItemContentTypes": ["com.tzimmer.jellyaccess.m3u"]
+            "LSItemContentTypes": [
+              "com.tzimmer.jellyaccess.m3u"
+            ]
           }
         ],
         "UTImportedTypeDeclarations": [
           {
             "UTTypeIdentifier": "com.tzimmer.jellyaccess.m3u",
             "UTTypeDescription": "Playlist M3U",
-            "UTTypeConformsTo": ["public.text", "public.data"],
+            "UTTypeConformsTo": [
+              "public.text",
+              "public.data"
+            ],
             "UTTypeTagSpecification": {
-              "public.filename-extension": ["m3u", "m3u8"],
-              "public.mime-type": ["audio/x-mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl"]
+              "public.filename-extension": [
+                "m3u",
+                "m3u8"
+              ],
+              "public.mime-type": [
+                "audio/x-mpegurl",
+                "application/x-mpegurl",
+                "application/vnd.apple.mpegurl"
+              ]
             }
           }
         ]
       }
     },
     "android": {
+      "package": "com.tzimmer.jellyaccess",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -65,7 +79,15 @@
           "supportsPictureInPicture": true
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
     ]
   }
 }

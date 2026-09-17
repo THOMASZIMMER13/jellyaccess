@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
 import { useEvent } from 'expo';
@@ -505,21 +506,23 @@ export default function PlayerScreen({ route, navigation }) {
             </Text>
             {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
 
-      {/* Bouton AirPlay : ouvre le sélecteur d'appareils (Apple TV, enceintes…). */}
-      <View
-        style={styles.airplayRow}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-      >
-        <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-        <VideoAirPlayButton
-          player={player}
-          tint={colors.text}
-          activeTint={colors.accent}
-          style={styles.airplayBtn}
-        />
-      </View>
+      {/* Bouton AirPlay : iOS uniquement (Android n'a pas AirPlay). */}
+      {Platform.OS === 'ios' ? (
+        <View
+          style={styles.airplayRow}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
+        >
+          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
+          <VideoAirPlayButton
+            player={player}
+            tint={colors.text}
+            activeTint={colors.accent}
+            style={styles.airplayBtn}
+          />
+        </View>
+      ) : null}
 
       <SeekBar
         position={pos}

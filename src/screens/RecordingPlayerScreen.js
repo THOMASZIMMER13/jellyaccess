@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, ScrollView } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, ScrollView, Platform } from 'react-native';
 import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
 import { useEvent } from 'expo';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -133,15 +133,17 @@ export default function RecordingPlayerScreen({ route }) {
         </Pressable>
       </View>
 
-      <View
-        style={styles.airplayRow}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-      >
-        <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-        <VideoAirPlayButton player={player} tint={colors.text} activeTint={colors.accent} style={styles.airplayBtn} />
-      </View>
+      {Platform.OS === 'ios' ? (
+        <View
+          style={styles.airplayRow}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
+        >
+          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
+          <VideoAirPlayButton player={player} tint={colors.text} activeTint={colors.accent} style={styles.airplayBtn} />
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
