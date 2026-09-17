@@ -88,6 +88,16 @@ export function getViews(server, token, userId) {
   return request(server, `/Users/${userId}/Views`, { token }).then((r) => r.Items || []);
 }
 
+// Met la bibliothèque « Audiodescriptions » en tête : c'est la priorité n°1 du
+// projet pour l'utilisateur aveugle. Utilisé par l'accueil et la bibliothèque.
+export function orderViews(views) {
+  return [...views].sort((a, b) => {
+    const aAD = /audiodescription/i.test(a.Name) ? 0 : 1;
+    const bAD = /audiodescription/i.test(b.Name) ? 0 : 1;
+    return aAD - bAD;
+  });
+}
+
 // `opts.timeoutMs` : les requêtes qui demandent les pistes audio (MediaStreams)
 // obligent le serveur à analyser chaque fichier — il leur faut plus de temps.
 // Renvoie { items, total } pour permettre la pagination.
@@ -402,13 +412,27 @@ export function reportStopped(server, token, itemId, positionTicks, playSessionI
 // les rend identiques sur tous les appareils du même compte.
 const PREFS_ID = 'jellyaccess';
 
+// Réglages sensibles ou propres à l'appareil/réseau : ne JAMAIS les envoyer au
+// serveur Jellyfin (le jeton de l'enregistreur y serait stocké en clair, et les
+// adresses locales n'ont aucun sens sur un autre appareil).
+const NON_SYNCED_KEYS = ['recorderToken', 'recorderUrl', 'recorderUrlRemote'];
+
+function stripNonSynced(obj) {
+  if (!obj) return obj;
+  const clean = { ...obj };
+  for (const k of NON_SYNCED_KEYS) delete clean[k];
+  return clean;
+}
+
 export async function getSyncedSettings(server, token, userId) {
   const q = new URLSearchParams({ userId, client: 'JellyAccess' }).toString();
   const dp = await request(server, `/DisplayPreferences/${PREFS_ID}?${q}`, { token }).catch(() => null);
   const raw = dp?.CustomPrefs?.settings;
   if (!raw) return null;
   try {
-    return JSON.parse(raw);
+    // On retire aussi les champs sensibles d'un éventuel enregistrement ancien,
+    // pour qu'une valeur périmée du serveur n'écrase pas la config locale.
+    return stripNonSynced(JSON.parse(raw));
   } catch (e) {
     return null;
   }
@@ -433,7 +457,8 @@ export async function saveSyncedSettings(server, token, userId, settingsObj) {
     ShowBackdrop: dp.ShowBackdrop ?? true,
     ShowSidebar: dp.ShowSidebar ?? false,
     IndexBy: dp.IndexBy || null,
-    CustomPrefs: { ...(dp.CustomPrefs || {}), settings: JSON.stringify(settingsObj) },
+    // Le jeton et les adresses de l'enregistreur ne quittent jamais l'appareil.
+    CustomPrefs: { ...(dp.CustomPrefs || {}), settings: JSON.stringify(stripNonSynced(settingsObj)) },
   };
   return request(server, `/DisplayPreferences/${PREFS_ID}?${q}`, { method: 'POST', token, body }).catch(
     () => {}

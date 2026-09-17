@@ -18,15 +18,6 @@ import ErrorView from '../components/ErrorView';
 import { useItemActions } from '../hooks/useItemActions';
 import { colors, spacing } from '../theme';
 
-// Trie les bibliothèques pour mettre « Audiodescriptions » en premier.
-function orderViews(views) {
-  return [...views].sort((a, b) => {
-    const aAD = /audiodescription/i.test(a.Name) ? 0 : 1;
-    const bAD = /audiodescription/i.test(b.Name) ? 0 : 1;
-    return aAD - bAD;
-  });
-}
-
 export default function HomeScreen({ navigation }) {
   const { auth } = useAuth();
   const { downloads } = useDownloads();
@@ -59,7 +50,7 @@ export default function HomeScreen({ navigation }) {
     if (favorites.length) secs.push({ title: 'Favoris', data: favorites, kind: 'favorites' });
     if (collections.length) secs.push({ title: 'Collections', data: collections, kind: 'folder' });
     if (playlists.length) secs.push({ title: 'Playlists', data: playlists, kind: 'folder' });
-    secs.push({ title: 'Bibliothèques', data: orderViews(views), kind: 'library' });
+    secs.push({ title: 'Bibliothèques', data: api.orderViews(views), kind: 'library' });
     setSections(secs);
   }, [auth]);
 
