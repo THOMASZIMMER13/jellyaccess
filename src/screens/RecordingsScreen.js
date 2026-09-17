@@ -12,9 +12,10 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSettings } from '../context/SettingsContext';
+import { usePrompt } from '../context/PromptContext';
 import ErrorView from '../components/ErrorView';
 import * as recorder from '../api/recorder';
-import { colors, spacing } from '../theme';
+import { colors, spacing, actionsMenu } from '../theme';
 
 const STATUS_LABEL = {
   pending: 'Programmé',
@@ -34,6 +35,7 @@ function when(epoch) {
 
 export default function RecordingsScreen({ navigation }) {
   const { settings } = useSettings();
+  const prompt = usePrompt();
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -65,7 +67,7 @@ export default function RecordingsScreen({ navigation }) {
 
   function goSchedule() {
     AccessibilityInfo.announceForAccessibility(
-      'Choisis une chaîne, puis « Programmer un enregistrement » dans le rotor'
+      `Choisis une chaîne, puis « Programmer un enregistrement » dans ${actionsMenu}`
     );
     navigation.navigate('LiveTVMain');
   }
@@ -131,20 +133,16 @@ export default function RecordingsScreen({ navigation }) {
       .catch((e) => Alert.alert('Erreur', e.message || 'Modification impossible.'));
   }
 
-  function promptExtend(job, sign) {
-    if (!Alert.prompt) return;
-    Alert.prompt(
-      sign > 0 ? 'Prolonger de' : 'Réduire de',
-      'Nombre de minutes',
-      (val) => {
-        const m = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
-        if (!m || m < 1) return;
-        doExtend(job, sign * m * 60);
-      },
-      'plain-text',
-      '',
-      'number-pad'
-    );
+  async function promptExtend(job, sign) {
+    const val = await prompt({
+      title: sign > 0 ? 'Prolonger de' : 'Réduire de',
+      message: 'Nombre de minutes',
+      keyboardType: 'number-pad',
+    });
+    if (val == null) return;
+    const m = parseInt(String(val).replace(/[^0-9]/g, ''), 10);
+    if (!m || m < 1) return;
+    doExtend(job, sign * m * 60);
   }
 
   function extendMenu(job, sign) {
@@ -220,7 +218,7 @@ export default function RecordingsScreen({ navigation }) {
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Programmer un enregistrement"
-          accessibilityHint="Ouvre la liste des chaînes ; choisis-en une puis Programmer dans le rotor"
+          accessibilityHint={`Ouvre la liste des chaînes ; choisis-en une puis Programmer dans ${actionsMenu}`}
         >
           <Text style={styles.scheduleText} accessible={false}>＋ Programmer un enregistrement</Text>
         </Pressable>
@@ -239,8 +237,8 @@ export default function RecordingsScreen({ navigation }) {
         const onPress = item.status === 'done' ? () => playRecording(item) : undefined;
         const hint =
           item.status === 'done'
-            ? 'Toucher deux fois pour lire. Autres actions dans le rotor.'
-            : 'Actions dans le rotor.';
+            ? `Toucher deux fois pour lire. Autres actions dans ${actionsMenu}.`
+            : `Actions dans ${actionsMenu}.`;
         return (
           <Pressable
             style={styles.card}

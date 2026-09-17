@@ -12,8 +12,9 @@ import {
 } from 'react-native';
 import { useLiveTV } from '../context/LiveTVContext';
 import { useSettings } from '../context/SettingsContext';
+import { usePrompt } from '../context/PromptContext';
 import * as recorder from '../api/recorder';
-import { colors, spacing } from '../theme';
+import { colors, spacing, actionsMenu } from '../theme';
 
 const REC_DURATIONS = [30, 60, 90, 120, 180];
 
@@ -39,6 +40,7 @@ export default function LiveTVScreen({ navigation }) {
     upcomingFor,
   } = useLiveTV();
   const { settings } = useSettings();
+  const prompt = usePrompt();
   const [filter, setFilter] = useState('');
   const [group, setGroup] = useState(null); // groupe choisi (null = tous)
   const [panel, setPanel] = useState(null); // 'playlists' | 'groups' | null
@@ -69,20 +71,16 @@ export default function LiveTVScreen({ navigation }) {
     }
   }
 
-  function customDuration(channel) {
-    if (!Alert.prompt) return Alert.alert('Non disponible', 'La durée personnalisée nécessite iOS.');
-    Alert.prompt(
-      'Durée personnalisée',
-      'Nombre de minutes',
-      (val) => {
-        const m = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
-        if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
-        sendRecord(channel, { durationSec: m * 60 }, `${channel.name} : enregistrement de ${m} min lancé`);
-      },
-      'plain-text',
-      '',
-      'number-pad'
-    );
+  async function customDuration(channel) {
+    const val = await prompt({
+      title: 'Durée personnalisée',
+      message: 'Nombre de minutes',
+      keyboardType: 'number-pad',
+    });
+    if (val == null) return;
+    const m = parseInt(String(val).replace(/[^0-9]/g, ''), 10);
+    if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
+    sendRecord(channel, { durationSec: m * 60 }, `${channel.name} : enregistrement de ${m} min lancé`);
   }
 
   function recordNow(channel) {
@@ -143,52 +141,42 @@ export default function LiveTVScreen({ navigation }) {
   }
 
   // --- Imports ---
-  function promptImportPlaylist() {
-    if (!Alert.prompt) return Alert.alert('Non disponible', "L'import par URL nécessite iOS.");
-    Alert.prompt(
-      'Importer une playlist',
-      "Colle l'adresse (URL) d'une playlist M3U",
-      async (url) => {
-        if (!url || !url.trim()) return;
-        try {
-          setBusy(true);
-          const text = await (await fetch(url.trim())).text();
-          const n = importText(text, `Playlist ${playlists.length + 1}`);
-          setPanel(null);
-          AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
-        } catch (e) {
-          Alert.alert('Import impossible', e.message || 'URL injoignable.');
-        } finally {
-          setBusy(false);
-        }
-      },
-      'plain-text',
-      '',
-      'url'
-    );
+  async function promptImportPlaylist() {
+    const url = await prompt({
+      title: 'Importer une playlist',
+      message: "Colle l'adresse (URL) d'une playlist M3U",
+      keyboardType: 'url',
+    });
+    if (!url || !url.trim()) return;
+    try {
+      setBusy(true);
+      const text = await (await fetch(url.trim())).text();
+      const n = importText(text, `Playlist ${playlists.length + 1}`);
+      setPanel(null);
+      AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
+    } catch (e) {
+      Alert.alert('Import impossible', e.message || 'URL injoignable.');
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function promptImportEpg() {
-    if (!Alert.prompt) return Alert.alert('Non disponible', "L'import nécessite iOS.");
-    Alert.prompt(
-      'Importer un guide (EPG)',
-      "Colle l'adresse (URL) d'un guide XMLTV",
-      async (url) => {
-        if (!url || !url.trim()) return;
-        try {
-          setBusy(true);
-          const n = await importEpg(url);
-          AccessibilityInfo.announceForAccessibility(`Guide importé pour ${n} chaînes`);
-        } catch (e) {
-          Alert.alert('Guide impossible', e.message || 'URL injoignable.');
-        } finally {
-          setBusy(false);
-        }
-      },
-      'plain-text',
-      '',
-      'url'
-    );
+  async function promptImportEpg() {
+    const url = await prompt({
+      title: 'Importer un guide (EPG)',
+      message: "Colle l'adresse (URL) d'un guide XMLTV",
+      keyboardType: 'url',
+    });
+    if (!url || !url.trim()) return;
+    try {
+      setBusy(true);
+      const n = await importEpg(url);
+      AccessibilityInfo.announceForAccessibility(`Guide importé pour ${n} chaînes`);
+    } catch (e) {
+      Alert.alert('Guide impossible', e.message || 'URL injoignable.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   function confirmDeletePlaylist() {
@@ -294,7 +282,7 @@ export default function LiveTVScreen({ navigation }) {
             accessibilityRole="button"
             accessibilityLabel={`Playlist ${active?.name || ''}, ${channels.length} chaînes. ${
               playlists.length > 1 ? 'Toucher pour changer de playlist.' : ''
-            }Autres actions dans le rotor.`}
+            }Autres actions dans ${actionsMenu}.`}
             accessibilityState={{ expanded: panel === 'playlists' }}
             accessibilityActions={playlistActions.map((a) => ({ name: a.name, label: a.name }))}
             onAccessibilityAction={(e) => {
@@ -426,7 +414,7 @@ export default function LiveTVScreen({ navigation }) {
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={a11y}
-            accessibilityHint="Toucher deux fois pour regarder. Enregistrement dans le rotor."
+            accessibilityHint={`Toucher deux fois pour regarder. Enregistrement dans ${actionsMenu}.`}
             accessibilityActions={acts.map((a) => ({ name: a.name, label: a.name }))}
             onAccessibilityAction={(e) => {
               const f = acts.find((a) => a.name === e.nativeEvent.actionName);

@@ -5,6 +5,7 @@ import { useEvent } from 'expo';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useLiveTV } from '../context/LiveTVContext';
 import { useSettings } from '../context/SettingsContext';
+import { usePrompt } from '../context/PromptContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import * as recorder from '../api/recorder';
 import { colors, spacing } from '../theme';
@@ -14,6 +15,7 @@ const REC_DURATIONS = [30, 60, 90, 120, 180];
 export default function LivePlayerScreen({ route, navigation }) {
   const { channels } = useLiveTV();
   const { settings } = useSettings();
+  const prompt = usePrompt();
   useKeepAwake();
   const [index, setIndex] = useState(route.params?.index || 0);
   const channel = channels[index];
@@ -97,20 +99,16 @@ export default function LivePlayerScreen({ route, navigation }) {
     }
   }
 
-  function customDuration() {
-    if (!Alert.prompt) return Alert.alert('Non disponible', 'La durée personnalisée nécessite iOS.');
-    Alert.prompt(
-      'Durée personnalisée',
-      'Nombre de minutes',
-      (val) => {
-        const m = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
-        if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
-        doRecord(m);
-      },
-      'plain-text',
-      '',
-      'number-pad'
-    );
+  async function customDuration() {
+    const val = await prompt({
+      title: 'Durée personnalisée',
+      message: 'Nombre de minutes',
+      keyboardType: 'number-pad',
+    });
+    if (val == null) return;
+    const m = parseInt(String(val).replace(/[^0-9]/g, ''), 10);
+    if (!m || m < 1) return Alert.alert('Durée invalide', 'Saisis un nombre de minutes.');
+    doRecord(m);
   }
 
   function promptRecord() {

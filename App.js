@@ -22,6 +22,7 @@ import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { SettingsProvider } from './src/context/SettingsContext';
 import { DownloadProvider } from './src/context/DownloadContext';
 import { LiveTVProvider, useLiveTV } from './src/context/LiveTVContext';
+import { PromptProvider } from './src/context/PromptContext';
 
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
@@ -211,7 +212,9 @@ export default function App() {
               <NavigationContainer theme={navTheme} ref={navigationRef}>
                 <StatusBar style={isLight ? 'dark' : 'light'} />
                 <FileOpenHandler />
-                <Root />
+                <PromptProvider>
+                  <Root />
+                </PromptProvider>
               </NavigationContainer>
             </LiveTVProvider>
           </DownloadProvider>
