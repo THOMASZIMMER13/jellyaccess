@@ -7,11 +7,15 @@
  */
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
 import * as api from '../api/jellyfin';
 import { useAuth } from './AuthContext';
 
 const SettingsContext = createContext(null);
 const KEY = 'jellyaccess.settings';
+// Le jeton de l'enregistreur est un secret : il vit dans le trousseau chiffré
+// (SecureStore), jamais dans le blob AsyncStorage en clair ni sur le serveur.
+const RECORDER_TOKEN_KEY = 'jellyaccess.recorderToken';
 
 const DEFAULTS = {
   playbackSpeed: 1.0,
@@ -42,12 +46,38 @@ export function SettingsProvider({ children }) {
   const loadedRef = useRef(false);
   const pushTimer = useRef(null);
 
-  // Étape 1 : chargement local immédiat, rapide et hors ligne.
+  // Écrit les réglages en local SANS le jeton (qui va dans SecureStore).
+  function persistLocal(obj) {
+    const { recorderToken, ...rest } = obj;
+    AsyncStorage.setItem(KEY, JSON.stringify(rest)).catch(() => {});
+  }
+
+  // Étape 1 : chargement local immédiat, rapide et hors ligne. Le jeton vient du
+  // trousseau chiffré ; s'il n'y est pas encore mais qu'un ancien blob en clair
+  // le contient, on le migre puis on réécrit le blob purgé.
   useEffect(() => {
-    AsyncStorage.getItem(KEY).then((raw) => {
-      if (raw) setSettings((prev) => ({ ...prev, ...JSON.parse(raw) }));
+    (async () => {
+      let base = {};
+      try {
+        const raw = await AsyncStorage.getItem(KEY);
+        if (raw) base = JSON.parse(raw);
+      } catch (e) {}
+      let token = '';
+      try {
+        token = (await SecureStore.getItemAsync(RECORDER_TOKEN_KEY)) || '';
+      } catch (e) {}
+      if (!token && base.recorderToken) {
+        token = base.recorderToken;
+        SecureStore.setItemAsync(RECORDER_TOKEN_KEY, token).catch(() => {});
+      }
+      if (base.recorderToken) {
+        // Retire la copie en clair de l'ancien blob.
+        delete base.recorderToken;
+        persistLocal(base);
+      }
+      setSettings((prev) => ({ ...prev, ...base, recorderToken: token }));
       loadedRef.current = true;
-    });
+    })();
   }, []);
 
   // Étape 2 : quand un compte est actif, on récupère les réglages du serveur.
@@ -59,8 +89,13 @@ export function SettingsProvider({ children }) {
       .getSyncedSettings(auth.server, auth.token, auth.userId)
       .then((remote) => {
         if (alive && remote && settings.syncSettings !== false) {
-          setSettings((prev) => ({ ...prev, ...remote }));
-          AsyncStorage.setItem(KEY, JSON.stringify({ ...settings, ...remote }));
+          // Mise à jour fonctionnelle : ne pas repartir d'un `settings` figé.
+          // getSyncedSettings a déjà retiré les champs sensibles côté serveur.
+          setSettings((prev) => {
+            const merged = { ...prev, ...remote };
+            persistLocal(merged);
+            return merged;
+          });
         }
       })
       .catch(() => {});
@@ -72,7 +107,11 @@ export function SettingsProvider({ children }) {
   function update(patch) {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
-      AsyncStorage.setItem(KEY, JSON.stringify(next));
+      persistLocal(next); // blob local sans le jeton
+      // Le jeton, s'il change, va dans le trousseau chiffré uniquement.
+      if ('recorderToken' in patch) {
+        SecureStore.setItemAsync(RECORDER_TOKEN_KEY, patch.recorderToken || '').catch(() => {});
+      }
       // Pousse vers le serveur, avec un léger délai pour regrouper les changements.
       if (auth && next.syncSettings !== false) {
         clearTimeout(pushTimer.current);
