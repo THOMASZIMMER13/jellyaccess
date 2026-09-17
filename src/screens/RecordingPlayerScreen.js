@@ -97,7 +97,7 @@ export default function RecordingPlayerScreen({ route }) {
       ) : status !== 'readyToPlay' ? (
         <View style={styles.loadingRow}>
           <ActivityIndicator color={colors.accent} />
-          <Text style={styles.loadingText}>Chargement…</Text>
+          <Text style={styles.loadingText} accessibilityLiveRegion="polite">Chargement…</Text>
         </View>
       ) : null}
 

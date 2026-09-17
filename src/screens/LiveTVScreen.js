@@ -473,7 +473,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: 'center',
   },
   actionText: { color: colors.accent, fontSize: 15, fontWeight: '600' },

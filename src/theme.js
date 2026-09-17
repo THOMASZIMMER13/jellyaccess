@@ -22,6 +22,9 @@ const dark = {
   danger: '#ff6b6b',
   success: '#51cf66',
   onAccent: '#0d0f14',
+  // En thème sombre, `danger` est un rouge clair : le texte doit être SOMBRE
+  // pour rester lisible (le blanc dessus tombe à ~2,3:1, sous le seuil WCAG).
+  onDanger: '#0d0f14',
 };
 
 // Contrastes vérifiés : texte 15,8:1 · texte secondaire 5,3:1 · accent 5,1:1
@@ -38,6 +41,8 @@ const light = {
   danger: '#c02626',
   success: '#1e7a35',
   onAccent: '#ffffff',
+  // En thème clair, `danger` est un rouge foncé : texte blanc (≈ 5,9:1).
+  onDanger: '#ffffff',
 };
 
 export const isLight = Appearance.getColorScheme() === 'light';

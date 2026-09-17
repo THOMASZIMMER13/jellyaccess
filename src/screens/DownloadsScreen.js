@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
   activeTitle: { color: colors.text, fontSize: 15, fontWeight: '700', marginBottom: spacing.sm },
   cancelText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
   rowBtns: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', marginTop: spacing.xs },
-  smallBtn: { paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, minHeight: 44, justifyContent: 'center' },
+  smallBtn: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, minHeight: 48, justifyContent: 'center' },
   smallBtnText: { color: colors.accent, fontSize: 15, fontWeight: '600' },
   pausedName: { color: colors.text, fontSize: 15, flexShrink: 1 },
 });

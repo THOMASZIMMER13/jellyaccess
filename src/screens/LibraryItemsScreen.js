@@ -214,7 +214,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
         loadingMore ? (
           <View style={styles.footer}>
             <ActivityIndicator color={colors.accent} />
-            <Text style={styles.loadingText}>Chargement de la suite…</Text>
+            <Text style={styles.loadingText} accessibilityLiveRegion="polite">Chargement de la suite…</Text>
           </View>
         ) : null
       }
@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 40,
+    minHeight: 48,
     justifyContent: 'center',
   },
   sortChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },

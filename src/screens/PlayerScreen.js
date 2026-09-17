@@ -440,7 +440,9 @@ export default function PlayerScreen({ route, navigation }) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
-        <Text style={styles.loadingText}>Préparation de la lecture…</Text>
+        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+          Préparation de la lecture…
+        </Text>
       </View>
     );
   }
@@ -860,7 +862,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: 'center',
   },
   speedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
@@ -872,7 +874,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: 'center',
   },
   chapterText: { color: colors.text, fontSize: 15 },

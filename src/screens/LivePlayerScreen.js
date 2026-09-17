@@ -157,7 +157,7 @@ export default function LivePlayerScreen({ route, navigation }) {
       ) : status !== 'readyToPlay' ? (
         <View style={styles.loadingRow}>
           <ActivityIndicator color={colors.accent} />
-          <Text style={styles.loadingText}>Connexion à la chaîne…</Text>
+          <Text style={styles.loadingText} accessibilityLiveRegion="polite">Connexion à la chaîne…</Text>
         </View>
       ) : null}
 
@@ -249,7 +249,7 @@ const styles = StyleSheet.create({
     minHeight: 52,
     justifyContent: 'center',
   },
-  recordBtnText: { color: '#fff', fontSize: 17, fontWeight: '700' },
+  recordBtnText: { color: colors.onDanger, fontSize: 17, fontWeight: '700' },
   airplayRow: {
     flexDirection: 'row',
     alignItems: 'center',
