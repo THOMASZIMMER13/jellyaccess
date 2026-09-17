@@ -30,8 +30,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Préparer le SDK Android
-        uses: android-actions/setup-android@v3
+      # Le runner ubuntu-latest fournit déjà le SDK Android (ANDROID_HOME défini,
+      # licences acceptées) ; Gradle télécharge automatiquement les build-tools
+      # manquantes. Pas besoin d'installer le SDK à la main.
 
       - name: Installer les dépendances JS
         run: npm ci
