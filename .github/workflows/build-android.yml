@@ -1,8 +1,10 @@
-name: Build Android (APK debug)
+name: Build Android (APK release)
 
-# Compile un APK de debug (signé avec la clé de debug d'Android, donc
-# directement installable sur un téléphone après avoir autorisé les
-# « sources inconnues »). Équivalent Android de l'IPA non signé pour iOS.
+# Compile un APK RELEASE : le bundle JavaScript est EMBARQUÉ (l'app fonctionne
+# hors ligne, sans serveur Metro — contrairement au debug). Il est signé avec la
+# clé de debug d'Android (release { signingConfig signingConfigs.debug } généré
+# par Expo), donc directement installable après avoir autorisé les « sources
+# inconnues ». Équivalent Android de l'IPA non signé pour iOS.
 # Déclenchement : manuel (bouton "Run workflow") ou à chaque push sur android.
 
 on:
@@ -42,16 +44,16 @@ jobs:
         env:
           CI: 1
 
-      - name: Compiler l'APK de debug
+      - name: Compiler l'APK release (bundle JS embarqué)
         working-directory: android
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
       - name: Localiser l'APK
         id: apk
         run: |
-          APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -1)
+          APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -1)
           echo "Trouvé : $APK"
           echo "path=$APK" >> "$GITHUB_OUTPUT"
 
