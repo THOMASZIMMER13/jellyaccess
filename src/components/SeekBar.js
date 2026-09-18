@@ -32,7 +32,7 @@ function TrickPreview({ trickplay, posSec }) {
  * VoiceOver l'annonce comme « réglable » : balayer vers le haut / bas
  * déplace la lecture par pas de `step` secondes.
  */
-export default function SeekBar({ position, duration, onSeek, step = 10, trickplay }) {
+export default function SeekBar({ position, duration, onSeek, onAdjust, step = 10, trickplay }) {
   const [width, setWidth] = useState(0);
   const [scrub, setScrub] = useState(null); // position visée pendant le glissement
   const barRef = useRef(null);
@@ -51,8 +51,13 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
 
   function onAccessibilityAction(e) {
     const action = e.nativeEvent.actionName;
-    if (action === 'increment') seekTo(pos + step);
-    else if (action === 'decrement') seekTo(pos - step);
+    const dir = action === 'increment' ? 1 : action === 'decrement' ? -1 : 0;
+    if (!dir) return;
+    // Saut RELATIF en direct quand l'écran fournit onAdjust (il lit la position
+    // réelle du lecteur) : fiable même si `position` remonte lentement. Sinon,
+    // repli sur un saut absolu depuis la position affichée.
+    if (onAdjust) onAdjust(dir * step);
+    else seekTo(pos + dir * step);
   }
 
   function posFromX(x) {

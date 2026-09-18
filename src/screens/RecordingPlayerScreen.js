@@ -92,7 +92,7 @@ export default function RecordingPlayerScreen({ route }) {
         </View>
       ) : null}
 
-      <SeekBar position={currentTime || 0} duration={duration} onSeek={seekTo} step={15} />
+      <SeekBar position={currentTime || 0} duration={duration} onSeek={seekTo} onAdjust={skip} step={15} />
 
       <View style={styles.controls}>
         <Pressable
