@@ -1,20 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, ScrollView, Platform } from 'react-native';
-import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, ScrollView } from 'react-native';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import SeekBar from '../components/SeekBar';
+import AirPlayRow from '../components/AirPlayRow';
+import { shortTime as fmt, configureBackgroundPlayback } from '../utils/mediaUtils';
 import { colors, spacing } from '../theme';
-
-function fmt(sec) {
-  if (!sec || sec < 0) return '0:00';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, '0');
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-}
 
 // Lecteur d'un enregistrement (fichier MP4 servi par le service NAS).
 export default function RecordingPlayerScreen({ route }) {
@@ -30,10 +23,8 @@ export default function RecordingPlayerScreen({ route }) {
   useEffect(() => {
     if (!player || !source || configuredRef.current) return;
     configuredRef.current = true;
+    configureBackgroundPlayback(player);
     try {
-      player.staysActiveInBackground = true;
-      player.allowsExternalPlayback = true;
-      player.showNowPlayingNotification = true;
       player.timeUpdateEventInterval = 1;
       player.play();
     } catch (e) {}
@@ -133,17 +124,7 @@ export default function RecordingPlayerScreen({ route }) {
         </Pressable>
       </View>
 
-      {Platform.OS === 'ios' ? (
-        <View
-          style={styles.airplayRow}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-        >
-          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-          <VideoAirPlayButton player={player} tint={colors.text} activeTint={colors.accent} style={styles.airplayBtn} />
-        </View>
-      ) : null}
+      <AirPlayRow player={player} />
     </ScrollView>
   );
 }
@@ -170,13 +151,4 @@ const styles = StyleSheet.create({
   ctrlText: { color: colors.text, fontSize: 16, fontWeight: '600' },
   ctrlMain: { backgroundColor: colors.accent, borderColor: colors.accent, minWidth: 80, alignItems: 'center' },
   ctrlMainText: { color: colors.onAccent, fontSize: 20, fontWeight: '800' },
-  airplayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  airplayLabel: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  airplayBtn: { width: 44, height: 44 },
 });

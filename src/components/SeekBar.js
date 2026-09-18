@@ -1,29 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { View, Text, Image, StyleSheet, AccessibilityInfo } from 'react-native';
 import { colors, spacing } from '../theme';
-
-function formatTime(sec) {
-  if (!sec || sec < 0) return '0 minute 0 seconde';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = s % 60;
-  const parts = [];
-  if (h > 0) parts.push(`${h} heure${h > 1 ? 's' : ''}`);
-  if (m > 0) parts.push(`${m} minute${m > 1 ? 's' : ''}`);
-  parts.push(`${ss} seconde${ss > 1 ? 's' : ''}`);
-  return parts.join(' ');
-}
-
-function shortTime(sec) {
-  if (!sec || sec < 0) return '0:00';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, '0');
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
-  return `${m}:${ss}`;
-}
+import { spokenTime, shortTime } from '../utils/mediaUtils';
 
 // Aperçu (trickplay) affiché pendant qu'on fait glisser la barre — utile en
 // vision. Découpe la bonne vignette dans la planche d'images du serveur.
@@ -68,7 +46,7 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
     // lecture sur Android alors que les boutons avance/recul fonctionnaient.
     const clamped = duration > 0 ? Math.max(0, Math.min(target, duration)) : Math.max(0, target);
     onSeek(clamped);
-    AccessibilityInfo.announceForAccessibility(formatTime(clamped));
+    AccessibilityInfo.announceForAccessibility(spokenTime(clamped));
   }
 
   function onAccessibilityAction(e) {
@@ -110,7 +88,7 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
           min: 0,
           max: Math.floor(duration || 0),
           now: Math.floor(pos),
-          text: `${formatTime(pos)} sur ${formatTime(duration)}`,
+          text: `${spokenTime(pos)} sur ${spokenTime(duration)}`,
         }}
         accessibilityActions={[
           { name: 'increment', label: 'Avancer' },

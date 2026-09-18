@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, Alert, Platform } from 'react-native';
-import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, Alert } from 'react-native';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useLiveTV } from '../context/LiveTVContext';
 import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import AirPlayRow from '../components/AirPlayRow';
+import { configureBackgroundPlayback } from '../utils/mediaUtils';
 import * as recorder from '../api/recorder';
 import { colors, spacing } from '../theme';
 
@@ -36,10 +38,8 @@ export default function LivePlayerScreen({ route, navigation }) {
   useEffect(() => {
     if (!player || !source || configuredRef.current) return;
     configuredRef.current = true;
+    configureBackgroundPlayback(player);
     try {
-      player.staysActiveInBackground = true;
-      player.allowsExternalPlayback = true;
-      player.showNowPlayingNotification = true;
       player.play();
     } catch (e) {}
   }, [player, source, index]);
@@ -202,17 +202,7 @@ export default function LivePlayerScreen({ route, navigation }) {
         <Text style={styles.recordBtnText} accessible={false}>⏺  Enregistrer cette chaîne</Text>
       </Pressable>
 
-      {Platform.OS === 'ios' ? (
-        <View
-          style={styles.airplayRow}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-        >
-          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-          <VideoAirPlayButton player={player} tint={colors.text} activeTint={colors.accent} style={styles.airplayBtn} />
-        </View>
-      ) : null}
+      <AirPlayRow player={player} />
     </View>
   );
 }
@@ -250,13 +240,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   recordBtnText: { color: colors.onDanger, fontSize: 17, fontWeight: '700' },
-  airplayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  airplayLabel: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  airplayBtn: { width: 44, height: 44 },
 });

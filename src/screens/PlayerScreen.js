@@ -7,9 +7,8 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
-  Platform,
 } from 'react-native';
-import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -20,19 +19,11 @@ import { useDownloads } from '../context/DownloadContext';
 import { useSettings } from '../context/SettingsContext';
 import * as api from '../api/jellyfin';
 import SeekBar from '../components/SeekBar';
+import AirPlayRow from '../components/AirPlayRow';
+import { shortTime as formatTime, configureBackgroundPlayback } from '../utils/mediaUtils';
 import { colors, spacing } from '../theme';
 
 const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
-
-function formatTime(sec) {
-  if (!sec || sec < 0) return '0:00';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, '0');
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
-  return `${m}:${ss}`;
-}
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
@@ -160,10 +151,9 @@ export default function PlayerScreen({ route, navigation }) {
   useEffect(() => {
     if (!player || !source || configuredRef.current) return;
     configuredRef.current = true;
+    // Arrière-plan + AirPlay + contrôles système / magic tap (commun aux 3 lecteurs).
+    configureBackgroundPlayback(player);
     try {
-      player.staysActiveInBackground = true; // audio continue écran verrouillé
-      player.allowsExternalPlayback = true; // AirPlay
-      player.showNowPlayingNotification = true; // contrôles + magic tap
       player.playbackRate = settings.playbackSpeed;
       player.timeUpdateEventInterval = 5;
       if (startSeconds > 0) player.currentTime = startSeconds;
@@ -508,23 +498,7 @@ export default function PlayerScreen({ route, navigation }) {
             </Text>
             {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
 
-      {/* Bouton AirPlay : iOS uniquement (Android n'a pas AirPlay). */}
-      {Platform.OS === 'ios' ? (
-        <View
-          style={styles.airplayRow}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-        >
-          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-          <VideoAirPlayButton
-            player={player}
-            tint={colors.text}
-            activeTint={colors.accent}
-            style={styles.airplayBtn}
-          />
-        </View>
-      ) : null}
+      <AirPlayRow player={player} />
 
       <SeekBar
         position={pos}
@@ -878,13 +852,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chapterText: { color: colors.text, fontSize: 15 },
-  airplayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  airplayLabel: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  airplayBtn: { width: 44, height: 44 },
 });
