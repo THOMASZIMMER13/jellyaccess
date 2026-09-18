@@ -8,7 +8,7 @@
  * AsyncStorage — les écritures sont FONCTIONNELLES pour survivre aux
  * téléchargements groupés concurrents (voir updateDownloads).
  */
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AccessibilityInfo } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -67,23 +67,23 @@ export function DownloadProvider({ children }) {
   // les finalisations s'enchaînent ; fusionner à partir d'une copie figée
   // (closure) écraserait les épisodes déjà enregistrés — seul le dernier
   // survivrait. On part donc toujours de l'état le plus récent.
-  function updateDownloads(updater) {
+  const updateDownloads = useCallback((updater) => {
     setDownloads((prev) => {
       const next = updater(prev);
       AsyncStorage.setItem(KEY, JSON.stringify(next));
       return next;
     });
-  }
+  }, []);
 
-  function updatePaused(updater) {
+  const updatePaused = useCallback((updater) => {
     setPaused((prev) => {
       const next = updater(prev);
       AsyncStorage.setItem(PAUSED_KEY, JSON.stringify(next));
       return next;
     });
-  }
+  }, []);
 
-  function progressCallback(itemId) {
+  const progressCallback = useCallback((itemId) => {
     return (p) => {
       if (p.totalBytesExpectedToWrite > 0) {
         setActive((a) => ({ ...a, [itemId]: p.totalBytesWritten / p.totalBytesExpectedToWrite }));
@@ -91,32 +91,35 @@ export function DownloadProvider({ children }) {
         setActive((a) => ({ ...a, [itemId]: -1 }));
       }
     };
-  }
+  }, []);
 
   // Attend la fin d'un téléchargement (départ ou reprise) et enregistre le résultat.
-  async function finalize(itemId, item, resumable, runner) {
-    resumableRef.current.set(itemId, resumable);
-    try {
-      const result = await runner();
-      if (!result) return; // annulé ou mis en pause
-      const info = await FileSystem.getInfoAsync(result.uri);
-      updateDownloads((prev) => ({
-        ...prev,
-        [itemId]: { item: slimItem(item), localUri: result.uri, sizeBytes: info.size || 0, status: 'done' },
-      }));
-    } finally {
-      activeRef.current.delete(itemId);
-      resumableRef.current.delete(itemId);
-      metaRef.current.delete(itemId);
-      setActive((a) => {
-        const c = { ...a };
-        delete c[itemId];
-        return c;
-      });
-    }
-  }
+  const finalize = useCallback(
+    async (itemId, item, resumable, runner) => {
+      resumableRef.current.set(itemId, resumable);
+      try {
+        const result = await runner();
+        if (!result) return; // annulé ou mis en pause
+        const info = await FileSystem.getInfoAsync(result.uri);
+        updateDownloads((prev) => ({
+          ...prev,
+          [itemId]: { item: slimItem(item), localUri: result.uri, sizeBytes: info.size || 0, status: 'done' },
+        }));
+      } finally {
+        activeRef.current.delete(itemId);
+        resumableRef.current.delete(itemId);
+        metaRef.current.delete(itemId);
+        setActive((a) => {
+          const c = { ...a };
+          delete c[itemId];
+          return c;
+        });
+      }
+    },
+    [updateDownloads]
+  );
 
-  async function downloadItem(item) {
+  const downloadItem = useCallback(async (item) => {
     if (!auth) throw new Error('Non connecté');
     if (downloads[item.Id]?.status === 'done') return;
     if (activeRef.current.has(item.Id)) return; // garde anti-double-lancement
@@ -139,10 +142,10 @@ export function DownloadProvider({ children }) {
     setActive((a) => ({ ...a, [item.Id]: 0 }));
     const resumable = FileSystem.createDownloadResumable(url, fileUri, {}, progressCallback(item.Id));
     await finalize(item.Id, item, resumable, () => resumable.downloadAsync());
-  }
+  }, [auth, downloads, progressCallback, finalize]);
 
   // Met en pause un téléchargement en cours ; l'état est persistant.
-  async function pauseDownload(itemId) {
+  const pauseDownload = useCallback(async (itemId) => {
     const r = resumableRef.current.get(itemId);
     const meta = metaRef.current.get(itemId);
     if (!r || !meta) return;
@@ -161,10 +164,10 @@ export function DownloadProvider({ children }) {
       });
       AccessibilityInfo.announceForAccessibility(`${meta.item.Name} mis en pause`);
     } catch (e) {}
-  }
+  }, [updatePaused]);
 
   // Reprend un téléchargement mis en pause (y compris après un redémarrage).
-  async function resumeDownload(itemId) {
+  const resumeDownload = useCallback(async (itemId) => {
     const p = paused[itemId];
     if (!p || activeRef.current.has(itemId)) return;
     activeRef.current.add(itemId);
@@ -184,9 +187,9 @@ export function DownloadProvider({ children }) {
       p.savable?.resumeData
     );
     await finalize(itemId, p.item, resumable, () => resumable.resumeAsync());
-  }
+  }, [paused, updatePaused, progressCallback, finalize]);
 
-  async function cancelDownload(itemId) {
+  const cancelDownload = useCallback(async (itemId) => {
     const r = resumableRef.current.get(itemId);
     if (r) {
       try {
@@ -210,66 +213,83 @@ export function DownloadProvider({ children }) {
       delete c[itemId];
       return c;
     });
-  }
+  }, [updatePaused]);
 
-  async function downloadMany(items) {
-    let ok = 0;
-    const failed = [];
-    for (const it of items) {
-      try {
-        await downloadItem(it);
-        ok++;
-      } catch (e) {
-        failed.push(it.Name || 'un épisode');
+  const downloadMany = useCallback(
+    async (items) => {
+      let ok = 0;
+      const failed = [];
+      for (const it of items) {
+        try {
+          await downloadItem(it);
+          ok++;
+        } catch (e) {
+          failed.push(it.Name || 'un épisode');
+        }
       }
-    }
-    return { total: items.length, ok, failed };
-  }
-
-  async function removeDownload(itemId) {
-    const entry = downloads[itemId];
-    if (entry) {
-      try {
-        await FileSystem.deleteAsync(entry.localUri, { idempotent: true });
-      } catch (e) {}
-    }
-    updateDownloads((prev) => {
-      const next = { ...prev };
-      delete next[itemId];
-      return next;
-    });
-  }
-
-  function isDownloaded(itemId) {
-    return downloads[itemId]?.status === 'done';
-  }
-
-  function localUriFor(itemId) {
-    return downloads[itemId]?.localUri || null;
-  }
-
-  const totalBytes = Object.values(downloads).reduce((s, d) => s + (d.sizeBytes || 0), 0);
-
-  return (
-    <DownloadContext.Provider
-      value={{
-        downloads,
-        active,
-        paused,
-        downloadItem,
-        downloadMany,
-        pauseDownload,
-        resumeDownload,
-        cancelDownload,
-        removeDownload,
-        isDownloaded,
-        localUriFor,
-        totalBytes,
-      }}
-    >
-      {children}
-    </DownloadContext.Provider>
+      return { total: items.length, ok, failed };
+    },
+    [downloadItem]
   );
+
+  const removeDownload = useCallback(
+    async (itemId) => {
+      const entry = downloads[itemId];
+      if (entry) {
+        try {
+          await FileSystem.deleteAsync(entry.localUri, { idempotent: true });
+        } catch (e) {}
+      }
+      updateDownloads((prev) => {
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
+    },
+    [downloads, updateDownloads]
+  );
+
+  const isDownloaded = useCallback((itemId) => downloads[itemId]?.status === 'done', [downloads]);
+
+  const localUriFor = useCallback((itemId) => downloads[itemId]?.localUri || null, [downloads]);
+
+  const totalBytes = useMemo(
+    () => Object.values(downloads).reduce((s, d) => s + (d.sizeBytes || 0), 0),
+    [downloads]
+  );
+
+  const value = useMemo(
+    () => ({
+      downloads,
+      active,
+      paused,
+      downloadItem,
+      downloadMany,
+      pauseDownload,
+      resumeDownload,
+      cancelDownload,
+      removeDownload,
+      isDownloaded,
+      localUriFor,
+      totalBytes,
+    }),
+    [
+      downloads,
+      active,
+      paused,
+      downloadItem,
+      downloadMany,
+      pauseDownload,
+      resumeDownload,
+      cancelDownload,
+      removeDownload,
+      isDownloaded,
+      localUriFor,
+      totalBytes,
+    ]
+  );
+
+  return <DownloadContext.Provider value={value}>{children}</DownloadContext.Provider>;
 }
 
 export const useDownloads = () => useContext(DownloadContext);

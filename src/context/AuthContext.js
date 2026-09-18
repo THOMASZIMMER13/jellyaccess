@@ -6,7 +6,7 @@
  * basculer d'un compte à l'autre sans ressaisir le mot de passe, en ajouter ou
  * en retirer. Un jeton expiré (401) déconnecte proprement le compte actif.
  */
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import * as api from '../api/jellyfin';
@@ -62,83 +62,98 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const auth = accounts.find((a) => a.userId === activeId) || accounts[0] || null;
+  const auth = useMemo(
+    () => accounts.find((a) => a.userId === activeId) || accounts[0] || null,
+    [accounts, activeId]
+  );
 
-  async function persist(nextAccounts, nextActive) {
+  const persist = useCallback(async (nextAccounts, nextActive) => {
     setAccounts(nextAccounts);
     setActiveId(nextActive);
     await SecureStore.setItemAsync(ACCOUNTS_KEY, JSON.stringify(nextAccounts));
     if (nextActive) await SecureStore.setItemAsync(ACTIVE_KEY, nextActive);
-  }
+  }, []);
 
-  async function login(server, username, password) {
-    const result = await api.authenticate(server, username, password);
-    const next = { server: server.replace(/\/$/, ''), ...result };
-    // Remplace un compte existant identique (même serveur + utilisateur).
-    const others = accounts.filter((a) => accountKey(a) !== accountKey(next));
-    await persist([...others, next], next.userId);
-    setAddingAccount(false);
-    setSessionExpired(false);
-    return next;
-  }
-
-  async function switchAccount(userId) {
-    if (accounts.some((a) => a.userId === userId)) {
-      setActiveId(userId);
-      await SecureStore.setItemAsync(ACTIVE_KEY, userId);
+  const login = useCallback(
+    async (server, username, password) => {
+      const result = await api.authenticate(server, username, password);
+      const next = { server: server.replace(/\/$/, ''), ...result };
+      // Remplace un compte existant identique (même serveur + utilisateur).
+      const others = accounts.filter((a) => accountKey(a) !== accountKey(next));
+      await persist([...others, next], next.userId);
+      setAddingAccount(false);
       setSessionExpired(false);
-    }
-  }
+      return next;
+    },
+    [accounts, persist]
+  );
 
-  function beginAddAccount() {
-    setAddingAccount(true);
-  }
+  const switchAccount = useCallback(
+    async (userId) => {
+      if (accounts.some((a) => a.userId === userId)) {
+        setActiveId(userId);
+        await SecureStore.setItemAsync(ACTIVE_KEY, userId);
+        setSessionExpired(false);
+      }
+    },
+    [accounts]
+  );
 
-  function cancelAddAccount() {
-    setAddingAccount(false);
-  }
+  const beginAddAccount = useCallback(() => setAddingAccount(true), []);
+  const cancelAddAccount = useCallback(() => setAddingAccount(false), []);
 
   // Retire un compte précis (par défaut le compte actif).
-  async function removeAccount(userId = activeId) {
-    const remaining = accounts.filter((a) => a.userId !== userId);
-    const nextActive = userId === activeId ? remaining[0]?.userId || null : activeId;
-    await persist(remaining, nextActive);
-  }
+  const removeAccount = useCallback(
+    async (userId = activeId) => {
+      const remaining = accounts.filter((a) => a.userId !== userId);
+      const nextActive = userId === activeId ? remaining[0]?.userId || null : activeId;
+      await persist(remaining, nextActive);
+    },
+    [accounts, activeId, persist]
+  );
 
   // « Se déconnecter » = retirer le compte actif.
-  async function logout() {
-    await removeAccount(activeId);
-  }
+  const logout = useCallback(() => removeAccount(activeId), [removeAccount, activeId]);
 
-  async function handleExpiredSession() {
+  const handleExpiredSession = useCallback(async () => {
     setSessionExpired(true);
     await removeAccount(activeId);
-  }
+  }, [removeAccount, activeId]);
 
-  const showLogin = !auth || addingAccount;
-
-  return (
-    <AuthContext.Provider
-      value={{
-        auth,
-        accounts,
-        loading,
-        showLogin,
-        addingAccount,
-        sessionExpired,
-        login,
-        logout,
-        switchAccount,
-        beginAddAccount,
-        cancelAddAccount,
-        removeAccount,
-        handleExpiredSession,
-        setSessionExpired,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      auth,
+      accounts,
+      loading,
+      showLogin: !auth || addingAccount,
+      addingAccount,
+      sessionExpired,
+      login,
+      logout,
+      switchAccount,
+      beginAddAccount,
+      cancelAddAccount,
+      removeAccount,
+      handleExpiredSession,
+      setSessionExpired,
+    }),
+    [
+      auth,
+      accounts,
+      loading,
+      addingAccount,
+      sessionExpired,
+      login,
+      logout,
+      switchAccount,
+      beginAddAccount,
+      cancelAddAccount,
+      removeAccount,
+      handleExpiredSession,
+    ]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export const useAuth = () => useContext(AuthContext);
