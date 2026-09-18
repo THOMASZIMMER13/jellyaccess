@@ -235,7 +235,7 @@ export default function DetailScreen({ route, navigation }) {
   if (item.Type === 'Movie') {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-        <Text ref={titleRef} style={styles.title} accessibilityRole="header">{item.Name}</Text>
+        <Text ref={titleRef} accessible={true} style={styles.title} accessibilityRole="header">{item.Name}</Text>
         <Text style={styles.meta}>{formatDuration(item.RunTimeTicks)}</Text>
         {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
         <Pressable
@@ -259,7 +259,7 @@ export default function DetailScreen({ route, navigation }) {
   // Série : sélecteur de saison + liste d'épisodes + téléchargements groupés.
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Text ref={titleRef} style={styles.title} accessibilityRole="header">{item.Name}</Text>
+      <Text ref={titleRef} accessible={true} style={styles.title} accessibilityRole="header">{item.Name}</Text>
       {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
 
       <DownloadButton label="Télécharger la série entière" onPress={downloadSeries} />

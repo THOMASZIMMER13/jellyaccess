@@ -62,7 +62,11 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
   const ratio = duration > 0 ? pos / duration : 0;
 
   function seekTo(target) {
-    const clamped = Math.max(0, Math.min(target, duration || 0));
+    // Ne borner par le haut QUE si la durée est réellement connue (> 0). Sinon
+    // (durée pas encore remontée par le lecteur), on garde la valeur demandée au
+    // lieu de tout ramener à 0 — c'est ce qui empêchait la barre de déplacer la
+    // lecture sur Android alors que les boutons avance/recul fonctionnaient.
+    const clamped = duration > 0 ? Math.max(0, Math.min(target, duration)) : Math.max(0, target);
     onSeek(clamped);
     AccessibilityInfo.announceForAccessibility(formatTime(clamped));
   }
