@@ -21,7 +21,8 @@ import * as api from '../api/jellyfin';
 import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
 import { shortTime as formatTime, configureBackgroundPlayback } from '../utils/mediaUtils';
-import { colors, spacing } from '../theme';
+import { tapFeedback } from '../utils/haptics';
+import { colors, spacing, ui } from '../theme';
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
@@ -475,8 +476,13 @@ export default function PlayerScreen({ route, navigation }) {
           <ScrollView style={styles.overlayScroll} contentContainerStyle={styles.content}>
             <View style={styles.topRow}>
               <Pressable
-                style={styles.backBtn}
-                onPress={() => navigation.goBack()}
+                style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                onPress={() => {
+                  tapFeedback();
+                  navigation.goBack();
+                }}
+                android_ripple={ui.ripple}
+                hitSlop={ui.hitSlop}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel="Retour à l'application"
@@ -484,8 +490,13 @@ export default function PlayerScreen({ route, navigation }) {
                 <Text style={styles.backBtnText} accessible={false}>‹ Retour</Text>
               </Pressable>
               <Pressable
-                style={styles.backBtn}
-                onPress={hideControls}
+                style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                onPress={() => {
+                  tapFeedback();
+                  hideControls();
+                }}
+                android_ripple={ui.ripple}
+                hitSlop={ui.hitSlop}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel="Masquer les commandes"
@@ -564,14 +575,16 @@ const styles = StyleSheet.create({
   overlayScroll: { flex: 1 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
   backBtn: {
-    backgroundColor: colors.surface,
-    borderRadius: 10,
+    backgroundColor: ui.glass,
+    borderRadius: 22,
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
     minHeight: 48,
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: ui.glassBorder,
+    overflow: 'hidden',
+    ...ui.shadow,
   },
   backBtnText: { color: colors.text, fontSize: 16, fontWeight: '700' },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },

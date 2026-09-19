@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { View, Text, Image, StyleSheet, AccessibilityInfo } from 'react-native';
 import { colors, spacing } from '../theme';
 import { spokenTime, shortTime } from '../utils/mediaUtils';
+import { tapFeedback } from '../utils/haptics';
 
 // Aperçu (trickplay) affiché pendant qu'on fait glisser la barre — utile en
 // vision. Découpe la bonne vignette dans la planche d'images du serveur.
@@ -53,6 +54,7 @@ export default function SeekBar({ position, duration, onSeek, onAdjust, step = 1
     const action = e.nativeEvent.actionName;
     const dir = action === 'increment' ? 1 : action === 'decrement' ? -1 : 0;
     if (!dir) return;
+    tapFeedback();
     // Saut RELATIF en direct quand l'écran fournit onAdjust (il lit la position
     // réelle du lecteur) : fiable même si `position` remonte lentement. Sinon,
     // repli sur un saut absolu depuis la position affichée.
@@ -72,6 +74,7 @@ export default function SeekBar({ position, duration, onSeek, onAdjust, step = 1
   function onRelease(e) {
     const target = posFromX(e.nativeEvent.locationX);
     setScrub(null);
+    tapFeedback();
     seekTo(target);
   }
 
@@ -116,14 +119,14 @@ export default function SeekBar({ position, duration, onSeek, onAdjust, step = 1
 const styles = StyleSheet.create({
   wrap: { marginTop: spacing.md, paddingVertical: spacing.sm, minHeight: 56, justifyContent: 'center' },
   track: {
-    height: 10,
+    height: 12,
     backgroundColor: colors.surfaceAlt,
-    borderRadius: 5,
+    borderRadius: 6,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: colors.border,
   },
-  fill: { height: '100%', backgroundColor: colors.accent },
+  fill: { height: '100%', backgroundColor: colors.accent, borderRadius: 6 },
   time: { color: colors.textDim, fontSize: 15, textAlign: 'center', marginTop: spacing.xs },
   preview: {
     alignSelf: 'center',

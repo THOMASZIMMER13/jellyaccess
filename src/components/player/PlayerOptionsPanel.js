@@ -1,8 +1,9 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { shortTime } from '../../utils/mediaUtils';
+import { selectionFeedback } from '../../utils/haptics';
 import { TICKS_PER_SECOND } from '../../api/jellyfin';
-import { colors, spacing } from '../../theme';
+import { colors, spacing, ui } from '../../theme';
 
 const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
@@ -11,30 +12,39 @@ const SLEEP_OPTIONS = [0, 15, 30, 45, 60];
 function OptionButton({ label, a11y, open, onToggle }) {
   return (
     <Pressable
-      style={styles.secondaryBtn}
+      style={({ pressed }) => [styles.optionBtn, open && styles.optionBtnOpen, pressed && ui.pressed]}
       onPress={onToggle}
+      android_ripple={ui.ripple}
+      hitSlop={ui.hitSlop}
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={a11y}
       accessibilityState={{ expanded: open }}
     >
-      <Text style={styles.secondaryBtnText} accessible={false}>{label}</Text>
+      <Text style={styles.optionBtnText} accessible={false}>{label}</Text>
     </Pressable>
   );
 }
 
-// Puce sélectionnable (vitesse, piste, minuteur…).
+// Puce sélectionnable (vitesse, piste, minuteur…) — retour haptique à la sélection.
 function Chip({ label, a11y, selected, onPress }) {
   return (
     <Pressable
-      style={[styles.speedChip, selected && styles.speedChipActive]}
-      onPress={onPress}
+      style={({ pressed }) => [styles.chip, selected && styles.chipActive, pressed && ui.pressed]}
+      onPress={() => {
+        selectionFeedback();
+        onPress();
+      }}
+      android_ripple={ui.ripple}
+      hitSlop={ui.hitSlop}
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={a11y}
       accessibilityState={{ selected }}
     >
-      <Text style={styles.speedChipText} accessible={false}>{label}</Text>
+      <Text style={[styles.chipText, selected && styles.chipTextActive]} accessible={false}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -152,8 +162,13 @@ export default function PlayerOptionsPanel({
             ? chapters.map((ch, idx) => (
                 <Pressable
                   key={idx}
-                  style={styles.chapterRow}
-                  onPress={() => onJumpToChapter(ch)}
+                  style={({ pressed }) => [styles.chapterRow, pressed && ui.pressed]}
+                  onPress={() => {
+                    selectionFeedback();
+                    onJumpToChapter(ch);
+                  }}
+                  android_ripple={ui.ripple}
+                  hitSlop={ui.hitSlop}
                   accessible={true}
                   accessibilityRole="button"
                   accessibilityLabel={`${ch.Name || `Chapitre ${idx + 1}`}, à ${shortTime(
@@ -195,40 +210,47 @@ export default function PlayerOptionsPanel({
 }
 
 const styles = StyleSheet.create({
-  secondaryBtn: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: 10,
+  optionBtn: {
+    backgroundColor: ui.glass,
+    borderRadius: 26,
     padding: spacing.md,
     alignItems: 'center',
     marginTop: spacing.md,
-    minHeight: 48,
+    minHeight: 52,
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: ui.glassBorder,
+    overflow: 'hidden',
+    ...ui.shadow,
   },
-  secondaryBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
+  optionBtnOpen: { borderColor: colors.accent },
+  optionBtnText: { color: colors.text, fontSize: 16, fontWeight: '700' },
   speedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
-  speedChip: {
-    backgroundColor: colors.surface,
-    borderRadius: 20,
+  chip: {
+    backgroundColor: ui.glass,
+    borderRadius: 22,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: ui.glassBorder,
     minHeight: 48,
     justifyContent: 'center',
+    overflow: 'hidden',
+    ...ui.shadow,
   },
-  speedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  speedChipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  chipTextActive: { color: colors.onAccent },
   chapterRow: {
-    backgroundColor: colors.surface,
-    borderRadius: 8,
+    backgroundColor: ui.glass,
+    borderRadius: 14,
     padding: spacing.md,
     marginTop: spacing.xs,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: ui.glassBorder,
     minHeight: 48,
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   chapterText: { color: colors.text, fontSize: 15 },
 });
