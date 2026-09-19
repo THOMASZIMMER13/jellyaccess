@@ -21,7 +21,8 @@ import {
   StyleSheet,
   AccessibilityInfo,
 } from 'react-native';
-import { colors, spacing } from '../theme';
+import { colors, spacing, ui } from '../theme';
+import { selectionFeedback } from '../utils/haptics';
 
 const ActionMenuContext = createContext(null);
 
@@ -42,6 +43,7 @@ export function ActionMenuProvider({ children }) {
   // Modal qui se ferme et une Alert/un prompt qui s'ouvre peut se télescoper).
   const run = useCallback(
     (onPress) => {
+      selectionFeedback();
       setMenu(null);
       setTimeout(() => {
         try {
@@ -67,8 +69,10 @@ export function ActionMenuProvider({ children }) {
               {menu?.actions.map((a, i) => (
                 <Pressable
                   key={`${a.name}-${i}`}
-                  style={styles.item}
+                  style={({ pressed }) => [styles.item, pressed && ui.pressed]}
                   onPress={() => run(a.onPress)}
+                  android_ripple={ui.ripple}
+                  hitSlop={ui.hitSlop}
                   accessible={true}
                   accessibilityRole="button"
                   accessibilityLabel={a.name}
@@ -80,8 +84,10 @@ export function ActionMenuProvider({ children }) {
               ))}
             </ScrollView>
             <Pressable
-              style={styles.cancel}
+              style={({ pressed }) => [styles.cancel, pressed && ui.pressed]}
               onPress={close}
+              android_ripple={ui.ripple}
+              hitSlop={ui.hitSlop}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel="Annuler"

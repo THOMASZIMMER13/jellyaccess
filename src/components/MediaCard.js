@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, Image, StyleSheet } from 'react-native';
-import { colors, spacing, formatDuration, actionsHint } from '../theme';
+import { colors, spacing, formatDuration, actionsHint, ui } from '../theme';
 import { imageUrl } from '../api/jellyfin';
 import { useAuth } from '../context/AuthContext';
 import { useActionMenu } from '../context/ActionMenuContext';
@@ -62,6 +62,7 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       onPress={onPress}
       onLongPress={actions?.length ? () => showActionMenu(item.Name, actions) : undefined}
+      android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}
@@ -115,10 +116,12 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     backgroundColor: colors.surface,
-    borderRadius: 12,
+    borderRadius: 16,
     padding: spacing.sm,
     marginBottom: spacing.sm,
     alignItems: 'center',
+    overflow: 'hidden',
+    ...ui.shadow,
   },
   pressed: { backgroundColor: colors.surfaceAlt },
   thumbWrap: { width: 64, height: 90 },

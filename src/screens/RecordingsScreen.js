@@ -16,7 +16,8 @@ import { usePrompt } from '../context/PromptContext';
 import { useActionMenu } from '../context/ActionMenuContext';
 import ErrorView from '../components/ErrorView';
 import * as recorder from '../api/recorder';
-import { colors, spacing, actionsHint } from '../theme';
+import { tapFeedback } from '../utils/haptics';
+import { colors, spacing, actionsHint, ui } from '../theme';
 
 const STATUS_LABEL = {
   pending: 'Programmé',
@@ -215,8 +216,13 @@ export default function RecordingsScreen({ navigation }) {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
       ListHeaderComponent={
         <Pressable
-          style={styles.scheduleBtn}
-          onPress={goSchedule}
+          style={({ pressed }) => [styles.scheduleBtn, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            goSchedule();
+          }}
+          android_ripple={ui.rippleDark}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Programmer un enregistrement"
@@ -243,9 +249,10 @@ export default function RecordingsScreen({ navigation }) {
             : `Actions ${actionsHint}.`;
         return (
           <Pressable
-            style={styles.card}
+            style={({ pressed }) => [styles.card, pressed && ui.pressed]}
             onPress={onPress}
             onLongPress={() => showActionMenu(item.name, acts)}
+            android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={`${item.name}. ${st}. ${when(item.start)}${repeat}, ${Math.round((item.duration || 0) / 60)} minutes`}

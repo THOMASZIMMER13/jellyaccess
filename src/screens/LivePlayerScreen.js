@@ -9,8 +9,9 @@ import { usePrompt } from '../context/PromptContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import AirPlayRow from '../components/AirPlayRow';
 import { configureBackgroundPlayback } from '../utils/mediaUtils';
+import { tapFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
-import { colors, spacing } from '../theme';
+import { colors, spacing, ui } from '../theme';
 
 const REC_DURATIONS = [30, 60, 90, 120, 180];
 
@@ -163,8 +164,13 @@ export default function LivePlayerScreen({ route, navigation }) {
 
       <View style={styles.controls}>
         <Pressable
-          style={styles.ctrl}
-          onPress={() => goTo(index - 1)}
+          style={({ pressed }) => [styles.ctrl, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            goTo(index - 1);
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Chaîne précédente"
@@ -172,17 +178,28 @@ export default function LivePlayerScreen({ route, navigation }) {
           <Text style={styles.ctrlText} accessible={false}>Précédente</Text>
         </Pressable>
         <Pressable
-          style={[styles.ctrl, styles.ctrlMain]}
-          onPress={togglePlay}
+          style={({ pressed }) => [styles.ctrl, styles.ctrlMain, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            togglePlay();
+          }}
+          android_ripple={ui.rippleDark}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
-          accessibilityLabel={isPlaying ? 'Pause' : 'Lecture'}
+          accessibilityLabel={isPlaying ? 'Mettre en pause' : 'Lecture'}
+          accessibilityHint={isPlaying ? 'La chaîne est en cours de lecture' : 'La chaîne est en pause'}
         >
           <Text style={styles.ctrlMainText} accessible={false}>{isPlaying ? 'Pause' : 'Lire'}</Text>
         </Pressable>
         <Pressable
-          style={styles.ctrl}
-          onPress={() => goTo(index + 1)}
+          style={({ pressed }) => [styles.ctrl, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            goTo(index + 1);
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Chaîne suivante"
@@ -192,8 +209,13 @@ export default function LivePlayerScreen({ route, navigation }) {
       </View>
 
       <Pressable
-        style={styles.recordBtn}
-        onPress={promptRecord}
+        style={({ pressed }) => [styles.recordBtn, pressed && ui.pressed]}
+        onPress={() => {
+          tapFeedback();
+          promptRecord();
+        }}
+        android_ripple={ui.rippleDark}
+        hitSlop={ui.hitSlop}
         accessible={true}
         accessibilityRole="button"
         accessibilityLabel={`Enregistrer ${channel.name}`}

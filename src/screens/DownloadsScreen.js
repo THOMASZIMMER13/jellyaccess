@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, FlatList, Pressable, StyleSheet, Alert } from 'react-native';
 import { useDownloads } from '../context/DownloadContext';
 import MediaCard from '../components/MediaCard';
-import { colors, spacing, formatBytes } from '../theme';
+import { colors, spacing, formatBytes, ui } from '../theme';
 
 export default function DownloadsScreen({ navigation }) {
   const { downloads, active, paused, pauseDownload, resumeDownload, cancelDownload, removeDownload, totalBytes } =
@@ -43,7 +43,9 @@ export default function DownloadsScreen({ navigation }) {
                 return (
                   <View key={id} style={styles.rowBtns}>
                     <Pressable
-                      style={styles.smallBtn}
+                      style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                      android_ripple={ui.ripple}
+                      hitSlop={ui.hitSlop}
                       onPress={() => pauseDownload(id)}
                       accessible={true}
                       accessibilityRole="button"
@@ -54,7 +56,9 @@ export default function DownloadsScreen({ navigation }) {
                       </Text>
                     </Pressable>
                     <Pressable
-                      style={styles.smallBtn}
+                      style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                      android_ripple={ui.ripple}
+                      hitSlop={ui.hitSlop}
                       onPress={() => cancelDownload(id)}
                       accessible={true}
                       accessibilityRole="button"
@@ -80,7 +84,9 @@ export default function DownloadsScreen({ navigation }) {
                     {p.item.Name}
                   </Text>
                   <Pressable
-                    style={styles.smallBtn}
+                    style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                    android_ripple={ui.ripple}
+                    hitSlop={ui.hitSlop}
                     onPress={() => resumeDownload(p.item.Id)}
                     accessible={true}
                     accessibilityRole="button"
@@ -91,7 +97,9 @@ export default function DownloadsScreen({ navigation }) {
                     </Text>
                   </Pressable>
                   <Pressable
-                    style={styles.smallBtn}
+                    style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                    android_ripple={ui.ripple}
+                    hitSlop={ui.hitSlop}
                     onPress={() => cancelDownload(p.item.Id)}
                     accessible={true}
                     accessibilityRole="button"

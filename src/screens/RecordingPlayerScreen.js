@@ -7,7 +7,8 @@ import { useA11yFocus } from '../hooks/useA11yFocus';
 import SeekBar from '../components/SeekBar';
 import AirPlayRow from '../components/AirPlayRow';
 import { shortTime as fmt, configureBackgroundPlayback } from '../utils/mediaUtils';
-import { colors, spacing } from '../theme';
+import { tapFeedback } from '../utils/haptics';
+import { colors, spacing, ui } from '../theme';
 
 // Lecteur d'un enregistrement (fichier MP4 servi par le service NAS).
 export default function RecordingPlayerScreen({ route }) {
@@ -96,8 +97,13 @@ export default function RecordingPlayerScreen({ route }) {
 
       <View style={styles.controls}>
         <Pressable
-          style={styles.ctrl}
-          onPress={() => skip(-15)}
+          style={({ pressed }) => [styles.ctrl, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            skip(-15);
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Reculer de 15 secondes"
@@ -105,17 +111,28 @@ export default function RecordingPlayerScreen({ route }) {
           <Text style={styles.ctrlText} accessible={false}>⏪ 15s</Text>
         </Pressable>
         <Pressable
-          style={[styles.ctrl, styles.ctrlMain]}
-          onPress={togglePlay}
+          style={({ pressed }) => [styles.ctrl, styles.ctrlMain, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            togglePlay();
+          }}
+          android_ripple={ui.rippleDark}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
-          accessibilityLabel={isPlaying ? 'Pause' : 'Lecture'}
+          accessibilityLabel={isPlaying ? 'Mettre en pause' : 'Lecture'}
+          accessibilityHint={isPlaying ? 'La vidéo est en cours de lecture' : 'La vidéo est en pause'}
         >
           <Text style={styles.ctrlMainText} accessible={false}>{isPlaying ? 'Pause' : 'Lire'}</Text>
         </Pressable>
         <Pressable
-          style={styles.ctrl}
-          onPress={() => skip(30)}
+          style={({ pressed }) => [styles.ctrl, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            skip(30);
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Avancer de 30 secondes"

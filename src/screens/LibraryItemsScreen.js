@@ -15,7 +15,8 @@ import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
 import { useItemActions } from '../hooks/useItemActions';
-import { colors, spacing } from '../theme';
+import { selectionFeedback } from '../utils/haptics';
+import { colors, spacing, ui } from '../theme';
 
 const PAGE_SIZE = 60;
 
@@ -184,11 +185,14 @@ export default function LibraryItemsScreen({ route, navigation }) {
             {SORTS.map((s) => (
               <Pressable
                 key={s.key}
-                style={[styles.sortChip, sortKey === s.key && styles.sortChipActive]}
+                style={({ pressed }) => [styles.sortChip, sortKey === s.key && styles.sortChipActive, pressed && ui.pressed]}
                 onPress={() => {
+                  selectionFeedback();
                   setSortKey(s.key);
                   AccessibilityInfo.announceForAccessibility(s.a11y);
                 }}
+                android_ripple={ui.ripple}
+                hitSlop={ui.hitSlop}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel={s.a11y}

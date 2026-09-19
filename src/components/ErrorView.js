@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { View, Text, Pressable, StyleSheet, AccessibilityInfo } from 'react-native';
-import { colors, spacing } from '../theme';
+import { tapFeedback } from '../utils/haptics';
+import { colors, spacing, ui } from '../theme';
 
 /**
  * Affiche une erreur réseau au lieu d'un écran vide et muet.
@@ -26,8 +27,13 @@ export default function ErrorView({ message, onRetry, hasLocalContent, onViewDow
       ) : null}
       {onRetry ? (
         <Pressable
-          style={styles.btn}
-          onPress={onRetry}
+          style={({ pressed }) => [styles.btn, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            onRetry();
+          }}
+          android_ripple={ui.rippleDark}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Réessayer la connexion"
@@ -39,8 +45,13 @@ export default function ErrorView({ message, onRetry, hasLocalContent, onViewDow
       ) : null}
       {hasLocalContent && onViewDownloads ? (
         <Pressable
-          style={styles.btnAlt}
-          onPress={onViewDownloads}
+          style={({ pressed }) => [styles.btnAlt, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            onViewDownloads();
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Voir mes téléchargements"
