@@ -29,15 +29,17 @@ export default function PlayerScreen({ route, navigation }) {
   const { settings, update } = useSettings();
   useKeepAwake();
 
-  // Lecture immersive : paysage forcé (même si le verrou de rotation iOS est
-  // actif) et masquage de la barre d'onglets. Tout est restauré en quittant.
+  // Lecture immersive : paysage forcé LE TEMPS DE LA LECTURE uniquement, et
+  // masquage de la barre d'onglets. En quittant, on RELÂCHE l'orientation
+  // (unlockAsync) : l'app suit de nouveau le réglage de rotation du téléphone,
+  // sans lui imposer le portrait ni toucher à aucun réglage système.
   useFocusEffect(
     useCallback(() => {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
       const tabNav = navigation.getParent();
       tabNav?.setOptions({ tabBarStyle: { display: 'none' } });
       return () => {
-        ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+        ScreenOrientation.unlockAsync().catch(() => {});
         tabNav?.setOptions({
           tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
         });
