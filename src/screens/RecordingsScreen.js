@@ -13,9 +13,10 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
+import { useActionMenu } from '../context/ActionMenuContext';
 import ErrorView from '../components/ErrorView';
 import * as recorder from '../api/recorder';
-import { colors, spacing, actionsMenu } from '../theme';
+import { colors, spacing, actionsHint } from '../theme';
 
 const STATUS_LABEL = {
   pending: 'Programmé',
@@ -36,6 +37,7 @@ function when(epoch) {
 export default function RecordingsScreen({ navigation }) {
   const { settings } = useSettings();
   const prompt = usePrompt();
+  const showActionMenu = useActionMenu();
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -67,7 +69,7 @@ export default function RecordingsScreen({ navigation }) {
 
   function goSchedule() {
     AccessibilityInfo.announceForAccessibility(
-      `Choisis une chaîne, puis « Programmer un enregistrement » dans ${actionsMenu}`
+      `Choisis une chaîne, puis « Programmer un enregistrement » ${actionsHint}`
     );
     navigation.navigate('LiveTVMain');
   }
@@ -218,7 +220,7 @@ export default function RecordingsScreen({ navigation }) {
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Programmer un enregistrement"
-          accessibilityHint={`Ouvre la liste des chaînes ; choisis-en une puis Programmer dans ${actionsMenu}`}
+          accessibilityHint={`Ouvre la liste des chaînes ; choisis-en une puis Programmer ${actionsHint}`}
         >
           <Text style={styles.scheduleText} accessible={false}>＋ Programmer un enregistrement</Text>
         </Pressable>
@@ -237,12 +239,13 @@ export default function RecordingsScreen({ navigation }) {
         const onPress = item.status === 'done' ? () => playRecording(item) : undefined;
         const hint =
           item.status === 'done'
-            ? `Toucher deux fois pour lire. Autres actions dans ${actionsMenu}.`
-            : `Actions dans ${actionsMenu}.`;
+            ? `Toucher deux fois pour lire. Autres actions ${actionsHint}.`
+            : `Actions ${actionsHint}.`;
         return (
           <Pressable
             style={styles.card}
             onPress={onPress}
+            onLongPress={() => showActionMenu(item.name, acts)}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={`${item.name}. ${st}. ${when(item.start)}${repeat}, ${Math.round((item.duration || 0) / 60)} minutes`}

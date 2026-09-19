@@ -56,6 +56,11 @@ export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 };
 // qui n'existe pas chez lui.
 export const actionsMenu = Platform.OS === 'ios' ? 'le rotor' : 'le menu des actions';
 
+// Comment atteindre les actions d'une carte selon la plateforme. Sur Android les
+// actions d'accessibilité personnalisées sont cassées (bug RN #47268) : on passe
+// par un APPUI LONG qui ouvre un menu. Sur iOS, le rotor VoiceOver fonctionne.
+export const actionsHint = Platform.OS === 'ios' ? 'dans le rotor' : 'par appui long';
+
 export function formatDuration(ticks) {
   if (!ticks) return '';
   const totalSec = Math.floor(ticks / 10000000);

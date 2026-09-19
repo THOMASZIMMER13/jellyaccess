@@ -23,6 +23,7 @@ import { SettingsProvider } from './src/context/SettingsContext';
 import { DownloadProvider } from './src/context/DownloadContext';
 import { LiveTVProvider, useLiveTV } from './src/context/LiveTVContext';
 import { PromptProvider } from './src/context/PromptContext';
+import { ActionMenuProvider } from './src/context/ActionMenuContext';
 
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
@@ -213,7 +214,9 @@ export default function App() {
                 <StatusBar style={isLight ? 'dark' : 'light'} />
                 <FileOpenHandler />
                 <PromptProvider>
-                  <Root />
+                  <ActionMenuProvider>
+                    <Root />
+                  </ActionMenuProvider>
                 </PromptProvider>
               </NavigationContainer>
             </LiveTVProvider>
