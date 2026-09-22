@@ -15,13 +15,19 @@ import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import { useA11yFocus } from '../hooks/useA11yFocus';
-import { colors, spacing, formatDuration } from '../theme';
+import { tapFeedback, selectionFeedback } from '../utils/haptics';
+import { colors, spacing, formatDuration, ui } from '../theme';
 
 function DownloadButton({ label, onPress, small }) {
   return (
     <Pressable
-      style={[styles.dlBtn, small && styles.dlBtnSmall]}
-      onPress={onPress}
+      style={({ pressed }) => [styles.dlBtn, small && styles.dlBtnSmall, pressed && ui.pressed]}
+      onPress={() => {
+        tapFeedback();
+        onPress();
+      }}
+      android_ripple={ui.ripple}
+      hitSlop={ui.hitSlop}
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -112,8 +118,13 @@ export default function DetailScreen({ route, navigation }) {
     return (
       <View style={styles.statusRow}>
         <Pressable
-          style={[styles.statusBtn, played && styles.statusBtnActive]}
-          onPress={toggleWatched}
+          style={({ pressed }) => [styles.statusBtn, played && styles.statusBtnActive, pressed && ui.pressed]}
+          onPress={() => {
+            selectionFeedback();
+            toggleWatched();
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel={played ? 'Marquer comme non vu' : 'Marquer comme vu'}
@@ -124,8 +135,13 @@ export default function DetailScreen({ route, navigation }) {
           </Text>
         </Pressable>
         <Pressable
-          style={[styles.statusBtn, fav && styles.statusBtnActive]}
-          onPress={toggleFavorite}
+          style={({ pressed }) => [styles.statusBtn, fav && styles.statusBtnActive, pressed && ui.pressed]}
+          onPress={() => {
+            selectionFeedback();
+            toggleFavorite();
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}
@@ -235,12 +251,17 @@ export default function DetailScreen({ route, navigation }) {
   if (item.Type === 'Movie') {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-        <Text ref={titleRef} style={styles.title} accessibilityRole="header">{item.Name}</Text>
+        <Text ref={titleRef} accessible={true} style={styles.title} accessibilityRole="header">{item.Name}</Text>
         <Text style={styles.meta}>{formatDuration(item.RunTimeTicks)}</Text>
         {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
         <Pressable
-          style={styles.playBtn}
-          onPress={() => navigation.navigate('Player', { itemId: item.Id })}
+          style={({ pressed }) => [styles.playBtn, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            navigation.navigate('Player', { itemId: item.Id });
+          }}
+          android_ripple={ui.rippleDark}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel={`Lire ${item.Name}`}
@@ -259,7 +280,7 @@ export default function DetailScreen({ route, navigation }) {
   // Série : sélecteur de saison + liste d'épisodes + téléchargements groupés.
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <Text style={styles.title} accessibilityRole="header">{item.Name}</Text>
+      <Text ref={titleRef} accessible={true} style={styles.title} accessibilityRole="header">{item.Name}</Text>
       {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
 
       <DownloadButton label="Télécharger la série entière" onPress={downloadSeries} />
@@ -272,8 +293,13 @@ export default function DetailScreen({ route, navigation }) {
           return (
             <Pressable
               key={s.Id}
-              style={[styles.seasonChip, selected && styles.seasonChipActive]}
-              onPress={() => pickSeason(s)}
+              style={({ pressed }) => [styles.seasonChip, selected && styles.seasonChipActive, pressed && ui.pressed]}
+              onPress={() => {
+                selectionFeedback();
+                pickSeason(s);
+              }}
+              android_ripple={ui.ripple}
+              hitSlop={ui.hitSlop}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel={s.Name}

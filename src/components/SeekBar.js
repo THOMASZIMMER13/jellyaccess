@@ -1,29 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { View, Text, Image, StyleSheet, AccessibilityInfo } from 'react-native';
 import { colors, spacing } from '../theme';
-
-function formatTime(sec) {
-  if (!sec || sec < 0) return '0 minute 0 seconde';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = s % 60;
-  const parts = [];
-  if (h > 0) parts.push(`${h} heure${h > 1 ? 's' : ''}`);
-  if (m > 0) parts.push(`${m} minute${m > 1 ? 's' : ''}`);
-  parts.push(`${ss} seconde${ss > 1 ? 's' : ''}`);
-  return parts.join(' ');
-}
-
-function shortTime(sec) {
-  if (!sec || sec < 0) return '0:00';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, '0');
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
-  return `${m}:${ss}`;
-}
+import { spokenTime, shortTime } from '../utils/mediaUtils';
+import { tapFeedback } from '../utils/haptics';
 
 // Aperçu (trickplay) affiché pendant qu'on fait glisser la barre — utile en
 // vision. Découpe la bonne vignette dans la planche d'images du serveur.
@@ -54,7 +33,7 @@ function TrickPreview({ trickplay, posSec }) {
  * VoiceOver l'annonce comme « réglable » : balayer vers le haut / bas
  * déplace la lecture par pas de `step` secondes.
  */
-export default function SeekBar({ position, duration, onSeek, step = 10, trickplay }) {
+export default function SeekBar({ position, duration, onSeek, onAdjust, step = 10, trickplay }) {
   const [width, setWidth] = useState(0);
   const [scrub, setScrub] = useState(null); // position visée pendant le glissement
   const barRef = useRef(null);
@@ -62,15 +41,25 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
   const ratio = duration > 0 ? pos / duration : 0;
 
   function seekTo(target) {
-    const clamped = Math.max(0, Math.min(target, duration || 0));
+    // Ne borner par le haut QUE si la durée est réellement connue (> 0). Sinon
+    // (durée pas encore remontée par le lecteur), on garde la valeur demandée au
+    // lieu de tout ramener à 0 — c'est ce qui empêchait la barre de déplacer la
+    // lecture sur Android alors que les boutons avance/recul fonctionnaient.
+    const clamped = duration > 0 ? Math.max(0, Math.min(target, duration)) : Math.max(0, target);
     onSeek(clamped);
-    AccessibilityInfo.announceForAccessibility(formatTime(clamped));
+    AccessibilityInfo.announceForAccessibility(spokenTime(clamped));
   }
 
   function onAccessibilityAction(e) {
     const action = e.nativeEvent.actionName;
-    if (action === 'increment') seekTo(pos + step);
-    else if (action === 'decrement') seekTo(pos - step);
+    const dir = action === 'increment' ? 1 : action === 'decrement' ? -1 : 0;
+    if (!dir) return;
+    tapFeedback();
+    // Saut RELATIF en direct quand l'écran fournit onAdjust (il lit la position
+    // réelle du lecteur) : fiable même si `position` remonte lentement. Sinon,
+    // repli sur un saut absolu depuis la position affichée.
+    if (onAdjust) onAdjust(dir * step);
+    else seekTo(pos + dir * step);
   }
 
   function posFromX(x) {
@@ -85,6 +74,7 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
   function onRelease(e) {
     const target = posFromX(e.nativeEvent.locationX);
     setScrub(null);
+    tapFeedback();
     seekTo(target);
   }
 
@@ -106,7 +96,7 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
           min: 0,
           max: Math.floor(duration || 0),
           now: Math.floor(pos),
-          text: `${formatTime(pos)} sur ${formatTime(duration)}`,
+          text: `${spokenTime(pos)} sur ${spokenTime(duration)}`,
         }}
         accessibilityActions={[
           { name: 'increment', label: 'Avancer' },
@@ -129,14 +119,14 @@ export default function SeekBar({ position, duration, onSeek, step = 10, trickpl
 const styles = StyleSheet.create({
   wrap: { marginTop: spacing.md, paddingVertical: spacing.sm, minHeight: 56, justifyContent: 'center' },
   track: {
-    height: 10,
+    height: 12,
     backgroundColor: colors.surfaceAlt,
-    borderRadius: 5,
+    borderRadius: 6,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: colors.border,
   },
-  fill: { height: '100%', backgroundColor: colors.accent },
+  fill: { height: '100%', backgroundColor: colors.accent, borderRadius: 6 },
   time: { color: colors.textDim, fontSize: 15, textAlign: 'center', marginTop: spacing.xs },
   preview: {
     alignSelf: 'center',

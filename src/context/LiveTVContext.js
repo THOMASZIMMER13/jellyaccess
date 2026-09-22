@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -118,20 +118,23 @@ export function LiveTVProvider({ children }) {
       .finally(() => setReady(true));
   }, []);
 
-  const active = playlists.find((p) => p.id === activeId) || playlists[0] || null;
-  const channels = active?.channels || [];
+  const active = useMemo(
+    () => playlists.find((p) => p.id === activeId) || playlists[0] || null,
+    [playlists, activeId]
+  );
+  const channels = useMemo(() => active?.channels || [], [active]);
 
-  function persist(nextPlaylists, nextActive) {
+  const persist = useCallback((nextPlaylists, nextActive) => {
     setPlaylists(nextPlaylists);
     setActiveId(nextActive);
     AsyncStorage.setItem(KEY, JSON.stringify({ playlists: nextPlaylists, activeId: nextActive }));
-  }
+  }, []);
 
   // Importe un M3U → AJOUTE une nouvelle playlist et la rend active.
   // Mise à jour FONCTIONNELLE obligatoire : l'import depuis le partage iOS
   // (App.js FileOpenHandler, effet à dépendances figées) capture un état figé ;
   // sans ça, la nouvelle playlist écraserait les précédentes au lieu de s'ajouter.
-  function importText(text, name) {
+  const importText = useCallback((text, name) => {
     const chans = parseM3U(text);
     if (!chans.length) throw new Error('Aucune chaîne trouvée dans ce fichier M3U.');
     const id = newId();
@@ -143,45 +146,57 @@ export function LiveTVProvider({ children }) {
     });
     setActiveId(id);
     return chans.length;
-  }
+  }, []);
 
-  async function importFromUri(uri, name) {
-    const text = await FileSystem.readAsStringAsync(uri);
-    return importText(text, name || 'Fichier M3U');
-  }
+  const importFromUri = useCallback(
+    async (uri, name) => {
+      const text = await FileSystem.readAsStringAsync(uri);
+      return importText(text, name || 'Fichier M3U');
+    },
+    [importText]
+  );
 
-  function switchPlaylist(id) {
-    if (playlists.some((p) => p.id === id)) {
-      setActiveId(id);
-      AsyncStorage.setItem(KEY, JSON.stringify({ playlists, activeId: id }));
-    }
-  }
+  const switchPlaylist = useCallback(
+    (id) => {
+      if (playlists.some((p) => p.id === id)) {
+        setActiveId(id);
+        AsyncStorage.setItem(KEY, JSON.stringify({ playlists, activeId: id }));
+      }
+    },
+    [playlists]
+  );
 
-  function removePlaylist(id) {
-    const rest = playlists.filter((p) => p.id !== id);
-    const nextActive = id === activeId ? rest[0]?.id || null : activeId;
-    persist(rest, nextActive);
-  }
+  const removePlaylist = useCallback(
+    (id) => {
+      const rest = playlists.filter((p) => p.id !== id);
+      const nextActive = id === activeId ? rest[0]?.id || null : activeId;
+      persist(rest, nextActive);
+    },
+    [playlists, activeId, persist]
+  );
 
   // Importe un guide XMLTV, filtré sur les chaînes de TOUTES les playlists.
-  async function importEpg(url) {
-    const resp = await fetch(url.trim());
-    const xml = await resp.text();
-    const keepIds = new Set(
-      playlists.flatMap((p) => p.channels.map((c) => c.tvgId)).filter(Boolean)
-    );
-    const map = parseXMLTV(xml, keepIds);
-    const count = Object.keys(map).length;
-    if (!count) throw new Error('Aucun programme correspondant à tes chaînes dans ce guide.');
-    const src = { count, updatedAt: Date.now() };
-    setEpg(map);
-    setEpgSource(src);
-    AsyncStorage.setItem(EPG_KEY, JSON.stringify({ epg: map, source: src }));
-    return count;
-  }
+  const importEpg = useCallback(
+    async (url) => {
+      const resp = await fetch(url.trim());
+      const xml = await resp.text();
+      const keepIds = new Set(
+        playlists.flatMap((p) => p.channels.map((c) => c.tvgId)).filter(Boolean)
+      );
+      const map = parseXMLTV(xml, keepIds);
+      const count = Object.keys(map).length;
+      if (!count) throw new Error('Aucun programme correspondant à tes chaînes dans ce guide.');
+      const src = { count, updatedAt: Date.now() };
+      setEpg(map);
+      setEpgSource(src);
+      AsyncStorage.setItem(EPG_KEY, JSON.stringify({ epg: map, source: src }));
+      return count;
+    },
+    [playlists]
+  );
 
   // Programme en cours (et suivant), d'après le tvg-id d'une chaîne.
-  function programsFor(tvgId) {
+  const programsFor = useCallback((tvgId) => {
     const list = tvgId && epg[tvgId];
     if (!list || !list.length) return { now: null, next: null };
     const t = Date.now();
@@ -200,22 +215,25 @@ export function LiveTVProvider({ children }) {
       }
     }
     return { now, next };
-  }
+  }, [epg]);
 
   // Prochains programmes d'une chaîne (pour « Programmer un enregistrement »).
-  function upcomingFor(tvgId, limit = 6) {
-    const list = tvgId && epg[tvgId];
-    if (!list) return [];
-    const t = Date.now();
-    return list.filter((p) => (p.stop || p.start) > t).slice(0, limit);
-  }
+  const upcomingFor = useCallback(
+    (tvgId, limit = 6) => {
+      const list = tvgId && epg[tvgId];
+      if (!list) return [];
+      const t = Date.now();
+      return list.filter((p) => (p.stop || p.start) > t).slice(0, limit);
+    },
+    [epg]
+  );
 
-  function clear() {
+  const clear = useCallback(() => {
     persist([], null);
     setEpg({});
     setEpgSource(null);
     AsyncStorage.removeItem(EPG_KEY);
-  }
+  }, [persist]);
 
   // Groupes de la playlist active (triés).
   const groups = useMemo(() => {
@@ -223,29 +241,44 @@ export function LiveTVProvider({ children }) {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [channels]);
 
-  return (
-    <LiveTVContext.Provider
-      value={{
-        playlists,
-        activeId,
-        active,
-        channels,
-        groups,
-        epgSource,
-        ready,
-        importText,
-        importFromUri,
-        switchPlaylist,
-        removePlaylist,
-        importEpg,
-        programsFor,
-        upcomingFor,
-        clear,
-      }}
-    >
-      {children}
-    </LiveTVContext.Provider>
+  const value = useMemo(
+    () => ({
+      playlists,
+      activeId,
+      active,
+      channels,
+      groups,
+      epgSource,
+      ready,
+      importText,
+      importFromUri,
+      switchPlaylist,
+      removePlaylist,
+      importEpg,
+      programsFor,
+      upcomingFor,
+      clear,
+    }),
+    [
+      playlists,
+      activeId,
+      active,
+      channels,
+      groups,
+      epgSource,
+      ready,
+      importText,
+      importFromUri,
+      switchPlaylist,
+      removePlaylist,
+      importEpg,
+      programsFor,
+      upcomingFor,
+      clear,
+    ]
   );
+
+  return <LiveTVContext.Provider value={value}>{children}</LiveTVContext.Provider>;
 }
 
 export const useLiveTV = () => useContext(LiveTVContext);

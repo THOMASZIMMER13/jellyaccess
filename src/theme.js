@@ -50,11 +50,36 @@ export const colors = isLight ? light : dark;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 };
 
+// Tokens du style « premium » partagés (ombres, fond verre, ripple Android,
+// zone tactile élargie) — utilisés par les boutons du lecteur et, à terme, tout
+// le reste de l'UI, pour un rendu cohérent.
+export const ui = {
+  glass: 'rgba(18,20,28,0.72)', // fond sombre semi-opaque : lisible sur tout fond
+  glassBorder: 'rgba(255,255,255,0.18)',
+  shadow: {
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.45,
+    shadowRadius: 5,
+  },
+  // Zone tactile élargie : garantit ≥ 48 dp même sur un bouton visuellement petit.
+  hitSlop: { top: 10, bottom: 10, left: 10, right: 10 },
+  ripple: { color: 'rgba(255,255,255,0.22)', borderless: true, radius: 44 },
+  rippleDark: { color: 'rgba(0,0,0,0.20)', borderless: true, radius: 44 },
+  pressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
+};
+
 // TalkBack (Android) n'a pas de « rotor » : ses actions personnalisées sont
 // accessibles via le « menu des actions ». On adapte le vocabulaire des
 // annonces à la plateforme pour ne pas envoyer l'utilisateur chercher un geste
 // qui n'existe pas chez lui.
 export const actionsMenu = Platform.OS === 'ios' ? 'le rotor' : 'le menu des actions';
+
+// Comment atteindre les actions d'une carte selon la plateforme. Sur Android les
+// actions d'accessibilité personnalisées sont cassées (bug RN #47268) : on passe
+// par un APPUI LONG qui ouvre un menu. Sur iOS, le rotor VoiceOver fonctionne.
+export const actionsHint = Platform.OS === 'ios' ? 'dans le rotor' : 'par appui long';
 
 export function formatDuration(ticks) {
   if (!ticks) return '';

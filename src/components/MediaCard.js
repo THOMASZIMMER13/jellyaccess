@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, Image, StyleSheet } from 'react-native';
-import { colors, spacing, formatDuration, actionsMenu } from '../theme';
+import { colors, spacing, formatDuration, actionsHint, ui } from '../theme';
 import { imageUrl } from '../api/jellyfin';
 import { useAuth } from '../context/AuthContext';
+import { useActionMenu } from '../context/ActionMenuContext';
 
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, label VoiceOver riche.
 /**
@@ -17,6 +18,7 @@ import { useAuth } from '../context/AuthContext';
  */
 export default function MediaCard({ item, onPress, subtitleOverride, badge, actions, hint }) {
   const { auth } = useAuth();
+  const showActionMenu = useActionMenu();
   const [imgFailed, setImgFailed] = useState(false);
   const tag = item.ImageTags?.Primary;
   const uri = auth && tag && !imgFailed ? imageUrl(auth.server, item.Id, tag) : null;
@@ -59,12 +61,14 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
     <Pressable
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       onPress={onPress}
+      onLongPress={actions?.length ? () => showActionMenu(item.Name, actions) : undefined}
+      android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}
       accessibilityHint={
         (hint || 'Toucher deux fois pour ouvrir') +
-        (actions?.length ? `. Autres actions dans ${actionsMenu}` : '')
+        (actions?.length ? `. Autres actions ${actionsHint}` : '')
       }
       accessibilityState={{ selected: favorite }}
       accessibilityActions={actions?.map((a) => ({ name: a.name, label: a.name }))}
@@ -112,10 +116,12 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     backgroundColor: colors.surface,
-    borderRadius: 12,
+    borderRadius: 16,
     padding: spacing.sm,
     marginBottom: spacing.sm,
     alignItems: 'center',
+    overflow: 'hidden',
+    ...ui.shadow,
   },
   pressed: { backgroundColor: colors.surfaceAlt },
   thumbWrap: { width: 64, height: 90 },

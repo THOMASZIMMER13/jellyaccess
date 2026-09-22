@@ -7,9 +7,8 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
-  Platform,
 } from 'react-native';
-import { VideoView, useVideoPlayer, VideoAirPlayButton } from 'expo-video';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -19,20 +18,11 @@ import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import { useSettings } from '../context/SettingsContext';
 import * as api from '../api/jellyfin';
-import SeekBar from '../components/SeekBar';
-import { colors, spacing } from '../theme';
-
-const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
-
-function formatTime(sec) {
-  if (!sec || sec < 0) return '0:00';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, '0');
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
-  return `${m}:${ss}`;
-}
+import PlayerControls from '../components/player/PlayerControls';
+import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
+import { shortTime as formatTime, configureBackgroundPlayback } from '../utils/mediaUtils';
+import { tapFeedback } from '../utils/haptics';
+import { colors, spacing, ui } from '../theme';
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
@@ -40,15 +30,17 @@ export default function PlayerScreen({ route, navigation }) {
   const { settings, update } = useSettings();
   useKeepAwake();
 
-  // Lecture immersive : paysage forcé (même si le verrou de rotation iOS est
-  // actif) et masquage de la barre d'onglets. Tout est restauré en quittant.
+  // Lecture immersive : paysage forcé LE TEMPS DE LA LECTURE uniquement, et
+  // masquage de la barre d'onglets. En quittant, on RELÂCHE l'orientation
+  // (unlockAsync) : l'app suit de nouveau le réglage de rotation du téléphone,
+  // sans lui imposer le portrait ni toucher à aucun réglage système.
   useFocusEffect(
     useCallback(() => {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
       const tabNav = navigation.getParent();
       tabNav?.setOptions({ tabBarStyle: { display: 'none' } });
       return () => {
-        ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+        ScreenOrientation.unlockAsync().catch(() => {});
         tabNav?.setOptions({
           tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
         });
@@ -150,8 +142,6 @@ export default function PlayerScreen({ route, navigation }) {
   // La configuration DOIT être appliquée ici et non dans le callback de
   // useVideoPlayer : au premier rendu `source` est null, et ce callback ne
   // rejoue pas quand la source arrive — les réglages étaient donc perdus.
-  // C'est showNowPlayingNotification qui enregistre l'app comme « En cours de
-  // lecture » : sans lui, ni écran verrouillé ni magic tap VoiceOver.
   const configuredRef = useRef(false);
   // Intention de lecture : vraie au chargement d'un média, remise à faux
   // seulement quand l'utilisateur met volontairement en pause. Sert de filet
@@ -160,12 +150,11 @@ export default function PlayerScreen({ route, navigation }) {
   useEffect(() => {
     if (!player || !source || configuredRef.current) return;
     configuredRef.current = true;
+    // Arrière-plan + AirPlay + contrôles système / magic tap (commun aux 3 lecteurs).
+    configureBackgroundPlayback(player);
     try {
-      player.staysActiveInBackground = true; // audio continue écran verrouillé
-      player.allowsExternalPlayback = true; // AirPlay
-      player.showNowPlayingNotification = true; // contrôles + magic tap
       player.playbackRate = settings.playbackSpeed;
-      player.timeUpdateEventInterval = 5;
+      player.timeUpdateEventInterval = 1;
       if (startSeconds > 0) player.currentTime = startSeconds;
       player.play();
     } catch (e) {}
@@ -359,6 +348,9 @@ export default function PlayerScreen({ route, navigation }) {
     AccessibilityInfo.announceForAccessibility('Commandes masquées');
   }
 
+  // Saut RELATIF depuis la position réelle du lecteur (fiable même si l'événement
+  // de position remonte lentement) : utilisé par les boutons ET par le balayage
+  // de la barre de progression.
   function skip(seconds) {
     const target = Math.max(0, (player.currentTime || 0) + seconds);
     player.currentTime = target;
@@ -484,8 +476,13 @@ export default function PlayerScreen({ route, navigation }) {
           <ScrollView style={styles.overlayScroll} contentContainerStyle={styles.content}>
             <View style={styles.topRow}>
               <Pressable
-                style={styles.backBtn}
-                onPress={() => navigation.goBack()}
+                style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                onPress={() => {
+                  tapFeedback();
+                  navigation.goBack();
+                }}
+                android_ripple={ui.ripple}
+                hitSlop={ui.hitSlop}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel="Retour à l'application"
@@ -493,8 +490,13 @@ export default function PlayerScreen({ route, navigation }) {
                 <Text style={styles.backBtnText} accessible={false}>‹ Retour</Text>
               </Pressable>
               <Pressable
-                style={styles.backBtn}
-                onPress={hideControls}
+                style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                onPress={() => {
+                  tapFeedback();
+                  hideControls();
+                }}
+                android_ripple={ui.ripple}
+                hitSlop={ui.hitSlop}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel="Masquer les commandes"
@@ -508,282 +510,49 @@ export default function PlayerScreen({ route, navigation }) {
             </Text>
             {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
 
-      {/* Bouton AirPlay : iOS uniquement (Android n'a pas AirPlay). */}
-      {Platform.OS === 'ios' ? (
-        <View
-          style={styles.airplayRow}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel="AirPlay, diffuser vers un autre appareil"
-        >
-          <Text style={styles.airplayLabel}>Diffuser (AirPlay)</Text>
-          <VideoAirPlayButton
-            player={player}
-            tint={colors.text}
-            activeTint={colors.accent}
-            style={styles.airplayBtn}
-          />
-        </View>
-      ) : null}
-
-      <SeekBar
-        position={pos}
-        duration={duration}
-        onSeek={seekTo}
-        step={settings.skipForwardSeconds}
-        trickplay={trickplay}
-      />
-
-      {activeSegment ? (
-        <Pressable
-          style={styles.skipSegmentBtn}
-          onPress={skipSegment}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={SEGMENT_LABELS[activeSegment.Type] || 'Passer ce segment'}
-        >
-          <Text style={styles.skipSegmentText} accessible={false}>
-            {SEGMENT_LABELS[activeSegment.Type] || 'Passer ce segment'}
-          </Text>
-        </Pressable>
-      ) : null}
-
-      <View style={styles.controls}>
-        <Pressable
-          style={styles.ctrl}
-          onPress={() => skip(-settings.skipBackwardSeconds)}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={`Reculer de ${settings.skipBackwardSeconds} secondes`}
-        >
-          <Text style={styles.ctrlText} accessible={false}>⏪ {settings.skipBackwardSeconds}s</Text>
-        </Pressable>
-
-        <Pressable
-          style={[styles.ctrl, styles.ctrlMain]}
-          onPress={togglePlay}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={isPlaying ? 'Pause' : 'Lecture'}
-        >
-          <Text style={styles.ctrlMainText} accessible={false}>{isPlaying ? 'Pause' : 'Lire'}</Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.ctrl}
-          onPress={() => skip(settings.skipForwardSeconds)}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={`Avancer de ${settings.skipForwardSeconds} secondes`}
-        >
-          <Text style={styles.ctrlText} accessible={false}>{settings.skipForwardSeconds}s ⏩</Text>
-        </Pressable>
-      </View>
-
-      {nextEpisode ? (
-        <Pressable
-          style={styles.secondaryBtn}
-          onPress={() => navigation.replace('Player', { itemId: nextEpisode.Id })}
-          accessible={true}
-          accessibilityRole="button"
-          accessibilityLabel={`Épisode suivant : ${nextEpisode.Name}`}
-        >
-          <Text style={styles.secondaryBtnText} accessible={false}>⏭  Épisode suivant</Text>
-        </Pressable>
-      ) : null}
-
-      {/* Chapitres : boutons précédent/suivant s'il y en a. */}
-      {chapters.length > 1 ? (
-        <View style={styles.controls}>
-          <Pressable
-            style={styles.secondaryBtn}
-            onPress={() => chapterStep(-1)}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Chapitre précédent"
-          >
-            <Text style={styles.secondaryBtnText} accessible={false}>Chapitre précédent</Text>
-          </Pressable>
-          <Pressable
-            style={styles.secondaryBtn}
-            onPress={() => chapterStep(1)}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Chapitre suivant"
-          >
-            <Text style={styles.secondaryBtnText} accessible={false}>Chapitre suivant</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* Panneau d'options : un seul déplié à la fois. */}
-      <OptionButton
-        label={`Vitesse : ${settings.playbackSpeed}×`}
-        a11y={`Vitesse de lecture, actuellement ${settings.playbackSpeed} fois`}
-        open={panel === 'speed'}
-        onToggle={() => setPanel((p) => (p === 'speed' ? null : 'speed'))}
-      />
-      {panel === 'speed' ? (
-        <View style={styles.speedRow}>
-          {SPEEDS.map((r) => (
-            <Chip
-              key={r}
-              label={`${r}×`}
-              a11y={`Vitesse ${r} fois`}
-              selected={settings.playbackSpeed === r}
-              onPress={() => {
-                setSpeed(r);
-                setPanel(null);
-              }}
+            <PlayerControls
+              player={player}
+              position={pos}
+              duration={duration}
+              trickplay={trickplay}
+              seekStep={settings.skipForwardSeconds}
+              onSeek={seekTo}
+              onAdjust={skip}
+              isPlaying={isPlaying}
+              onTogglePlay={togglePlay}
+              skipBackwardSeconds={settings.skipBackwardSeconds}
+              skipForwardSeconds={settings.skipForwardSeconds}
+              onSkip={skip}
+              activeSegment={activeSegment}
+              segmentLabel={(activeSegment && SEGMENT_LABELS[activeSegment.Type]) || 'Passer ce segment'}
+              onSkipSegment={skipSegment}
+              nextEpisode={nextEpisode}
+              onNextEpisode={() => navigation.replace('Player', { itemId: nextEpisode.Id })}
+              hasChapters={chapters.length > 1}
+              onChapterPrev={() => chapterStep(-1)}
+              onChapterNext={() => chapterStep(1)}
             />
-          ))}
-        </View>
-      ) : null}
 
-      {audioTracks.length > 1 ? (
-        <>
-          <OptionButton
-            label="Piste audio"
-            a11y="Choisir la piste audio"
-            open={panel === 'audio'}
-            onToggle={() => setPanel((p) => (p === 'audio' ? null : 'audio'))}
-          />
-          {panel === 'audio' ? (
-            <View style={styles.speedRow}>
-              {audioTracks.map((t) => (
-                <Chip
-                  key={t.id}
-                  label={t.label || t.language || 'Piste'}
-                  a11y={`Piste audio ${t.label || t.language}`}
-                  selected={currentAudioId === t.id}
-                  onPress={() => pickAudio(t)}
-                />
-              ))}
-            </View>
-          ) : null}
-        </>
-      ) : null}
-
-      {subtitleTracks.length > 0 ? (
-        <>
-          <OptionButton
-            label="Sous-titres"
-            a11y="Choisir les sous-titres"
-            open={panel === 'subs'}
-            onToggle={() => setPanel((p) => (p === 'subs' ? null : 'subs'))}
-          />
-          {panel === 'subs' ? (
-            <View style={styles.speedRow}>
-              <Chip
-                label="Aucun"
-                a11y="Désactiver les sous-titres"
-                selected={currentSubId == null}
-                onPress={() => pickSubtitle(null)}
-              />
-              {subtitleTracks.map((t) => (
-                <Chip
-                  key={t.id}
-                  label={t.label || t.language || 'Sous-titre'}
-                  a11y={`Sous-titres ${t.label || t.language}`}
-                  selected={currentSubId === t.id}
-                  onPress={() => pickSubtitle(t)}
-                />
-              ))}
-            </View>
-          ) : null}
-        </>
-      ) : null}
-
-      {chapters.length > 1 ? (
-        <>
-          <OptionButton
-            label="Aller à un chapitre"
-            a11y={`Aller à un chapitre, ${chapters.length} chapitres`}
-            open={panel === 'chapters'}
-            onToggle={() => setPanel((p) => (p === 'chapters' ? null : 'chapters'))}
-          />
-          {panel === 'chapters'
-            ? chapters.map((ch, idx) => (
-                <Pressable
-                  key={idx}
-                  style={styles.chapterRow}
-                  onPress={() => jumpToChapter(ch)}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${ch.Name || `Chapitre ${idx + 1}`}, à ${formatTime(
-                    (ch.StartPositionTicks || 0) / api.TICKS_PER_SECOND
-                  )}`}
-                >
-                  <Text style={styles.chapterText} accessible={false}>
-                    {ch.Name || `Chapitre ${idx + 1}`} — {formatTime(
-                      (ch.StartPositionTicks || 0) / api.TICKS_PER_SECOND
-                    )}
-                  </Text>
-                </Pressable>
-              ))
-            : null}
-        </>
-      ) : null}
-
-      <OptionButton
-        label="Minuteur de sommeil"
-        a11y={sleepMinutes > 0 ? `Minuteur, ${sleepMinutes} minutes` : 'Minuteur de sommeil, désactivé'}
-        open={panel === 'sleep'}
-        onToggle={() => setPanel((p) => (p === 'sleep' ? null : 'sleep'))}
-      />
-      {panel === 'sleep' ? (
-        <View style={styles.speedRow}>
-          {[0, 15, 30, 45, 60].map((m) => (
-            <Chip
-              key={m}
-              label={m === 0 ? 'Off' : `${m}min`}
-              a11y={m === 0 ? 'Minuteur désactivé' : `Minuteur ${m} minutes`}
-              selected={sleepMinutes === m}
-              onPress={() => startSleepTimer(m)}
+            <PlayerOptionsPanel
+              panel={panel}
+              setPanel={setPanel}
+              playbackSpeed={settings.playbackSpeed}
+              onSetSpeed={setSpeed}
+              audioTracks={audioTracks}
+              currentAudioId={currentAudioId}
+              onPickAudio={pickAudio}
+              subtitleTracks={subtitleTracks}
+              currentSubId={currentSubId}
+              onPickSubtitle={pickSubtitle}
+              chapters={chapters}
+              onJumpToChapter={jumpToChapter}
+              sleepMinutes={sleepMinutes}
+              onStartSleep={startSleepTimer}
             />
-          ))}
-        </View>
-      ) : null}
           </ScrollView>
         </View>
       ) : null}
     </View>
-  );
-}
-
-// Bouton d'ouverture d'une section d'options.
-function OptionButton({ label, a11y, open, onToggle }) {
-  return (
-    <Pressable
-      style={styles.secondaryBtn}
-      onPress={onToggle}
-      accessible={true}
-      accessibilityRole="button"
-      accessibilityLabel={a11y}
-      accessibilityState={{ expanded: open }}
-    >
-      <Text style={styles.secondaryBtnText} accessible={false}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-// Puce sélectionnable (vitesse, piste, minuteur…).
-function Chip({ label, a11y, selected, onPress }) {
-  return (
-    <Pressable
-      style={[styles.speedChip, selected && styles.speedChipActive]}
-      onPress={onPress}
-      accessible={true}
-      accessibilityRole="button"
-      accessibilityLabel={a11y}
-      accessibilityState={{ selected }}
-    >
-      <Text style={styles.speedChipText} accessible={false}>
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -806,85 +575,18 @@ const styles = StyleSheet.create({
   overlayScroll: { flex: 1 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
   backBtn: {
-    backgroundColor: colors.surface,
-    borderRadius: 10,
+    backgroundColor: ui.glass,
+    borderRadius: 22,
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
     minHeight: 48,
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: ui.glassBorder,
+    overflow: 'hidden',
+    ...ui.shadow,
   },
   backBtnText: { color: colors.text, fontSize: 16, fontWeight: '700' },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
   sub: { color: colors.textDim, fontSize: 15, marginTop: 2 },
-  controls: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.md, gap: spacing.md },
-  ctrl: {
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
-    minHeight: 56,
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  ctrlText: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  ctrlMain: { backgroundColor: colors.accent, borderColor: colors.accent, minWidth: 80, alignItems: 'center' },
-  ctrlMainText: { color: colors.bg, fontSize: 20, fontWeight: '800' },
-  skipSegmentBtn: {
-    backgroundColor: colors.accent,
-    borderRadius: 10,
-    padding: spacing.md,
-    alignItems: 'center',
-    marginTop: spacing.md,
-    minHeight: 52,
-    justifyContent: 'center',
-  },
-  skipSegmentText: { color: colors.bg, fontSize: 17, fontWeight: '700' },
-  secondaryBtn: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: 10,
-    padding: spacing.md,
-    alignItems: 'center',
-    marginTop: spacing.md,
-    minHeight: 48,
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  secondaryBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
-  speedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
-  speedChip: {
-    backgroundColor: colors.surface,
-    borderRadius: 20,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    minHeight: 48,
-    justifyContent: 'center',
-  },
-  speedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  speedChipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  chapterRow: {
-    backgroundColor: colors.surface,
-    borderRadius: 8,
-    padding: spacing.md,
-    marginTop: spacing.xs,
-    borderWidth: 1,
-    borderColor: colors.border,
-    minHeight: 48,
-    justifyContent: 'center',
-  },
-  chapterText: { color: colors.text, fontSize: 15 },
-  airplayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  airplayLabel: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  airplayBtn: { width: 44, height: 44 },
 });

@@ -5,7 +5,7 @@
  * ligne, puis synchronisés avec le serveur Jellyfin (DisplayPreferences) afin de
  * suivre l'utilisateur sur tous ses appareils. La synchronisation est optionnelle.
  */
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import * as api from '../api/jellyfin';
@@ -47,10 +47,10 @@ export function SettingsProvider({ children }) {
   const pushTimer = useRef(null);
 
   // Écrit les réglages en local SANS le jeton (qui va dans SecureStore).
-  function persistLocal(obj) {
+  const persistLocal = useCallback((obj) => {
     const { recorderToken, ...rest } = obj;
     AsyncStorage.setItem(KEY, JSON.stringify(rest)).catch(() => {});
-  }
+  }, []);
 
   // Étape 1 : chargement local immédiat, rapide et hors ligne. Le jeton vient du
   // trousseau chiffré ; s'il n'y est pas encore mais qu'un ancien blob en clair
@@ -78,7 +78,7 @@ export function SettingsProvider({ children }) {
       setSettings((prev) => ({ ...prev, ...base, recorderToken: token }));
       loadedRef.current = true;
     })();
-  }, []);
+  }, [persistLocal]);
 
   // Étape 2 : quand un compte est actif, on récupère les réglages du serveur.
   // S'ils existent, ils font foi — c'est le principe même de la synchronisation.
@@ -104,28 +104,31 @@ export function SettingsProvider({ children }) {
     };
   }, [auth?.userId]);
 
-  function update(patch) {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      persistLocal(next); // blob local sans le jeton
-      // Le jeton, s'il change, va dans le trousseau chiffré uniquement.
-      if ('recorderToken' in patch) {
-        SecureStore.setItemAsync(RECORDER_TOKEN_KEY, patch.recorderToken || '').catch(() => {});
-      }
-      // Pousse vers le serveur, avec un léger délai pour regrouper les changements.
-      if (auth && next.syncSettings !== false) {
-        clearTimeout(pushTimer.current);
-        pushTimer.current = setTimeout(() => {
-          api.saveSyncedSettings(auth.server, auth.token, auth.userId, next).catch(() => {});
-        }, 800);
-      }
-      return next;
-    });
-  }
-
-  return (
-    <SettingsContext.Provider value={{ settings, update }}>{children}</SettingsContext.Provider>
+  const update = useCallback(
+    (patch) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        persistLocal(next); // blob local sans le jeton
+        // Le jeton, s'il change, va dans le trousseau chiffré uniquement.
+        if ('recorderToken' in patch) {
+          SecureStore.setItemAsync(RECORDER_TOKEN_KEY, patch.recorderToken || '').catch(() => {});
+        }
+        // Pousse vers le serveur, avec un léger délai pour regrouper les changements.
+        if (auth && next.syncSettings !== false) {
+          clearTimeout(pushTimer.current);
+          pushTimer.current = setTimeout(() => {
+            api.saveSyncedSettings(auth.server, auth.token, auth.userId, next).catch(() => {});
+          }, 800);
+        }
+        return next;
+      });
+    },
+    [auth, persistLocal]
   );
+
+  const value = useMemo(() => ({ settings, update }), [settings, update]);
+
+  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 
 export const useSettings = () => useContext(SettingsContext);

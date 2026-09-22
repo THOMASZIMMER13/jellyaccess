@@ -9,7 +9,8 @@ import {
   AccessibilityInfo,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
-import { colors, spacing } from '../theme';
+import { tapFeedback } from '../utils/haptics';
+import { colors, spacing, ui } from '../theme';
 
 export default function LoginScreen() {
   const { login, sessionExpired, addingAccount, cancelAddAccount } = useAuth();
@@ -105,9 +106,14 @@ export default function LoginScreen() {
       ) : null}
 
       <Pressable
-        style={[styles.button, busy && styles.buttonDisabled]}
-        onPress={onSubmit}
+        style={({ pressed }) => [styles.button, busy && styles.buttonDisabled, pressed && ui.pressed]}
+        onPress={() => {
+          tapFeedback();
+          onSubmit();
+        }}
         disabled={busy}
+        android_ripple={ui.rippleDark}
+        hitSlop={ui.hitSlop}
         accessible={true}
         accessibilityRole="button"
         accessibilityLabel="Se connecter"

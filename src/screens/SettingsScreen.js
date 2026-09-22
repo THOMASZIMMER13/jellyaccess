@@ -3,8 +3,9 @@ import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
-import { colors, spacing, isLight } from '../theme';
+import { colors, spacing, isLight, ui } from '../theme';
 
 // Catégorie dépliable : son contenu ne s'affiche que si on la touche.
 function Section({ title, k, open, onToggle, children }) {
@@ -12,8 +13,13 @@ function Section({ title, k, open, onToggle, children }) {
   return (
     <View style={styles.section}>
       <Pressable
-        style={[styles.sectionHeader, expanded && styles.sectionHeaderOpen]}
-        onPress={() => onToggle(k)}
+        style={({ pressed }) => [styles.sectionHeader, expanded && styles.sectionHeaderOpen, pressed && ui.pressed]}
+        onPress={() => {
+          selectionFeedback();
+          onToggle(k);
+        }}
+        android_ripple={ui.ripple}
+        hitSlop={ui.hitSlop}
         accessible={true}
         accessibilityRole="button"
         accessibilityLabel={title}
@@ -44,7 +50,10 @@ function Toggle({ label, hint, value, onValueChange, a11y }) {
     <Row label={label} hint={hint}>
       <Switch
         value={value}
-        onValueChange={onValueChange}
+        onValueChange={(v) => {
+          selectionFeedback();
+          onValueChange(v);
+        }}
         accessibilityLabel={a11y || label}
         trackColor={{ true: colors.accent, false: colors.border }}
       />
@@ -60,8 +69,13 @@ function Chips({ options, selected, onSelect, labelFor, a11yFor }) {
         return (
           <Pressable
             key={String(o.value)}
-            style={[styles.chip, active && styles.chipActive]}
-            onPress={() => onSelect(o.value)}
+            style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && ui.pressed]}
+            onPress={() => {
+              selectionFeedback();
+              onSelect(o.value);
+            }}
+            android_ripple={ui.ripple}
+            hitSlop={ui.hitSlop}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={a11yFor(o)}
@@ -148,8 +162,13 @@ export default function SettingsScreen() {
           );
         })}
         <Pressable
-          style={styles.addAcc}
-          onPress={beginAddAccount}
+          style={({ pressed }) => [styles.addAcc, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            beginAddAccount();
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Ajouter un compte"
@@ -166,8 +185,13 @@ export default function SettingsScreen() {
         />
 
         <Pressable
-          style={styles.logout}
-          onPress={logout}
+          style={({ pressed }) => [styles.logout, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            logout();
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Se déconnecter"
@@ -281,8 +305,13 @@ export default function SettingsScreen() {
           placeholderTextColor={colors.textDim}
         />
         <Pressable
-          style={styles.testBtn}
-          onPress={testRecorder}
+          style={({ pressed }) => [styles.testBtn, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            testRecorder();
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Tester la connexion au service d'enregistrement"

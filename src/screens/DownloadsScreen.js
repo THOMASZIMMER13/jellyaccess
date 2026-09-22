@@ -1,15 +1,47 @@
 import React from 'react';
-import { View, Text, FlatList, Pressable, StyleSheet, Alert } from 'react-native';
+import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-native';
 import { useDownloads } from '../context/DownloadContext';
 import MediaCard from '../components/MediaCard';
-import { colors, spacing, formatBytes } from '../theme';
+import { colors, spacing, formatBytes, ui } from '../theme';
+
+// Extrait le numéro d'une saison (« Season 1 », « Saison 12 ») pour l'ordonner.
+function seasonNum(name) {
+  const m = String(name || '').match(/(\d+)/);
+  return m ? parseInt(m[1], 10) : 999;
+}
 
 export default function DownloadsScreen({ navigation }) {
   const { downloads, active, paused, pauseDownload, resumeDownload, cancelDownload, removeDownload, totalBytes } =
     useDownloads();
-  const list = Object.values(downloads).filter((d) => d.status === 'done');
+  const done = Object.values(downloads).filter((d) => d.status === 'done');
   const activeIds = Object.keys(active || {});
   const pausedList = Object.values(paused || {});
+
+  // Regroupe comme dans la bibliothèque : films à part, épisodes par
+  // Série › Saison, triés par numéro d'épisode.
+  const movies = done.filter((d) => d.item.Type !== 'Episode');
+  const groups = {};
+  done
+    .filter((d) => d.item.Type === 'Episode')
+    .forEach((d) => {
+      const series = d.item.SeriesName || 'Série';
+      const season = d.item.SeasonName || 'Saison';
+      const key = `${series}||${season}`;
+      if (!groups[key]) groups[key] = { series, season, sNum: seasonNum(season), items: [] };
+      groups[key].items.push(d);
+    });
+
+  const sections = [];
+  if (movies.length) {
+    movies.sort((a, b) => (a.item.Name || '').localeCompare(b.item.Name || ''));
+    sections.push({ title: 'Films', kind: 'movies', data: movies });
+  }
+  Object.values(groups)
+    .sort((a, b) => a.series.localeCompare(b.series) || a.sNum - b.sNum)
+    .forEach((g) => {
+      g.items.sort((a, b) => (a.item.IndexNumber || 0) - (b.item.IndexNumber || 0));
+      sections.push({ title: `${g.series} · ${g.season}`, kind: 'episodes', data: g.items });
+    });
 
   function confirmRemove(entry) {
     Alert.alert('Supprimer le téléchargement', `Supprimer « ${entry.item.Name} » du stockage local ?`, [
@@ -19,18 +51,19 @@ export default function DownloadsScreen({ navigation }) {
   }
 
   return (
-    <FlatList
+    <SectionList
       style={styles.screen}
       contentContainerStyle={styles.content}
-      data={list}
+      sections={sections}
       keyExtractor={(d) => d.item.Id}
+      stickySectionHeadersEnabled={false}
       ListHeaderComponent={
         <View>
           <Text
             style={styles.storage}
-            accessibilityLabel={`Stockage utilisé : ${formatBytes(totalBytes)}, ${list.length} éléments`}
+            accessibilityLabel={`Stockage utilisé : ${formatBytes(totalBytes)}, ${done.length} éléments`}
           >
-            {formatBytes(totalBytes)} · {list.length} élément{list.length > 1 ? 's' : ''}
+            {formatBytes(totalBytes)} · {done.length} élément{done.length > 1 ? 's' : ''}
           </Text>
           {activeIds.length > 0 ? (
             <View style={styles.activeBox} accessibilityLiveRegion="polite">
@@ -43,7 +76,9 @@ export default function DownloadsScreen({ navigation }) {
                 return (
                   <View key={id} style={styles.rowBtns}>
                     <Pressable
-                      style={styles.smallBtn}
+                      style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                      android_ripple={ui.ripple}
+                      hitSlop={ui.hitSlop}
                       onPress={() => pauseDownload(id)}
                       accessible={true}
                       accessibilityRole="button"
@@ -54,7 +89,9 @@ export default function DownloadsScreen({ navigation }) {
                       </Text>
                     </Pressable>
                     <Pressable
-                      style={styles.smallBtn}
+                      style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                      android_ripple={ui.ripple}
+                      hitSlop={ui.hitSlop}
                       onPress={() => cancelDownload(id)}
                       accessible={true}
                       accessibilityRole="button"
@@ -80,7 +117,9 @@ export default function DownloadsScreen({ navigation }) {
                     {p.item.Name}
                   </Text>
                   <Pressable
-                    style={styles.smallBtn}
+                    style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                    android_ripple={ui.ripple}
+                    hitSlop={ui.hitSlop}
                     onPress={() => resumeDownload(p.item.Id)}
                     accessible={true}
                     accessibilityRole="button"
@@ -91,7 +130,9 @@ export default function DownloadsScreen({ navigation }) {
                     </Text>
                   </Pressable>
                   <Pressable
-                    style={styles.smallBtn}
+                    style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                    android_ripple={ui.ripple}
+                    hitSlop={ui.hitSlop}
                     onPress={() => cancelDownload(p.item.Id)}
                     accessible={true}
                     accessibilityRole="button"
@@ -107,21 +148,26 @@ export default function DownloadsScreen({ navigation }) {
           ) : null}
         </View>
       }
+      renderSectionHeader={({ section }) =>
+        section.data.length ? (
+          <Text style={styles.sectionHeader} accessibilityRole="header">
+            {section.title}
+          </Text>
+        ) : null
+      }
       ListEmptyComponent={
         <Text style={styles.empty}>Aucun téléchargement. Ouvre un film ou une série pour télécharger.</Text>
       }
-      renderItem={({ item: entry }) => (
+      renderItem={({ item: entry, section }) => (
         <MediaCard
           item={entry.item}
           subtitleOverride={
-            entry.item.Type === 'Episode' && entry.item.SeriesName
-              ? `${entry.item.SeriesName} · ${formatBytes(entry.sizeBytes)}`
+            section.kind === 'episodes'
+              ? `Épisode ${entry.item.IndexNumber ?? '?'} · ${formatBytes(entry.sizeBytes)}`
               : formatBytes(entry.sizeBytes)
           }
           onPress={() => navigation.navigate('Player', { itemId: entry.item.Id })}
-          actions={[
-            { name: 'Supprimer le téléchargement', onPress: () => confirmRemove(entry) },
-          ]}
+          actions={[{ name: 'Supprimer le téléchargement', onPress: () => confirmRemove(entry) }]}
         />
       )}
     />
@@ -133,6 +179,13 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg },
   header: { color: colors.text, fontSize: 28, fontWeight: '800' },
   storage: { color: colors.textDim, fontSize: 15, marginTop: spacing.xs, marginBottom: spacing.lg },
+  sectionHeader: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+    marginTop: spacing.lg,
+    marginBottom: spacing.sm,
+  },
   empty: { color: colors.textDim, textAlign: 'center', marginTop: spacing.xl, fontSize: 16, lineHeight: 24 },
   activeBox: {
     backgroundColor: colors.surface,

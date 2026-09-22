@@ -13,8 +13,10 @@ import {
 import { useLiveTV } from '../context/LiveTVContext';
 import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
+import { useActionMenu } from '../context/ActionMenuContext';
+import { tapFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
-import { colors, spacing, actionsMenu } from '../theme';
+import { colors, spacing, actionsHint, ui } from '../theme';
 
 const REC_DURATIONS = [30, 60, 90, 120, 180];
 
@@ -41,6 +43,7 @@ export default function LiveTVScreen({ navigation }) {
   } = useLiveTV();
   const { settings } = useSettings();
   const prompt = usePrompt();
+  const showActionMenu = useActionMenu();
   const [filter, setFilter] = useState('');
   const [group, setGroup] = useState(null); // groupe choisi (null = tous)
   const [panel, setPanel] = useState(null); // 'playlists' | 'groups' | null
@@ -276,13 +279,19 @@ export default function LiveTVScreen({ navigation }) {
         <View>
           {/* Nom de la playlist = menu (changer / importer / supprimer). */}
           <Pressable
-            style={styles.playlistBtn}
-            onPress={() => setPanel((p) => (p === 'playlists' ? null : 'playlists'))}
+            style={({ pressed }) => [styles.playlistBtn, pressed && ui.pressed]}
+            onPress={() => {
+              tapFeedback();
+              setPanel((p) => (p === 'playlists' ? null : 'playlists'));
+            }}
+            onLongPress={() => showActionMenu('Playlists', playlistActions)}
+            android_ripple={ui.ripple}
+            hitSlop={ui.hitSlop}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={`Playlist ${active?.name || ''}, ${channels.length} chaînes. ${
               playlists.length > 1 ? 'Toucher pour changer de playlist.' : ''
-            }Autres actions dans ${actionsMenu}.`}
+            }Autres actions ${actionsHint}.`}
             accessibilityState={{ expanded: panel === 'playlists' }}
             accessibilityActions={playlistActions.map((a) => ({ name: a.name, label: a.name }))}
             onAccessibilityAction={(e) => {
@@ -409,12 +418,14 @@ export default function LiveTVScreen({ navigation }) {
         const acts = channelActions(item);
         return (
           <Pressable
-            style={styles.channel}
+            style={({ pressed }) => [styles.channel, pressed && ui.pressed]}
             onPress={() => navigation.navigate('LivePlayer', { index: channels.indexOf(item) })}
+            onLongPress={() => showActionMenu(item.name, acts)}
+            android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={a11y}
-            accessibilityHint={`Toucher deux fois pour regarder. Enregistrement dans ${actionsMenu}.`}
+            accessibilityHint={`Toucher deux fois pour regarder. Enregistrement ${actionsHint}.`}
             accessibilityActions={acts.map((a) => ({ name: a.name, label: a.name }))}
             onAccessibilityAction={(e) => {
               const f = acts.find((a) => a.name === e.nativeEvent.actionName);
