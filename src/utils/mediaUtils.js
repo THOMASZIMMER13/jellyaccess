@@ -28,6 +28,12 @@ export function shortTime(sec) {
   return `${m}:${ss}`;
 }
 
+// Extrait le numéro d'une saison (« Season 1 », « Saison 12 ») pour l'ordonner.
+export function seasonNumber(name) {
+  const m = String(name || '').match(/(\d+)/);
+  return m ? parseInt(m[1], 10) : 999;
+}
+
 // Réglages communs aux 3 lecteurs : audio en arrière-plan (écran verrouillé),
 // diffusion externe (AirPlay iOS) et contrôles système / magic tap VoiceOver.
 // À appeler une fois le lecteur créé.

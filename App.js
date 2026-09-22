@@ -32,6 +32,7 @@ import LibraryItemsScreen from './src/screens/LibraryItemsScreen';
 import DetailScreen from './src/screens/DetailScreen';
 import SearchScreen from './src/screens/SearchScreen';
 import DownloadsScreen from './src/screens/DownloadsScreen';
+import DownloadFolderScreen from './src/screens/DownloadFolderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
 import LiveTVScreen from './src/screens/LiveTVScreen';
@@ -126,6 +127,7 @@ function DownloadsStack() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="DownloadsMain" component={DownloadsScreen} options={{ title: 'Téléchargements' }} />
+      <Stack.Screen name="DownloadFolder" component={DownloadFolderScreen} />
       <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );

@@ -2,13 +2,8 @@ import React from 'react';
 import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-native';
 import { useDownloads } from '../context/DownloadContext';
 import MediaCard from '../components/MediaCard';
+import FolderCard from '../components/FolderCard';
 import { colors, spacing, formatBytes, ui } from '../theme';
-
-// Extrait le numéro d'une saison (« Season 1 », « Saison 12 ») pour l'ordonner.
-function seasonNum(name) {
-  const m = String(name || '').match(/(\d+)/);
-  return m ? parseInt(m[1], 10) : 999;
-}
 
 export default function DownloadsScreen({ navigation }) {
   const { downloads, active, paused, pauseDownload, resumeDownload, cancelDownload, removeDownload, totalBytes } =
@@ -17,31 +12,26 @@ export default function DownloadsScreen({ navigation }) {
   const activeIds = Object.keys(active || {});
   const pausedList = Object.values(paused || {});
 
-  // Regroupe comme dans la bibliothèque : films à part, épisodes par
-  // Série › Saison, triés par numéro d'épisode.
+  // Films à part ; séries regroupées en DOSSIERS (une entrée par série ayant au
+  // moins un épisode téléchargé). On descend ensuite Saison → épisodes.
   const movies = done.filter((d) => d.item.Type !== 'Episode');
-  const groups = {};
+  const seriesMap = {};
   done
     .filter((d) => d.item.Type === 'Episode')
     .forEach((d) => {
-      const series = d.item.SeriesName || 'Série';
-      const season = d.item.SeasonName || 'Saison';
-      const key = `${series}||${season}`;
-      if (!groups[key]) groups[key] = { series, season, sNum: seasonNum(season), items: [] };
-      groups[key].items.push(d);
+      const name = d.item.SeriesName || 'Série';
+      if (!seriesMap[name]) seriesMap[name] = { name, count: 0, seasons: new Set() };
+      seriesMap[name].count++;
+      seriesMap[name].seasons.add(d.item.SeasonName || 'Saison');
     });
+  const seriesList = Object.values(seriesMap).sort((a, b) => a.name.localeCompare(b.name));
 
   const sections = [];
+  if (seriesList.length) sections.push({ title: 'Séries', kind: 'series', data: seriesList });
   if (movies.length) {
     movies.sort((a, b) => (a.item.Name || '').localeCompare(b.item.Name || ''));
     sections.push({ title: 'Films', kind: 'movies', data: movies });
   }
-  Object.values(groups)
-    .sort((a, b) => a.series.localeCompare(b.series) || a.sNum - b.sNum)
-    .forEach((g) => {
-      g.items.sort((a, b) => (a.item.IndexNumber || 0) - (b.item.IndexNumber || 0));
-      sections.push({ title: `${g.series} · ${g.season}`, kind: 'episodes', data: g.items });
-    });
 
   function confirmRemove(entry) {
     Alert.alert('Supprimer le téléchargement', `Supprimer « ${entry.item.Name} » du stockage local ?`, [
@@ -55,7 +45,7 @@ export default function DownloadsScreen({ navigation }) {
       style={styles.screen}
       contentContainerStyle={styles.content}
       sections={sections}
-      keyExtractor={(d) => d.item.Id}
+      keyExtractor={(item, index) => (item.item ? item.item.Id : `serie-${item.name}-${index}`)}
       stickySectionHeadersEnabled={false}
       ListHeaderComponent={
         <View>
@@ -158,18 +148,24 @@ export default function DownloadsScreen({ navigation }) {
       ListEmptyComponent={
         <Text style={styles.empty}>Aucun téléchargement. Ouvre un film ou une série pour télécharger.</Text>
       }
-      renderItem={({ item: entry, section }) => (
-        <MediaCard
-          item={entry.item}
-          subtitleOverride={
-            section.kind === 'episodes'
-              ? `Épisode ${entry.item.IndexNumber ?? '?'} · ${formatBytes(entry.sizeBytes)}`
-              : formatBytes(entry.sizeBytes)
-          }
-          onPress={() => navigation.navigate('Player', { itemId: entry.item.Id })}
-          actions={[{ name: 'Supprimer le téléchargement', onPress: () => confirmRemove(entry) }]}
-        />
-      )}
+      renderItem={({ item, section }) =>
+        section.kind === 'series' ? (
+          <FolderCard
+            title={item.name}
+            subtitle={`${item.count} épisode${item.count > 1 ? 's' : ''}${
+              item.seasons.size > 1 ? `, ${item.seasons.size} saisons` : ''
+            }`}
+            onPress={() => navigation.navigate('DownloadFolder', { series: item.name })}
+          />
+        ) : (
+          <MediaCard
+            item={item.item}
+            subtitleOverride={formatBytes(item.sizeBytes)}
+            onPress={() => navigation.navigate('Player', { itemId: item.item.Id })}
+            actions={[{ name: 'Supprimer le téléchargement', onPress: () => confirmRemove(item) }]}
+          />
+        )
+      }
     />
   );
 }
@@ -177,7 +173,6 @@ export default function DownloadsScreen({ navigation }) {
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.bg },
   content: { padding: spacing.lg },
-  header: { color: colors.text, fontSize: 28, fontWeight: '800' },
   storage: { color: colors.textDim, fontSize: 15, marginTop: spacing.xs, marginBottom: spacing.lg },
   sectionHeader: {
     color: colors.text,
