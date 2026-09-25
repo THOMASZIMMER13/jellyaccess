@@ -40,6 +40,27 @@ export default function DownloadsScreen({ navigation }) {
     ]);
   }
 
+  // Supprime d'un coup tous les épisodes téléchargés d'une série.
+  function confirmRemoveSeries(seriesName) {
+    const eps = done.filter(
+      (d) => d.item.Type === 'Episode' && (d.item.SeriesName || 'Série') === seriesName
+    );
+    Alert.alert(
+      'Supprimer toute la série',
+      `Supprimer les ${eps.length} épisode${eps.length > 1 ? 's' : ''} téléchargé${
+        eps.length > 1 ? 's' : ''
+      } de « ${seriesName} » ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: () => eps.forEach((d) => removeDownload(d.item.Id)),
+        },
+      ]
+    );
+  }
+
   return (
     <SectionList
       style={styles.screen}
@@ -156,6 +177,7 @@ export default function DownloadsScreen({ navigation }) {
               item.seasons.size > 1 ? `, ${item.seasons.size} saisons` : ''
             }`}
             onPress={() => navigation.navigate('DownloadFolder', { series: item.name })}
+            actions={[{ name: 'Supprimer toute la série', onPress: () => confirmRemoveSeries(item.name) }]}
           />
         ) : (
           <MediaCard

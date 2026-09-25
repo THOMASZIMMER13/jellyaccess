@@ -1,10 +1,11 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { View, Text, Pressable, SectionList, StyleSheet, Alert } from 'react-native';
 import { useDownloads } from '../context/DownloadContext';
+import { useActionMenu } from '../context/ActionMenuContext';
 import MediaCard from '../components/MediaCard';
 import { seasonNumber } from '../utils/mediaUtils';
 import { selectionFeedback } from '../utils/haptics';
-import { colors, spacing, formatBytes, ui } from '../theme';
+import { colors, spacing, formatBytes, ui, actionsHint } from '../theme';
 
 /**
  * Contenu d'un dossier de SÉRIE téléchargée : ses saisons sous forme de menus
@@ -14,6 +15,7 @@ import { colors, spacing, formatBytes, ui } from '../theme';
  */
 export default function DownloadFolderScreen({ route, navigation }) {
   const { downloads, removeDownload } = useDownloads();
+  const showActionMenu = useActionMenu();
   const { series } = route.params;
   const [open, setOpen] = useState({}); // { [seasonName]: true }
 
@@ -57,6 +59,25 @@ export default function DownloadFolderScreen({ route, navigation }) {
     ]);
   }
 
+  // Supprime d'un coup tous les épisodes téléchargés d'une saison.
+  function confirmRemoveSeason(seasonName) {
+    const eps = episodes.filter((d) => (d.item.SeasonName || 'Saison') === seasonName);
+    Alert.alert(
+      'Supprimer la saison',
+      `Supprimer les ${eps.length} épisode${eps.length > 1 ? 's' : ''} téléchargé${
+        eps.length > 1 ? 's' : ''
+      } de « ${seasonName} » ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: () => eps.forEach((d) => removeDownload(d.item.Id)),
+        },
+      ]
+    );
+  }
+
   return (
     <SectionList
       style={styles.screen}
@@ -67,17 +88,29 @@ export default function DownloadFolderScreen({ route, navigation }) {
       ListEmptyComponent={<Text style={styles.empty}>Aucune saison téléchargée.</Text>}
       renderSectionHeader={({ section }) => {
         const expanded = !!open[section.name];
+        const seasonActions = [
+          { name: 'Supprimer la saison', onPress: () => confirmRemoveSeason(section.name) },
+        ];
         return (
           <Pressable
             style={({ pressed }) => [styles.season, expanded && styles.seasonOpen, pressed && ui.pressed]}
             onPress={() => toggle(section.name)}
+            onLongPress={() => showActionMenu(section.name, seasonActions)}
             android_ripple={ui.ripple}
             hitSlop={ui.hitSlop}
             accessible={true}
             accessibilityRole="button"
             accessibilityState={{ expanded }}
             accessibilityLabel={`${section.name}, ${section.count} épisode${section.count > 1 ? 's' : ''} téléchargé${section.count > 1 ? 's' : ''}`}
-            accessibilityHint={expanded ? 'Toucher pour replier' : 'Toucher pour afficher les épisodes'}
+            accessibilityHint={
+              (expanded ? 'Toucher pour replier' : 'Toucher pour afficher les épisodes') +
+              `. Autres actions ${actionsHint}`
+            }
+            accessibilityActions={seasonActions.map((a) => ({ name: a.name, label: a.name }))}
+            onAccessibilityAction={(e) => {
+              const found = seasonActions.find((a) => a.name === e.nativeEvent.actionName);
+              if (found) found.onPress();
+            }}
           >
             <Text style={styles.seasonText} accessible={false}>
               {section.name} · {section.count} épisode{section.count > 1 ? 's' : ''}

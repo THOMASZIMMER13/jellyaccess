@@ -447,6 +447,20 @@ export default function PlayerScreen({ route, navigation }) {
         <Text style={styles.errorText} accessibilityLiveRegion="assertive">
           {loadError}
         </Text>
+        <Pressable
+          style={({ pressed }) => [styles.errorBtn, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            navigation.goBack();
+          }}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Fermer et revenir à l'écran précédent"
+        >
+          <Text style={styles.errorBtnText} accessible={false}>Fermer</Text>
+        </Pressable>
       </View>
     );
   }
@@ -586,6 +600,17 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   loadingText: { color: colors.textDim, marginTop: spacing.md },
   errorText: { color: colors.danger, fontSize: 16, textAlign: 'center', padding: spacing.xl },
+  errorBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: 22,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xl,
+    minHeight: 48,
+    justifyContent: 'center',
+    overflow: 'hidden',
+    ...ui.shadow,
+  },
+  errorBtnText: { color: colors.bg, fontSize: 17, fontWeight: '800' },
   // Panneau de commandes superposé à la vidéo (fond assombri pour la lisibilité).
   overlay: {
     position: 'absolute',
