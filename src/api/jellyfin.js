@@ -287,7 +287,10 @@ const DEVICE_PROFILE = {
     {
       Container: 'mp4',
       Type: 'Video',
-      VideoCodec: 'hevc,h264',
+      // H.264 UNIQUEMENT en sortie : l'AVPlayer iOS refuse le HEVC copié depuis un
+      // MKV (tag « hev1 » au lieu de « hvc1 ») → écran figé à 0:00. Le H.264 en
+      // HLS est toujours lisible sur iOS. Le NAS ré-encode donc le HEVC en H.264.
+      VideoCodec: 'h264',
       AudioCodec: 'aac,mp3,ac3,eac3',
       Protocol: 'hls',
       Context: 'Streaming',
@@ -328,18 +331,38 @@ export async function resolvePlayback(
   });
   const ms = info?.MediaSources?.[0];
   if (!ms) throw new Error('Aucune source de lecture renvoyée par le serveur.');
+  const iosDirect = IOS_CONTAINERS.test(ms.Container || '');
   let uri;
-  if (maxBitrate > 0 && ms.TranscodingUrl) {
-    uri = `${base}${ms.TranscodingUrl}`;
-  } else if (ms.SupportsDirectPlay && IOS_CONTAINERS.test(ms.Container || '')) {
+  let method;
+  if (ms.SupportsDirectPlay && iosDirect && !(maxBitrate > 0)) {
+    // Conteneur lisible tel quel par l'AVPlayer iOS (mp4/m4v/mov), sans plafond.
     uri = `${base}/Videos/${itemId}/stream?static=true&mediaSourceId=${ms.Id}&api_key=${token}`;
+    method = 'direct';
   } else if (ms.TranscodingUrl) {
-    // Remux/transcodage HLS décidé par le serveur (MKV & co).
+    // Flux HLS préparé par le serveur (remux / transcodage) : MKV, HEVC, plafond…
     uri = `${base}${ms.TranscodingUrl}`;
+    method = 'hls-serveur';
   } else {
-    uri = `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
+    // Dernier recours : l'AVPlayer iOS ne sait PAS ouvrir un conteneur non natif
+    // (MKV, avi…) en lecture directe. On ne sert donc JAMAIS le fichier brut :
+    // on réclame explicitement un flux HLS H.264 que le serveur transcode.
+    const q = new URLSearchParams({
+      MediaSourceId: ms.Id,
+      api_key: token,
+      VideoCodec: 'h264',
+      AudioCodec: 'aac,mp3',
+      SegmentContainer: 'ts',
+      MinSegments: '1',
+      BreakOnNonKeyFrames: 'true',
+      TranscodingMaxAudioChannels: '2',
+    });
+    if (info.PlaySessionId) q.set('PlaySessionId', info.PlaySessionId);
+    if (audioStreamIndex != null) q.set('AudioStreamIndex', String(audioStreamIndex));
+    if (maxBitrate > 0) q.set('VideoBitrate', String(bitrate));
+    uri = `${base}/Videos/${itemId}/master.m3u8?${q.toString()}`;
+    method = 'hls-force';
   }
-  return { uri, mediaSource: ms, playSessionId: info.PlaySessionId };
+  return { uri, mediaSource: ms, playSessionId: info.PlaySessionId, method, container: ms.Container };
 }
 
 // Repère la piste audiodescription dans les MediaStreams d'un élément.
@@ -362,10 +385,13 @@ export function downloadUrl(server, token, itemId, container) {
   if (IOS_CONTAINERS.test(container || '')) {
     return `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
   }
+  // H.264 UNIQUEMENT : un fichier hors-ligne ne peut plus être renégocié. Le HEVC
+  // copié dans un mp4 (tag « hev1 ») reste figé à 0:00 sur iOS ; en H.264 il se lit
+  // toujours. Les sources déjà en H.264 sont copiées (rapide), le HEVC est ré-encodé.
   const params = new URLSearchParams({
     api_key: token,
     DeviceId: 'jellyaccess-ios',
-    VideoCodec: 'hevc,h264',
+    VideoCodec: 'h264',
     AudioCodec: 'aac,mp3',
     AllowVideoStreamCopy: 'true',
     AllowAudioStreamCopy: 'true',

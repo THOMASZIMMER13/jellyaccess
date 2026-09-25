@@ -166,7 +166,8 @@ export default function PlayerScreen({ route, navigation }) {
     wantsPlayRef.current = true;
   }, [itemId]);
 
-  const { status } = useEvent(player, 'statusChange', { status: player?.status });
+  const statusEvent = useEvent(player, 'statusChange', { status: player?.status });
+  const status = statusEvent.status;
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
 
   // Sélectionne la piste audiodescription si l'option est active, et expose
@@ -204,6 +205,28 @@ export default function PlayerScreen({ route, navigation }) {
       }
     } catch (e) {}
   }, [status, player]);
+
+  // Erreur de lecture native (format refusé par iOS, réseau…) : on l'affiche et
+  // on l'annonce au lieu de laisser un écran de commandes figé et muet à 0:00.
+  useEffect(() => {
+    if (status !== 'error') return;
+    const msg = statusEvent?.error?.message || 'format non pris en charge par ce téléphone';
+    setLoadError('Lecture impossible : ' + msg);
+    AccessibilityInfo.announceForAccessibility('Erreur de lecture : ' + msg);
+  }, [status]);
+
+  // Filet anti-blocage : si rien n'est prêt après un long moment (le serveur
+  // prépare peut-être un transcodage), on prévient au lieu de laisser l'utilisateur
+  // devant un écran muet sans aucun retour.
+  useEffect(() => {
+    if (!source || ready) return;
+    const t = setTimeout(() => {
+      AccessibilityInfo.announceForAccessibility(
+        'La lecture tarde à démarrer. Le serveur prépare peut-être la vidéo, patientez.'
+      );
+    }, 25000);
+    return () => clearTimeout(t);
+  }, [source, ready]);
 
   function pickAudio(track) {
     try {
