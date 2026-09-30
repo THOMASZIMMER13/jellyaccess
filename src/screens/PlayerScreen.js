@@ -48,7 +48,11 @@ export default function PlayerScreen({ route, navigation }) {
     }, [navigation])
   );
 
-  const { itemId } = route.params;
+  // itemId est un ÉTAT : l'enchaînement (épisode suivant) change l'épisode EN
+  // PLACE sur le même lecteur, sans re-naviguer — seul moyen de continuer la
+  // lecture écran verrouillé (iOS refuse de démarrer un nouveau lecteur en
+  // arrière-plan). route.params ne fournit que l'épisode initial.
+  const [currentItemId, setCurrentItemId] = useState(route.params.itemId);
   const [item, setItem] = useState(null);
   const [source, setSource] = useState(null);
   const [startSeconds, setStartSeconds] = useState(0);
@@ -73,13 +77,26 @@ export default function PlayerScreen({ route, navigation }) {
   const progressReportRef = useRef(null);
   const playSessionRef = useRef(null);
   const announcedSegmentRef = useRef(null);
+  const endHandledRef = useRef(false);
 
   // Prépare la source : fichier local si téléchargé, sinon négociation avec le
   // serveur (lecture directe pour MP4, remux HLS pour MKV et autres).
   useEffect(() => {
     let alive = true;
+    // Remise à zéro par épisode (initial ET épisodes enchaînés en place).
+    setReady(false);
+    setItem(null);
+    setSource(null);
+    setNextEpisode(null);
+    setChapters([]);
+    setSegments([]);
+    setStartSeconds(0);
+    setLoadError(null);
+    endHandledRef.current = false;
+    announcedSegmentRef.current = null;
+    playSessionRef.current = null;
     (async () => {
-      const it = await api.getItem(auth.server, auth.token, auth.userId, itemId);
+      const it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId);
       if (!alive) return;
       setItem(it);
       setChapters(it.Chapters || []);
@@ -94,15 +111,15 @@ export default function PlayerScreen({ route, navigation }) {
             ? `${it.SeriesName || ''}${it.IndexNumber ? ` — épisode ${it.IndexNumber}` : ''}`.trim()
             : 'JellyAccess',
       };
-      if (isDownloaded(itemId)) {
-        setSource({ uri: localUriFor(itemId), metadata });
+      if (isDownloaded(currentItemId)) {
+        setSource({ uri: localUriFor(currentItemId), metadata });
       } else {
         try {
           // Piste audiodescription choisie côté serveur si l'option est active.
           const adIndex = settings.preferAudioDescription
             ? api.findAudioDescriptionIndex(it)
             : null;
-          const pb = await api.resolvePlayback(auth.server, auth.token, auth.userId, itemId, {
+          const pb = await api.resolvePlayback(auth.server, auth.token, auth.userId, currentItemId, {
             audioStreamIndex: adIndex,
             maxBitrate: settings.maxBitrate,
           });
@@ -120,7 +137,7 @@ export default function PlayerScreen({ route, navigation }) {
         }
       }
       // Marqueurs intro / générique (si le serveur les fournit).
-      api.getMediaSegments(auth.server, auth.token, itemId).then((segs) => {
+      api.getMediaSegments(auth.server, auth.token, currentItemId).then((segs) => {
         if (alive) setSegments(segs);
       });
       // Cherche l'épisode suivant pour l'enchaînement automatique.
@@ -135,36 +152,41 @@ export default function PlayerScreen({ route, navigation }) {
     return () => {
       alive = false;
     };
-  }, [itemId, auth]);
+  }, [currentItemId, auth]);
 
-  const player = useVideoPlayer(source);
+  // UN SEUL lecteur pour toute la durée de l'écran : source constante (null) →
+  // il n'est jamais recréé (useVideoPlayer recrée le lecteur quand la source
+  // change). On charge chaque épisode via replaceAsync ci-dessous, ce qui garde
+  // vivante la session audio et permet l'enchaînement écran verrouillé.
+  const player = useVideoPlayer(null);
 
-  // La configuration DOIT être appliquée ici et non dans le callback de
-  // useVideoPlayer : au premier rendu `source` est null, et ce callback ne
-  // rejoue pas quand la source arrive — les réglages étaient donc perdus.
-  const configuredRef = useRef(false);
   // Intention de lecture : vraie au chargement d'un média, remise à faux
   // seulement quand l'utilisateur met volontairement en pause. Sert de filet
   // de sécurité pour l'enchaînement automatique (voir l'effet readyToPlay).
   const wantsPlayRef = useRef(true);
+  // Charge la source dans le lecteur UNIQUE via replaceAsync (ne le recrée pas,
+  // n'interrompt pas la session audio) puis applique les réglages et démarre.
+  // Rejoué à CHAQUE épisode → l'enchaînement fonctionne même écran verrouillé.
   useEffect(() => {
-    if (!player || !source || configuredRef.current) return;
-    configuredRef.current = true;
-    // Arrière-plan + AirPlay + contrôles système / magic tap (commun aux 3 lecteurs).
-    configureBackgroundPlayback(player);
-    try {
-      player.playbackRate = settings.playbackSpeed;
-      player.timeUpdateEventInterval = 1;
-      if (startSeconds > 0) player.currentTime = startSeconds;
-      player.play();
-    } catch (e) {}
-  }, [player, source, startSeconds]);
-
-  // Nouvelle source (épisode suivant) → reconfigurer et relancer la lecture.
-  useEffect(() => {
-    configuredRef.current = false;
+    if (!player || !source) return;
+    let cancelled = false;
     wantsPlayRef.current = true;
-  }, [itemId]);
+    (async () => {
+      try {
+        await player.replaceAsync(source);
+        if (cancelled) return;
+        // Arrière-plan + AirPlay + contrôles système / magic tap (commun aux 3 lecteurs).
+        configureBackgroundPlayback(player);
+        player.playbackRate = settings.playbackSpeed;
+        player.timeUpdateEventInterval = 1;
+        if (startSeconds > 0) player.currentTime = startSeconds;
+        player.play();
+      } catch (e) {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [player, source, startSeconds]);
 
   const statusEvent = useEvent(player, 'statusChange', { status: player?.status });
   const status = statusEvent.status;
@@ -175,9 +197,8 @@ export default function PlayerScreen({ route, navigation }) {
   useEffect(() => {
     if (status !== 'readyToPlay' || !player) return;
     setReady(true);
-    // Filet de sécurité pour l'enchaînement : à chaque nouvel épisode le lecteur
-    // natif est recréé, et le player.play() de l'effet de configuration peut être
-    // émis avant que la source soit prête, puis perdu. Ici la source est
+    // Filet de sécurité : le player.play() de l'effet de chargement peut être
+    // émis juste avant que la source soit prête, puis perdu. Ici la source est
     // réellement prête → on (re)lance, sauf si l'utilisateur a mis en pause.
     if (wantsPlayRef.current) {
       try {
@@ -329,21 +350,50 @@ export default function PlayerScreen({ route, navigation }) {
     };
   }, [nextEpisode, settings.autoDownloadNext]);
 
-  const endHandledRef = useRef(false);
+  // Refs à jour pour le callback natif playToEnd (abonné une seule fois).
+  const itemRef = useRef(null);
+  itemRef.current = item;
+  const nextEpisodeRef = useRef(null);
+  nextEpisodeRef.current = nextEpisode;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  // Passe à l'épisode suivant EN PLACE (même lecteur, pas de navigation) : c'est
+  // ce qui permet l'enchaînement quand l'écran est verrouillé.
+  const advanceTo = useCallback((nextEp) => {
+    if (!nextEp) return;
+    endHandledRef.current = false;
+    setCurrentItemId(nextEp.Id);
+  }, []);
+
+  // Fin d'un épisode : suppression auto éventuelle puis enchaînement.
+  const handleEnd = useCallback(() => {
+    if (endHandledRef.current) return;
+    endHandledRef.current = true;
+    const s = settingsRef.current;
+    const cur = itemRef.current;
+    if (s.autoDeleteWatched && cur && isDownloaded(cur.Id)) {
+      removeDownload(cur.Id);
+      AccessibilityInfo.announceForAccessibility('Téléchargement supprimé automatiquement');
+    }
+    if (s.autoPlayNext && nextEpisodeRef.current) {
+      AccessibilityInfo.announceForAccessibility('Épisode suivant');
+      advanceTo(nextEpisodeRef.current);
+    }
+  }, [isDownloaded, removeDownload, advanceTo]);
+
+  // Événement natif de fin : fiable même écran verrouillé (le seuil basé sur
+  // timeUpdate, lui, est ralenti en arrière-plan).
+  useEffect(() => {
+    if (!player) return;
+    const sub = player.addListener('playToEnd', handleEnd);
+    return () => sub.remove();
+  }, [player, handleEnd]);
+
+  // Filet complémentaire au premier plan : déclenche juste avant la toute fin.
   useEffect(() => {
     if (!ready || !player?.duration) return;
-    if (currentTime > 0 && player.duration - currentTime < 1.5 && !endHandledRef.current) {
-      endHandledRef.current = true;
-      // Suppression auto du téléchargement une fois l'épisode terminé.
-      if (settings.autoDeleteWatched && item && isDownloaded(item.Id)) {
-        removeDownload(item.Id);
-        AccessibilityInfo.announceForAccessibility('Téléchargement supprimé automatiquement');
-      }
-      if (settings.autoPlayNext && nextEpisode) {
-        AccessibilityInfo.announceForAccessibility('Épisode suivant');
-        navigation.replace('Player', { itemId: nextEpisode.Id });
-      }
-    }
+    if (currentTime > 0 && player.duration - currentTime < 1.5) handleEnd();
   }, [currentTime]);
 
   function togglePlay() {
@@ -564,7 +614,7 @@ export default function PlayerScreen({ route, navigation }) {
               segmentLabel={(activeSegment && SEGMENT_LABELS[activeSegment.Type]) || 'Passer ce segment'}
               onSkipSegment={skipSegment}
               nextEpisode={nextEpisode}
-              onNextEpisode={() => navigation.replace('Player', { itemId: nextEpisode.Id })}
+              onNextEpisode={() => advanceTo(nextEpisode)}
               hasChapters={chapters.length > 1}
               onChapterPrev={() => chapterStep(-1)}
               onChapterNext={() => chapterStep(1)}
