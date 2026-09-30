@@ -13,6 +13,9 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 40
+    # Nécessaire pour publier l'IPA en Release (écriture du contenu du dépôt).
+    permissions:
+      contents: write
     steps:
       - name: Récupérer le code
         uses: actions/checkout@v4
@@ -71,9 +74,17 @@ jobs:
           echo "IPA créé : $RUNNER_TEMP/JellyAccess.ipa"
           ls -lh "$RUNNER_TEMP/JellyAccess.ipa"
 
-      - name: Publier l'IPA (artefact téléchargeable)
-        uses: actions/upload-artifact@v4
-        with:
-          name: JellyAccess-ipa
-          path: ${{ runner.temp }}/JellyAccess.ipa
-          if-no-files-found: error
+      # Publication en RELEASE (et non en artefact) : les assets de release
+      # n'utilisent pas le quota de stockage d'artefacts (500 Mo) qui se
+      # remplissait à chaque build. Tag fixe `ios-latest` = URL stable, recréée
+      # à chaque build pour ne garder que le dernier IPA.
+      - name: Publier l'IPA en Release GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create ios-latest "$RUNNER_TEMP/JellyAccess.ipa" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "JellyAccess iOS — dernier build" \
+            --notes "IPA non signé du commit ${GITHUB_SHA::7}. À installer via SideStore." \
+            --target "$GITHUB_SHA"
