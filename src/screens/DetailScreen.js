@@ -45,8 +45,11 @@ export default function DetailScreen({ route, navigation }) {
 
   const [item, setItem] = useState(null);
   const [seasons, setSeasons] = useState([]);
-  const [selectedSeason, setSelectedSeason] = useState(null);
-  const [episodes, setEpisodes] = useState([]);
+  // Saisons en ACCORDÉON : chaque saison se déplie sur place (comme l'onglet
+  // Téléchargements). Épisodes chargés à la première ouverture.
+  const [openSeasons, setOpenSeasons] = useState({}); // { [seasonId]: true }
+  const [episodesBySeason, setEpisodesBySeason] = useState({}); // { [seasonId]: Episode[] }
+  const [loadingSeasons, setLoadingSeasons] = useState({}); // { [seasonId]: true }
   const [loading, setLoading] = useState(true);
 
   useLayoutEffect(() => {
@@ -71,11 +74,9 @@ export default function DetailScreen({ route, navigation }) {
           const s = await api.getSeasons(auth.server, auth.token, auth.userId, itemId);
           if (!alive) return;
           setSeasons(s);
-          if (s.length) {
-            setSelectedSeason(s[0]);
-            const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, itemId, s[0].Id);
-            if (alive) setEpisodes(eps);
-          }
+          // Les saisons démarrent repliées ; on charge les épisodes à l'ouverture.
+          setOpenSeasons({});
+          setEpisodesBySeason({});
         }
       })()
         .catch(() => {})
@@ -161,13 +162,17 @@ export default function DetailScreen({ route, navigation }) {
     const isPlayed = field === 'Played';
     const next = !(isPlayed ? ep.UserData?.Played : ep.UserData?.IsFavorite);
     const patch = (v) =>
-      setEpisodes((prev) =>
-        prev.map((e) =>
-          e.Id === ep.Id
-            ? { ...e, UserData: { ...e.UserData, [isPlayed ? 'Played' : 'IsFavorite']: v } }
-            : e
-        )
-      );
+      setEpisodesBySeason((prev) => {
+        const copy = {};
+        for (const k of Object.keys(prev)) {
+          copy[k] = prev[k].map((e) =>
+            e.Id === ep.Id
+              ? { ...e, UserData: { ...e.UserData, [isPlayed ? 'Played' : 'IsFavorite']: v } }
+              : e
+          );
+        }
+        return copy;
+      });
     patch(next);
     AccessibilityInfo.announceForAccessibility(
       isPlayed
@@ -190,12 +195,31 @@ export default function DetailScreen({ route, navigation }) {
     }
   }
 
-  async function pickSeason(season) {
-    setSelectedSeason(season);
-    setEpisodes([]);
-    const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, season.Id);
-    setEpisodes(eps);
-    AccessibilityInfo.announceForAccessibility(`${season.Name}, ${eps.length} épisodes`);
+  // Déplie / replie une saison ; charge ses épisodes à la première ouverture.
+  async function toggleSeason(season) {
+    selectionFeedback();
+    const willOpen = !openSeasons[season.Id];
+    setOpenSeasons((o) => ({ ...o, [season.Id]: willOpen }));
+    if (!willOpen) {
+      AccessibilityInfo.announceForAccessibility(`${season.Name} replié`);
+      return;
+    }
+    if (episodesBySeason[season.Id]) {
+      AccessibilityInfo.announceForAccessibility(
+        `${season.Name} déplié, ${episodesBySeason[season.Id].length} épisodes`
+      );
+      return;
+    }
+    setLoadingSeasons((l) => ({ ...l, [season.Id]: true }));
+    try {
+      const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, season.Id);
+      setEpisodesBySeason((m) => ({ ...m, [season.Id]: eps }));
+      AccessibilityInfo.announceForAccessibility(`${season.Name} déplié, ${eps.length} épisodes`);
+    } catch (e) {
+      AccessibilityInfo.announceForAccessibility('Échec du chargement des épisodes');
+    } finally {
+      setLoadingSeasons((l) => ({ ...l, [season.Id]: false }));
+    }
   }
 
   // Un compte-rendu est annoncé à la fin : sans lui, un épisode manquant
@@ -214,10 +238,29 @@ export default function DetailScreen({ route, navigation }) {
     }
   }
 
-  async function downloadSeason() {
-    AccessibilityInfo.announceForAccessibility(`Téléchargement de ${selectedSeason.Name} lancé`);
-    const r = await downloadMany(episodes);
-    announceReport(selectedSeason.Name, r.total, r.ok, r.failed.length);
+  // Libellé de bouton de téléchargement qui reflète l'état en direct : déjà
+  // téléchargé, pourcentage en cours, ou action à lancer.
+  function downloadLabel(base, id) {
+    if (isDownloaded(id)) return 'Déjà téléchargé';
+    const p = active[id];
+    if (p !== undefined) return p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours…';
+    return base;
+  }
+
+  async function downloadSeason(season) {
+    AccessibilityInfo.announceForAccessibility(`Téléchargement de ${season.Name} lancé`);
+    let eps = episodesBySeason[season.Id];
+    if (!eps) {
+      try {
+        eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, season.Id);
+        setEpisodesBySeason((m) => ({ ...m, [season.Id]: eps }));
+      } catch (e) {
+        AccessibilityInfo.announceForAccessibility('Échec du chargement de la saison');
+        return;
+      }
+    }
+    const r = await downloadMany(eps);
+    announceReport(season.Name, r.total, r.ok, r.failed.length);
   }
 
   async function downloadSeries() {
@@ -237,6 +280,39 @@ export default function DetailScreen({ route, navigation }) {
       }
     }
     announceReport('Série entière', total, ok, failed);
+  }
+
+  // Une carte d'épisode (badge de téléchargement en direct + actions rotor).
+  function renderEpisode(ep) {
+    const dl = isDownloaded(ep.Id);
+    const prog = active[ep.Id];
+    let badge = dl ? '⤓ Téléchargé' : undefined;
+    if (prog !== undefined) {
+      badge = prog >= 0 ? `Téléchargement ${Math.round(prog * 100)} %` : 'Téléchargement en cours…';
+    }
+    const epActions = [
+      {
+        name: ep.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
+        onPress: () => toggleEpisode(ep, 'Played'),
+      },
+      {
+        name: ep.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+        onPress: () => toggleEpisode(ep, 'Favorite'),
+      },
+    ];
+    if (!dl && prog === undefined) {
+      epActions.push({ name: 'Télécharger cet épisode', onPress: () => downloadItem(ep) });
+    }
+    return (
+      <MediaCard
+        key={ep.Id}
+        item={ep}
+        subtitleOverride={`Épisode ${ep.IndexNumber ?? '?'}`}
+        badge={badge}
+        onPress={() => navigation.navigate('Player', { itemId: ep.Id })}
+        actions={epActions}
+      />
+    );
   }
 
   if (loading || !item) {
@@ -269,8 +345,10 @@ export default function DetailScreen({ route, navigation }) {
           <Text style={styles.playBtnText} accessible={false}>▶  Lire</Text>
         </Pressable>
         <DownloadButton
-          label={isDownloaded(item.Id) ? 'Déjà téléchargé' : 'Télécharger ce film'}
-          onPress={() => !isDownloaded(item.Id) && downloadItem(item)}
+          label={downloadLabel('Télécharger ce film', item.Id)}
+          onPress={() => {
+            if (!isDownloaded(item.Id) && active[item.Id] === undefined) downloadItem(item);
+          }}
         />
         <StatusButtons />
       </ScrollView>
@@ -287,81 +365,39 @@ export default function DetailScreen({ route, navigation }) {
       <StatusButtons />
 
       <Text style={styles.subHeader} accessibilityRole="header">Saisons</Text>
-      <View style={styles.seasonRow}>
-        {seasons.map((s) => {
-          const selected = selectedSeason?.Id === s.Id;
-          return (
+      {seasons.map((s) => {
+        const expanded = !!openSeasons[s.Id];
+        const eps = episodesBySeason[s.Id] || [];
+        const loadingEps = !!loadingSeasons[s.Id];
+        return (
+          <View key={s.Id}>
             <Pressable
-              key={s.Id}
-              style={({ pressed }) => [styles.seasonChip, selected && styles.seasonChipActive, pressed && ui.pressed]}
-              onPress={() => {
-                selectionFeedback();
-                pickSeason(s);
-              }}
+              style={({ pressed }) => [styles.season, expanded && styles.seasonOpen, pressed && ui.pressed]}
+              onPress={() => toggleSeason(s)}
               android_ripple={ui.ripple}
               hitSlop={ui.hitSlop}
               accessible={true}
               accessibilityRole="button"
+              accessibilityState={{ expanded }}
               accessibilityLabel={s.Name}
-              accessibilityState={{ selected }}
+              accessibilityHint={expanded ? 'Toucher pour replier' : 'Toucher pour afficher les épisodes'}
             >
-              <Text
-                style={[styles.seasonChipText, selected && styles.seasonChipTextActive]}
-                accessible={false}
-              >
-                {s.Name}
-              </Text>
+              <Text style={styles.seasonText} accessible={false}>{s.Name}</Text>
+              <Text style={styles.chevron} accessible={false}>{expanded ? '▾' : '▸'}</Text>
             </Pressable>
-          );
-        })}
-      </View>
-
-      {selectedSeason ? (
-        <>
-          <View style={styles.seasonHeaderRow}>
-            <Text style={styles.subHeader} accessibilityRole="header">
-              {selectedSeason.Name}
-            </Text>
-            <DownloadButton label="Télécharger la saison" onPress={downloadSeason} small />
+            {expanded ? (
+              <View style={styles.seasonBody}>
+                <DownloadButton label="Télécharger la saison" onPress={() => downloadSeason(s)} small />
+                {loadingEps ? (
+                  <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.md }} />
+                ) : (
+                  eps.map(renderEpisode)
+                )}
+              </View>
+            ) : null}
           </View>
-          {episodes.map((ep) => {
-            const dl = isDownloaded(ep.Id);
-            const prog = active[ep.Id];
-            let badge = dl ? '⤓ Téléchargé' : undefined;
-            if (prog !== undefined) {
-              badge = prog >= 0 ? `Téléchargement ${Math.round(prog * 100)}%` : 'Téléchargement en cours…';
-            }
-            // Actions dans le rotor : une carte par épisode au lieu de quatre
-            // éléments à balayer.
-            const epActions = [
-              {
-                name: ep.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
-                onPress: () => toggleEpisode(ep, 'Played'),
-              },
-              {
-                name: ep.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
-                onPress: () => toggleEpisode(ep, 'Favorite'),
-              },
-            ];
-            if (!dl && prog === undefined) {
-              epActions.push({
-                name: 'Télécharger cet épisode',
-                onPress: () => downloadItem(ep),
-              });
-            }
-            return (
-              <MediaCard
-                key={ep.Id}
-                item={ep}
-                subtitleOverride={`Épisode ${ep.IndexNumber ?? '?'}`}
-                badge={badge}
-                onPress={() => navigation.navigate('Player', { itemId: ep.Id })}
-                actions={epActions}
-              />
-            );
-          })}
-        </>
-      ) : null}
+        );
+      })}
     </ScrollView>
   );
 }
@@ -399,21 +435,25 @@ const styles = StyleSheet.create({
   dlBtnSmall: { padding: spacing.sm, minHeight: 48, marginTop: 2, justifyContent: 'center' },
   dlBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
   dlBtnTextSmall: { fontSize: 14 },
-  seasonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  seasonChip: {
+  // Accordéon de saison (même logique que l'onglet Téléchargements).
+  season: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: colors.surface,
-    borderRadius: 20,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
+    borderRadius: 14,
+    padding: spacing.md,
+    marginTop: spacing.sm,
+    minHeight: 56,
     borderWidth: 1,
     borderColor: colors.border,
-    minHeight: 48,
-    justifyContent: 'center',
+    overflow: 'hidden',
+    ...ui.shadow,
   },
-  seasonChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  seasonChipText: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  seasonChipTextActive: { color: colors.bg },
-  seasonHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  seasonOpen: { borderColor: colors.accent },
+  seasonText: { color: colors.text, fontSize: 17, fontWeight: '700', flexShrink: 1 },
+  chevron: { color: colors.accent, fontSize: 20, fontWeight: '700', marginLeft: spacing.sm },
+  seasonBody: { paddingLeft: spacing.sm, marginTop: spacing.xs, marginBottom: spacing.sm },
   statusRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
   statusBtn: {
     flex: 1,

@@ -35,10 +35,23 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
   const pct = item.UserData?.PlayedPercentage;
   const inProgress = !played && typeof pct === 'number' && pct > 0;
 
+  // Pour un épisode : saison + numéro — surtout utile dans « Reprendre la
+  // lecture » pour savoir OÙ on en est (ex. « saison 1, épisode 3 »).
+  const seasonNum = item.ParentIndexNumber;
+  const epNum = item.IndexNumber;
+  const episodeBits = [];
+  if (item.Type === 'Episode') {
+    if (seasonNum != null) episodeBits.push(`saison ${seasonNum}`);
+    if (epNum != null) episodeBits.push(`épisode ${epNum}`);
+  }
+
   const parts = [];
   if (typeLabel) parts.push(typeLabel);
   parts.push(item.Name);
   if (item.Type === 'Episode' && item.SeriesName) parts.push(`de ${item.SeriesName}`);
+  // Saison/épisode annoncés seulement si aucun sous-titre explicite (la fiche
+  // série passe déjà « Épisode N » via subtitleOverride).
+  if (!subtitleOverride && episodeBits.length) parts.push(...episodeBits);
   if (subtitleOverride) parts.push(subtitleOverride);
   const duration = formatDuration(item.RunTimeTicks);
   if (duration) parts.push(duration);
@@ -51,7 +64,9 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
 
   const visualSubtitle =
     subtitleOverride ||
-    (item.Type === 'Episode' && item.SeriesName ? item.SeriesName : typeLabel);
+    (item.Type === 'Episode'
+      ? [item.SeriesName, episodeBits.join(', ')].filter(Boolean).join(' — ')
+      : typeLabel);
 
   const marks = [played ? 'Vu' : inProgress ? `${Math.round(pct)} %` : null, favorite ? 'Favori' : null]
     .filter(Boolean)
