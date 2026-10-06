@@ -199,7 +199,7 @@ export default function LiveTVScreen({ navigation }) {
     ]);
   }
 
-  // Actions rotor sur le nom de la playlist.
+  // Actions TalkBack sur le nom de la playlist.
   const playlistActions = useMemo(() => {
     const acts = [];
     playlists

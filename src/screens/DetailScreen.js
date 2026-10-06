@@ -7,7 +7,6 @@ import {
   StyleSheet,
   ActivityIndicator,
   AccessibilityInfo,
-  Alert,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
@@ -222,20 +221,13 @@ export default function DetailScreen({ route, navigation }) {
     }
   }
 
-  // Un compte-rendu est annoncé à la fin : sans lui, un épisode manquant
-  // passerait totalement inaperçu.
-  function announceReport(label, total, ok, failed) {
-    if (failed === 0) {
-      AccessibilityInfo.announceForAccessibility(`${label} : ${ok} sur ${total} téléchargés`);
-    } else {
-      AccessibilityInfo.announceForAccessibility(
-        `${label} : ${ok} sur ${total} téléchargés, ${failed} échec${failed > 1 ? 's' : ''}`
-      );
-      Alert.alert(
-        'Téléchargement incomplet',
-        `${ok} élément${ok > 1 ? 's' : ''} sur ${total} téléchargé${ok > 1 ? 's' : ''}. ${failed} échec${failed > 1 ? 's' : ''}. Tu peux relancer le téléchargement des éléments manquants.`
-      );
-    }
+  // Les transferts se poursuivent en arrière-plan (file sérielle) : on annonce
+  // combien d'épisodes ont été ajoutés à la file. La progression de chacun est
+  // visible dans l'onglet Téléchargements.
+  function announceQueued(label, n) {
+    AccessibilityInfo.announceForAccessibility(
+      `${label} : ${n} épisode${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} à la file de téléchargement`
+    );
   }
 
   // Libellé de bouton de téléchargement qui reflète l'état en direct : déjà
@@ -260,29 +252,25 @@ export default function DetailScreen({ route, navigation }) {
       }
     }
     const r = await downloadMany(eps);
-    announceReport(season.Name, r.total, r.ok, r.failed.length);
+    announceQueued(season.Name, r.total);
   }
 
   async function downloadSeries() {
     AccessibilityInfo.announceForAccessibility('Téléchargement de la série entière lancé');
     let total = 0;
-    let ok = 0;
-    let failed = 0;
     for (const s of seasons) {
       try {
         const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, s.Id);
         const r = await downloadMany(eps);
         total += r.total;
-        ok += r.ok;
-        failed += r.failed.length;
       } catch (e) {
         AccessibilityInfo.announceForAccessibility(`${s.Name} n'a pas pu être lue`);
       }
     }
-    announceReport('Série entière', total, ok, failed);
+    announceQueued('Série entière', total);
   }
 
-  // Une carte d'épisode (badge de téléchargement en direct + actions rotor).
+  // Une carte d'épisode (badge de téléchargement en direct + actions TalkBack).
   function renderEpisode(ep) {
     const dl = isDownloaded(ep.Id);
     const prog = active[ep.Id];

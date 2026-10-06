@@ -133,7 +133,7 @@ export default function LivePlayerScreen({ route, navigation }) {
   }
 
   return (
-    <View style={styles.screen} onAccessibilityMagicTap={true} onMagicTap={togglePlay}>
+    <View style={styles.screen}>
       <VideoView
         style={styles.video}
         player={player}
@@ -142,8 +142,6 @@ export default function LivePlayerScreen({ route, navigation }) {
         nativeControls={false}
         accessible={true}
         accessibilityLabel={`Vidéo en direct : ${channel.name}`}
-        onAccessibilityMagicTap={true}
-        onMagicTap={togglePlay}
       />
 
       <Text ref={titleRef} style={styles.title} accessibilityRole="header">

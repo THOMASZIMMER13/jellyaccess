@@ -69,7 +69,7 @@ export default function RecordingPlayerScreen({ route }) {
   const duration = player?.duration || 0;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} onAccessibilityMagicTap={true} onMagicTap={togglePlay}>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <VideoView
         style={styles.video}
         player={player}
@@ -79,8 +79,6 @@ export default function RecordingPlayerScreen({ route }) {
         nativeControls={false}
         accessible={true}
         accessibilityLabel={`Enregistrement : ${name || ''}`}
-        onAccessibilityMagicTap={true}
-        onMagicTap={togglePlay}
       />
       <Text ref={titleRef} style={styles.title} accessibilityRole="header">{name || 'Enregistrement'}</Text>
 

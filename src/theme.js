@@ -5,7 +5,7 @@
  * le réglage système d'iOS, résolu une fois à l'import — les styles étant figés
  * par StyleSheet.create, le changement s'applique au prochain lancement.
  */
-import { Appearance, Platform } from 'react-native';
+import { Appearance } from 'react-native';
 
 // Deux palettes. Le choix se fait une fois au démarrage, d'après le réglage
 // d'iOS : les styles sont créés à l'import des modules, donc un changement de
@@ -70,16 +70,11 @@ export const ui = {
   pressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
 };
 
-// TalkBack (Android) n'a pas de « rotor » : ses actions personnalisées sont
-// accessibles via le « menu des actions ». On adapte le vocabulaire des
-// annonces à la plateforme pour ne pas envoyer l'utilisateur chercher un geste
-// qui n'existe pas chez lui.
-export const actionsMenu = Platform.OS === 'ios' ? 'le rotor' : 'le menu des actions';
-
-// Comment atteindre les actions d'une carte selon la plateforme. Sur Android les
-// actions d'accessibilité personnalisées sont cassées (bug RN #47268) : on passe
-// par un APPUI LONG qui ouvre un menu. Sur iOS, le rotor VoiceOver fonctionne.
-export const actionsHint = Platform.OS === 'ios' ? 'dans le rotor' : 'par appui long';
+// App Android : les actions d'une carte s'ouvrent via le « menu des actions »
+// de TalkBack (appui long = double-tap maintenu). Vocabulaire 100 % TalkBack,
+// sans référence au rotor VoiceOver (spécifique iOS).
+export const actionsMenu = 'le menu des actions';
+export const actionsHint = 'par appui long';
 
 export function formatDuration(ticks) {
   if (!ticks) return '';

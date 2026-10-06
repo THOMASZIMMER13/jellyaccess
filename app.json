@@ -80,6 +80,7 @@
         }
       ],
       "expo-secure-store",
+      "@kesha-antonov/react-native-background-downloader",
       [
         "expo-build-properties",
         {

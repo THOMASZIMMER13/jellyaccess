@@ -3,6 +3,7 @@ import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-nat
 import { useDownloads } from '../context/DownloadContext';
 import MediaCard from '../components/MediaCard';
 import FolderCard from '../components/FolderCard';
+import ProgressBar from '../components/ProgressBar';
 import { colors, spacing, formatBytes, ui } from '../theme';
 
 export default function DownloadsScreen({ navigation }) {
@@ -77,41 +78,52 @@ export default function DownloadsScreen({ navigation }) {
             {formatBytes(totalBytes)} · {done.length} élément{done.length > 1 ? 's' : ''}
           </Text>
           {activeIds.length > 0 ? (
-            <View style={styles.activeBox} accessibilityLiveRegion="polite">
+            <View style={styles.activeBox}>
               <Text style={styles.activeTitle} accessibilityRole="header">
                 Téléchargements en cours ({activeIds.length})
               </Text>
               {activeIds.map((id) => {
                 const p = active[id];
-                const label = p >= 0 ? `${Math.round(p * 100)} %` : 'en cours…';
+                const pctText = p >= 0 ? `${Math.round(p * 100)} %` : 'En cours…';
                 return (
-                  <View key={id} style={styles.rowBtns}>
-                    <Pressable
-                      style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
-                      android_ripple={ui.ripple}
-                      hitSlop={ui.hitSlop}
-                      onPress={() => pauseDownload(id)}
-                      accessible={true}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Téléchargement à ${label}. Mettre en pause`}
+                  <View key={id} style={styles.activeItem}>
+                    <Text
+                      style={styles.activePct}
+                      accessibilityLabel={`Téléchargement : ${
+                        p >= 0 ? `${Math.round(p * 100)} pour cent` : 'en cours'
+                      }`}
                     >
-                      <Text style={styles.smallBtnText} accessible={false}>
-                        Pause ({label})
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
-                      android_ripple={ui.ripple}
-                      hitSlop={ui.hitSlop}
-                      onPress={() => cancelDownload(id)}
-                      accessible={true}
-                      accessibilityRole="button"
-                      accessibilityLabel="Annuler ce téléchargement"
-                    >
-                      <Text style={styles.cancelText} accessible={false}>
-                        Annuler
-                      </Text>
-                    </Pressable>
+                      {pctText}
+                    </Text>
+                    <ProgressBar progress={p} />
+                    <View style={styles.rowBtns}>
+                      <Pressable
+                        style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                        android_ripple={ui.ripple}
+                        hitSlop={ui.hitSlop}
+                        onPress={() => pauseDownload(id)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Mettre en pause ce téléchargement"
+                      >
+                        <Text style={styles.smallBtnText} accessible={false}>
+                          Pause
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+                        android_ripple={ui.ripple}
+                        hitSlop={ui.hitSlop}
+                        onPress={() => cancelDownload(id)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Annuler ce téléchargement"
+                      >
+                        <Text style={styles.cancelText} accessible={false}>
+                          Annuler
+                        </Text>
+                      </Pressable>
+                    </View>
                   </View>
                 );
               })}
@@ -213,6 +225,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   activeTitle: { color: colors.text, fontSize: 15, fontWeight: '700', marginBottom: spacing.sm },
+  activeItem: { marginBottom: spacing.md },
+  activePct: { color: colors.accent, fontSize: 16, fontWeight: '700' },
   cancelText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
   rowBtns: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', marginTop: spacing.xs },
   smallBtn: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, minHeight: 48, justifyContent: 'center' },

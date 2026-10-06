@@ -531,8 +531,8 @@ export default function PlayerScreen({ route, navigation }) {
 
   return (
     // Lecture immersive : la vidéo occupe tout l'écran ; un toucher affiche les
-    // commandes (Pressable ci-dessous). Magic tap VoiceOver = lecture/pause.
-    <View style={styles.screen} onAccessibilityMagicTap={true} onMagicTap={togglePlay}>
+    // commandes (Pressable ci-dessous).
+    <View style={styles.screen}>
       <VideoView
         style={StyleSheet.absoluteFill}
         player={player}
@@ -545,7 +545,7 @@ export default function PlayerScreen({ route, navigation }) {
 
       {/* Couche de toucher plein écran : affiche / masque les commandes. Retirée
           du lecteur d'écran quand les commandes sont visibles, pour ne pas gêner
-          la navigation VoiceOver dans le panneau. */}
+          la navigation TalkBack dans le panneau. */}
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={toggleControls}
@@ -554,8 +554,6 @@ export default function PlayerScreen({ route, navigation }) {
         importantForAccessibility={controlsVisible ? 'no-hide-descendants' : 'auto'}
         accessibilityRole="button"
         accessibilityLabel={`Vidéo : ${item.Name}. Toucher pour afficher les commandes`}
-        onAccessibilityMagicTap={true}
-        onMagicTap={togglePlay}
       />
 
       {controlsVisible ? (

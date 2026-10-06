@@ -161,7 +161,7 @@ export default function RecordingsScreen({ navigation }) {
     ]);
   }
 
-  // Actions rotor selon le statut.
+  // Actions TalkBack selon le statut.
   function actionsFor(item) {
     if (item.status === 'done') {
       return [
