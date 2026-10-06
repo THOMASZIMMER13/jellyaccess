@@ -26,7 +26,7 @@ import { colors, spacing, ui } from '../theme';
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
+  const { downloads, localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
   const { settings, update } = useSettings();
   useKeepAwake();
 
@@ -78,6 +78,8 @@ export default function PlayerScreen({ route, navigation }) {
   const playSessionRef = useRef(null);
   const announcedSegmentRef = useRef(null);
   const endHandledRef = useRef(false);
+  // Garde : une seule bascule vers le fichier local par épisode.
+  const switchedToLocalRef = useRef(false);
 
   // Prépare la source : fichier local si téléchargé, sinon négociation avec le
   // serveur (lecture directe pour MP4, remux HLS pour MKV et autres).
@@ -226,6 +228,38 @@ export default function PlayerScreen({ route, navigation }) {
       }
     } catch (e) {}
   }, [status, player]);
+
+  // Bascule automatique vers le FICHIER LOCAL si le téléchargement se termine
+  // pendant qu'on regarde en streaming : on reprend à la même seconde, sur le
+  // même lecteur (replaceAsync), sans quitter l'écran. Économise la bande
+  // passante et rend la lecture robuste hors-ligne.
+  useEffect(() => {
+    if (!player || !ready || switchedToLocalRef.current) return;
+    if (!isDownloaded(currentItemId)) return;
+    const localUri = localUriFor(currentItemId);
+    if (!localUri || source?.uri === localUri) {
+      switchedToLocalRef.current = true; // déjà en local, rien à faire
+      return;
+    }
+    const dur = player.duration || 0;
+    const pos = player.currentTime || 0;
+    switchedToLocalRef.current = true;
+    if (dur > 0 && dur - pos < 10) return; // trop près de la fin : inutile
+    (async () => {
+      try {
+        await player.replaceAsync({ uri: localUri, metadata: source?.metadata });
+        player.playbackRate = settings.playbackSpeed;
+        if (pos > 0) player.currentTime = pos;
+        player.play();
+        AccessibilityInfo.announceForAccessibility('Lecture depuis le fichier téléchargé');
+      } catch (e) {}
+    })();
+  }, [downloads, ready, player, currentItemId]);
+
+  // Remise à zéro de la garde de bascule à chaque nouvel épisode.
+  useEffect(() => {
+    switchedToLocalRef.current = false;
+  }, [currentItemId]);
 
   // Erreur de lecture native (format refusé par iOS, réseau…) : on l'affiche et
   // on l'annonce au lieu de laisser un écran de commandes figé et muet à 0:00.
