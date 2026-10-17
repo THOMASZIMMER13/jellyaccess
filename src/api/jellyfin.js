@@ -4,6 +4,10 @@ import { Platform } from 'react-native';
 const CLIENT = 'JellyAccess';
 // Nom d'appareil affiché dans le tableau de bord Jellyfin (purement cosmétique).
 const DEVICE = Platform.OS === 'ios' ? 'iPhone' : 'Android';
+// Identifiant d'appareil envoyé à Jellyfin, PROPRE à l'app Android : le serveur
+// distingue les appareils (sessions, reprise, transcodages) par cet identifiant.
+// L'ancien « jellyaccess-ios » faisait passer l'Android pour l'iPhone.
+const DEVICE_ID = 'jellyaccess-android';
 const VERSION = '1.0.0';
 
 // L'API prévient l'app quand le serveur rejette le jeton (401), pour qu'elle
@@ -16,13 +20,13 @@ function notifyUnauthorized() {
   if (unauthorizedHandler) {
     try {
       unauthorizedHandler();
-    } catch (e) {}
+    } catch {}
   }
 }
 
 function authHeader(token) {
   // Jellyfin attend un en-tête d'autorisation formaté, avec le token si connecté.
-  let h = `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="jellyaccess-ios", Version="${VERSION}"`;
+  let h = `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${DEVICE_ID}", Version="${VERSION}"`;
   if (token) h += `, Token="${token}"`;
   return h;
 }
@@ -244,7 +248,7 @@ export async function removeFromResume(server, token, userId, itemId) {
       body,
     });
     return;
-  } catch (e) {}
+  } catch {}
   await request(server, `/Users/${userId}/Items/${itemId}/UserData`, {
     token,
     method: 'POST',
@@ -267,20 +271,33 @@ export function imageUrl(server, itemId, tag, type = 'Primary') {
   return tag ? `${base}?tag=${tag}&quality=90` : base;
 }
 
-// Conteneurs que le lecteur iOS (AVPlayer) sait ouvrir directement.
-const IOS_CONTAINERS = /^(mp4|m4v|mov)$/i;
+// Conteneurs qu'ExoPlayer (lecteur Android) ouvre directement : MKV et WebM
+// compris — inutile de faire remuxer le serveur pour eux.
+const DIRECT_PLAY_CONTAINERS = /^(mp4|m4v|mov|mkv|webm)$/i;
+// Conteneurs gardés tels quels au TÉLÉCHARGEMENT (le fichier local est enregistré
+// en .mp4) : inchangé, les autres restent convertis en MP4 par le serveur.
+const DOWNLOAD_AS_IS_CONTAINERS = /^(mp4|m4v|mov)$/i;
 
-// Profil d'appareil déclaré à Jellyfin : ce que l'iPhone lit nativement, et
-// comment ré-emballer le reste (HLS fMP4 en copie de flux → quasi zéro CPU
-// sur le NAS, qui n'a pas de transcodage matériel).
+// Jellyfin peut décrire un conteneur par une liste (« matroska,webm »).
+function isDirectPlayContainer(container) {
+  return String(container || '')
+    .split(',')
+    .some((c) => DIRECT_PLAY_CONTAINERS.test(c.trim()));
+}
+
+// Profil d'appareil déclaré à Jellyfin : ce que le téléphone Android lit
+// nativement (ExoPlayer), et comment ré-emballer le reste (HLS en copie de flux
+// → quasi zéro CPU sur le NAS, qui n'a pas de transcodage matériel).
+// Les pistes audio hors de cette liste (DTS, TrueHD…) déclenchent toujours une
+// conversion côté serveur, même dans un MKV.
 const DEVICE_PROFILE = {
   MaxStreamingBitrate: 120000000,
   DirectPlayProfiles: [
     {
-      Container: 'mp4,m4v,mov',
+      Container: 'mp4,m4v,mov,mkv,webm',
       Type: 'Video',
-      VideoCodec: 'h264,hevc',
-      AudioCodec: 'aac,mp3,ac3,eac3,flac,alac',
+      VideoCodec: 'h264,hevc,vp9',
+      AudioCodec: 'aac,mp3,ac3,eac3,flac,alac,opus,vorbis',
     },
   ],
   TranscodingProfiles: [
@@ -300,7 +317,12 @@ const DEVICE_PROFILE = {
 };
 
 // Négocie avec le serveur la meilleure façon de lire un élément.
-// Renvoie { uri, mediaSource, playSessionId }.
+// Renvoie { uri, mediaSource, playSessionId, playMethod }, où playMethod est la
+// méthode réellement utilisée, à déclarer à Jellyfin :
+//  - 'DirectPlay'   : fichier d'origine lu tel quel ;
+//  - 'DirectStream' : flux du serveur que Jellyfin annonce comme simple
+//                     ré-emballage (SupportsDirectStream, copie des pistes) ;
+//  - 'Transcode'    : flux converti par le serveur (codec, plafond de débit…).
 export async function resolvePlayback(
   server,
   token,
@@ -329,17 +351,24 @@ export async function resolvePlayback(
   const ms = info?.MediaSources?.[0];
   if (!ms) throw new Error('Aucune source de lecture renvoyée par le serveur.');
   let uri;
+  let playMethod;
   if (maxBitrate > 0 && ms.TranscodingUrl) {
+    // Plafond de débit : vrai transcodage imposé.
     uri = `${base}${ms.TranscodingUrl}`;
-  } else if (ms.SupportsDirectPlay && IOS_CONTAINERS.test(ms.Container || '')) {
+    playMethod = 'Transcode';
+  } else if (ms.SupportsDirectPlay && isDirectPlayContainer(ms.Container)) {
+    // Fichier d'origine (MP4, MKV, WebM…) lu directement par ExoPlayer.
     uri = `${base}/Videos/${itemId}/stream?static=true&mediaSourceId=${ms.Id}&api_key=${token}`;
+    playMethod = 'DirectPlay';
   } else if (ms.TranscodingUrl) {
-    // Remux/transcodage HLS décidé par le serveur (MKV & co).
+    // Flux HLS préparé par le serveur : ré-emballage ou conversion.
     uri = `${base}${ms.TranscodingUrl}`;
+    playMethod = ms.SupportsDirectStream ? 'DirectStream' : 'Transcode';
   } else {
     uri = `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
+    playMethod = 'DirectPlay';
   }
-  return { uri, mediaSource: ms, playSessionId: info.PlaySessionId };
+  return { uri, mediaSource: ms, playSessionId: info.PlaySessionId, playMethod };
 }
 
 // Repère la piste audiodescription dans les MediaStreams d'un élément.
@@ -355,16 +384,16 @@ export function findAudioDescriptionIndex(item) {
   return ad ? ad.Index : null;
 }
 
-// URL de téléchargement : fichier d'origine si iOS sait le lire, sinon
+// URL de téléchargement : fichier d'origine s'il est déjà en MP4/MOV, sinon
 // conversion en MP4 par le serveur (copie des flux compatibles → CPU léger).
 export function downloadUrl(server, token, itemId, container) {
   const base = server.replace(/\/$/, '');
-  if (IOS_CONTAINERS.test(container || '')) {
+  if (DOWNLOAD_AS_IS_CONTAINERS.test(container || '')) {
     return `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
   }
   const params = new URLSearchParams({
     api_key: token,
-    DeviceId: 'jellyaccess-ios',
+    DeviceId: DEVICE_ID,
     VideoCodec: 'hevc,h264',
     AudioCodec: 'aac,mp3',
     AllowVideoStreamCopy: 'true',
@@ -376,15 +405,24 @@ export function downloadUrl(server, token, itemId, container) {
 
 // Suivi de la progression côté serveur (reprendre plus tard, sur tous les appareils).
 // PlaySessionId permet aussi au serveur d'arrêter son ffmpeg à la fin d'un remux.
-export function reportStart(server, token, itemId, playSessionId) {
+// playMethod : méthode réelle ('DirectPlay' | 'DirectStream' | 'Transcode').
+export function reportStart(server, token, itemId, playSessionId, playMethod = 'DirectPlay') {
   return request(server, '/Sessions/Playing', {
     method: 'POST',
     token,
-    body: { ItemId: itemId, PlayMethod: 'DirectPlay', PlaySessionId: playSessionId },
+    body: { ItemId: itemId, PlayMethod: playMethod, PlaySessionId: playSessionId },
   }).catch(() => {});
 }
 
-export function reportProgress(server, token, itemId, positionTicks, isPaused, playSessionId) {
+export function reportProgress(
+  server,
+  token,
+  itemId,
+  positionTicks,
+  isPaused,
+  playSessionId,
+  playMethod = 'DirectPlay'
+) {
   return request(server, '/Sessions/Playing/Progress', {
     method: 'POST',
     token,
@@ -392,7 +430,7 @@ export function reportProgress(server, token, itemId, positionTicks, isPaused, p
       ItemId: itemId,
       PositionTicks: positionTicks,
       IsPaused: !!isPaused,
-      PlayMethod: 'DirectPlay',
+      PlayMethod: playMethod,
       PlaySessionId: playSessionId,
     },
   }).catch(() => {});
@@ -433,7 +471,7 @@ export async function getSyncedSettings(server, token, userId) {
     // On retire aussi les champs sensibles d'un éventuel enregistrement ancien,
     // pour qu'une valeur périmée du serveur n'écrase pas la config locale.
     return stripNonSynced(JSON.parse(raw));
-  } catch (e) {
+  } catch {
     return null;
   }
 }
