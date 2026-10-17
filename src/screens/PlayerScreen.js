@@ -20,15 +20,44 @@ import { useSettings } from '../context/SettingsContext';
 import * as api from '../api/jellyfin';
 import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
+import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import { shortTime as formatTime, configureBackgroundPlayback } from '../utils/mediaUtils';
 import { tapFeedback } from '../utils/haptics';
 import { colors, spacing, ui } from '../theme';
 
+// Libellés des segments Media Segments (constants : hors du composant).
+const SEGMENT_LABELS = {
+  Intro: "Passer l'introduction",
+  Outro: 'Passer le générique',
+  Recap: 'Passer le résumé',
+  Preview: "Passer l'aperçu",
+};
+
+// Métadonnées affichées et annoncées sur l'écran verrouillé / la notification.
+function buildMetadata(it) {
+  return {
+    title: it.Name,
+    artist:
+      it.Type === 'Episode'
+        ? `${it.SeriesName || ''}${it.IndexNumber ? ` — épisode ${it.IndexNumber}` : ''}`.trim()
+        : 'JellyAccess',
+  };
+}
+
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { downloads, localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
+  const { localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
   const { settings, update } = useSettings();
   useKeepAwake();
+
+  // Refs « toujours à jour » : lues par les callbacks natifs et les tâches
+  // asynchrones, sans relancer les effets à chaque changement de valeur.
+  const authRef = useRef(auth);
+  authRef.current = auth;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const dlRef = useRef(null);
+  dlRef.current = { isDownloaded, localUriFor, removeDownload, downloadItem };
 
   // Lecture immersive : paysage forcé LE TEMPS DE LA LECTURE uniquement, et
   // masquage de la barre d'onglets. En quittant, on RELÂCHE l'orientation
@@ -50,12 +79,15 @@ export default function PlayerScreen({ route, navigation }) {
 
   // itemId est un ÉTAT : l'enchaînement (épisode suivant) change l'épisode EN
   // PLACE sur le même lecteur, sans re-naviguer — seul moyen de continuer la
-  // lecture écran verrouillé (iOS refuse de démarrer un nouveau lecteur en
-  // arrière-plan). route.params ne fournit que l'épisode initial.
+  // lecture écran verrouillé. route.params ne fournit que l'épisode initial.
   const [currentItemId, setCurrentItemId] = useState(route.params.itemId);
+  const currentItemIdRef = useRef(currentItemId);
+  currentItemIdRef.current = currentItemId;
   const [item, setItem] = useState(null);
   const [source, setSource] = useState(null);
   const [startSeconds, setStartSeconds] = useState(0);
+  const startSecondsRef = useRef(0);
+  startSecondsRef.current = startSeconds;
   const [ready, setReady] = useState(false);
   const [nextEpisode, setNextEpisode] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -76,66 +108,169 @@ export default function PlayerScreen({ route, navigation }) {
   const sleepTimerRef = useRef(null);
   const progressReportRef = useRef(null);
   const playSessionRef = useRef(null);
+  // Méthode de lecture réelle déclarée à Jellyfin (DirectPlay / DirectStream / Transcode).
+  const playMethodRef = useRef('DirectPlay');
   const announcedSegmentRef = useRef(null);
-  const endHandledRef = useRef(false);
   // Garde : une seule bascule vers le fichier local par épisode.
   const switchedToLocalRef = useRef(false);
+  const itemRef = useRef(null);
+  itemRef.current = item;
+  const nextEpisodeRef = useRef(null);
+  nextEpisodeRef.current = nextEpisode;
 
-  // Prépare la source : fichier local si téléchargé, sinon négociation avec le
-  // serveur (lecture directe pour MP4, remux HLS pour MKV et autres).
+  // --- Enchaînement des épisodes ---
+  // Épisode dont la fin a déjà été traitée : un second signal de fin pour le
+  // MÊME épisode est ignoré (Android émet playToEnd plusieurs fois).
+  const endedItemIdRef = useRef(null);
+  // Vrai entre le passage à l'épisode suivant et le moment où le nouveau média
+  // est prêt : aucun signal de fin n'est pris en compte pendant ce temps.
+  const advancingRef = useRef(false);
+  // Épisode réellement chargé dans le lecteur natif, et dernière source donnée
+  // à replaceAsync (évite de recharger une source déjà en place).
+  const loadedItemIdRef = useRef(null);
+  const loadedSourceRef = useRef(null);
+  // Épisode suivant préparé pendant la lecture (source négociée à l'avance).
+  const prefetchRef = useRef(null);
+  // Épisode déjà chargé nativement par advanceTo : l'effet de chargement le
+  // reprend tel quel, sans requête réseau.
+  const preloadedRef = useRef(null);
+  // Épisode dont l'arrêt a déjà été signalé au serveur par advanceTo.
+  const stopReportedRef = useRef(null);
+  // Intention de lecture : vraie au chargement d'un média, remise à faux
+  // seulement quand l'utilisateur met volontairement en pause.
+  const wantsPlayRef = useRef(true);
+
+  // UN SEUL lecteur pour toute la durée de l'écran : source constante (null) →
+  // il n'est jamais recréé. Chaque épisode est chargé via replaceAsync, ce qui
+  // garde vivante la session de lecture et permet l'enchaînement écran verrouillé.
+  const player = useVideoPlayer(null);
+
+  // PiP automatique coupé en quittant le lecteur ; fenêtre PiP fermée (croix)
+  // = pause, et pas de relance automatique au prochain « prêt ».
+  const pip = usePictureInPictureLifecycle(player, () => {
+    wantsPlayRef.current = false;
+  });
+
+  const statusEvent = useEvent(player, 'statusChange', { status: player?.status });
+  const status = statusEvent.status;
+  const nativeErrorMessage = statusEvent?.error?.message;
+  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
+  const { currentTime } = useEvent(player, 'timeUpdate', {
+    currentTime: 0,
+    currentLiveTimestamp: 0,
+    currentOffsetFromLive: 0,
+    bufferedPosition: 0,
+  });
+
+  // Applique les réglages au média chargé puis lance la lecture.
+  const startPlayback = useCallback(
+    (startSec) => {
+      // Arrière-plan + contrôles système (commun aux 3 lecteurs).
+      configureBackgroundPlayback(player);
+      player.playbackRate = settingsRef.current.playbackSpeed;
+      player.timeUpdateEventInterval = 1;
+      if (startSec > 0) player.currentTime = startSec;
+      player.play();
+    },
+    [player]
+  );
+
+  // Prépare la source d'un élément : fichier local si téléchargé, sinon
+  // négociation avec le serveur (lecture directe ou remux/transcodage HLS).
+  const prepareSource = useCallback(async (it) => {
+    const d = dlRef.current;
+    const s = settingsRef.current;
+    const a = authRef.current;
+    const metadata = buildMetadata(it);
+    const startSec = (it.UserData?.PlaybackPositionTicks || 0) / api.TICKS_PER_SECOND;
+    if (d.isDownloaded(it.Id)) {
+      return {
+        source: { uri: d.localUriFor(it.Id), metadata },
+        playSessionId: null,
+        playMethod: 'DirectPlay',
+        startSeconds: startSec,
+        adIndex: null,
+      };
+    }
+    // Piste audiodescription choisie côté serveur si l'option est active.
+    const adIndex = s.preferAudioDescription ? api.findAudioDescriptionIndex(it) : null;
+    const pb = await api.resolvePlayback(a.server, a.token, a.userId, it.Id, {
+      audioStreamIndex: adIndex,
+      maxBitrate: s.maxBitrate,
+    });
+    return {
+      source: { uri: pb.uri, metadata },
+      playSessionId: pb.playSessionId,
+      playMethod: pb.playMethod || 'DirectPlay',
+      startSeconds: startSec,
+      adIndex,
+    };
+  }, []);
+
+  // Chargement de l'épisode courant (initial ET épisodes enchaînés en place).
   useEffect(() => {
     let alive = true;
-    // Remise à zéro par épisode (initial ET épisodes enchaînés en place).
-    setReady(false);
-    setItem(null);
-    setSource(null);
-    setNextEpisode(null);
-    setChapters([]);
-    setSegments([]);
-    setStartSeconds(0);
-    setLoadError(null);
-    endHandledRef.current = false;
+    const pre =
+      preloadedRef.current && preloadedRef.current.itemId === currentItemId
+        ? preloadedRef.current
+        : null;
+    preloadedRef.current = null;
+    prefetchRef.current = null;
     announcedSegmentRef.current = null;
-    playSessionRef.current = null;
+    setNextEpisode(null);
+    setSegments([]);
+    setLoadError(null);
+
+    if (pre) {
+      // Déjà chargé et lancé dans le lecteur par advanceTo : on synchronise
+      // simplement l'interface, sans aucune requête bloquante.
+      playSessionRef.current = pre.playSessionId;
+      playMethodRef.current = pre.playMethod || 'DirectPlay';
+      setItem(pre.item);
+      setChapters(pre.item.Chapters || []);
+      setTrickplay(api.makeTrickplay(auth.server, auth.token, pre.item));
+      setStartSeconds(pre.startSeconds);
+      setSource(pre.source);
+      if (pre.adIndex != null) {
+        AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
+      }
+      // Le média a pu devenir prêt avant ce rendu : fin du changement d'épisode.
+      if (player.status === 'readyToPlay') advancingRef.current = false;
+    } else {
+      setReady(false);
+      setItem(null);
+      setSource(null);
+      setChapters([]);
+      setStartSeconds(0);
+      playSessionRef.current = null;
+      playMethodRef.current = 'DirectPlay';
+    }
+
     (async () => {
-      const it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId);
-      if (!alive) return;
-      setItem(it);
-      setChapters(it.Chapters || []);
-      setTrickplay(api.makeTrickplay(auth.server, auth.token, it));
-      const resumeTicks = it.UserData?.PlaybackPositionTicks || 0;
-      setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
-      // Métadonnées affichées et annoncées sur l'écran verrouillé / les AirPods.
-      const metadata = {
-        title: it.Name,
-        artist:
-          it.Type === 'Episode'
-            ? `${it.SeriesName || ''}${it.IndexNumber ? ` — épisode ${it.IndexNumber}` : ''}`.trim()
-            : 'JellyAccess',
-      };
-      if (isDownloaded(currentItemId)) {
-        setSource({ uri: localUriFor(currentItemId), metadata });
-      } else {
+      let it = pre ? pre.item : null;
+      if (!it) {
+        it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId);
+        if (!alive) return;
+        setItem(it);
+        setChapters(it.Chapters || []);
+        setTrickplay(api.makeTrickplay(auth.server, auth.token, it));
+        let prepared;
         try {
-          // Piste audiodescription choisie côté serveur si l'option est active.
-          const adIndex = settings.preferAudioDescription
-            ? api.findAudioDescriptionIndex(it)
-            : null;
-          const pb = await api.resolvePlayback(auth.server, auth.token, auth.userId, currentItemId, {
-            audioStreamIndex: adIndex,
-            maxBitrate: settings.maxBitrate,
-          });
-          if (!alive) return;
-          playSessionRef.current = pb.playSessionId;
-          setSource({ uri: pb.uri, metadata });
-          if (adIndex != null) {
-            AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
-          }
+          prepared = await prepareSource(it);
         } catch (e) {
           if (!alive) return;
+          advancingRef.current = false;
           setLoadError(e.message || 'Lecture impossible.');
           AccessibilityInfo.announceForAccessibility('Erreur : ' + (e.message || 'lecture impossible'));
           return;
+        }
+        if (!alive) return;
+        playSessionRef.current = prepared.playSessionId;
+        playMethodRef.current = prepared.playMethod;
+        setStartSeconds(prepared.startSeconds);
+        setSource(prepared.source);
+        if (prepared.adIndex != null) {
+          AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
         }
       }
       // Marqueurs intro / générique (si le serveur les fournit).
@@ -146,66 +281,51 @@ export default function PlayerScreen({ route, navigation }) {
       if (it.Type === 'Episode' && it.SeriesId && it.SeasonId) {
         try {
           const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, it.SeriesId, it.SeasonId);
+          if (!alive) return;
           const idx = eps.findIndex((e) => e.Id === it.Id);
           if (idx >= 0 && idx < eps.length - 1) setNextEpisode(eps[idx + 1]);
-        } catch (e) {}
+        } catch {}
       }
     })().catch(() => {});
     return () => {
       alive = false;
     };
-  }, [currentItemId, auth]);
+  }, [currentItemId, auth, player, prepareSource]);
 
-  // UN SEUL lecteur pour toute la durée de l'écran : source constante (null) →
-  // il n'est jamais recréé (useVideoPlayer recrée le lecteur quand la source
-  // change). On charge chaque épisode via replaceAsync ci-dessous, ce qui garde
-  // vivante la session audio et permet l'enchaînement écran verrouillé.
-  const player = useVideoPlayer(null);
-
-  // Intention de lecture : vraie au chargement d'un média, remise à faux
-  // seulement quand l'utilisateur met volontairement en pause. Sert de filet
-  // de sécurité pour l'enchaînement automatique (voir l'effet readyToPlay).
-  const wantsPlayRef = useRef(true);
-  // Charge la source dans le lecteur UNIQUE via replaceAsync (ne le recrée pas,
-  // n'interrompt pas la session audio) puis applique les réglages et démarre.
-  // Rejoué à CHAQUE épisode → l'enchaînement fonctionne même écran verrouillé.
+  // Charge la source dans le lecteur UNIQUE via replaceAsync puis démarre.
+  // Ignoré si cette source y est déjà (épisode enchaîné nativement par advanceTo).
   useEffect(() => {
     if (!player || !source) return;
+    if (loadedSourceRef.current === source) return;
+    loadedSourceRef.current = source;
+    loadedItemIdRef.current = currentItemIdRef.current;
     let cancelled = false;
     wantsPlayRef.current = true;
     (async () => {
       try {
         await player.replaceAsync(source);
         if (cancelled) return;
-        // Arrière-plan + AirPlay + contrôles système / magic tap (commun aux 3 lecteurs).
-        configureBackgroundPlayback(player);
-        player.playbackRate = settings.playbackSpeed;
-        player.timeUpdateEventInterval = 1;
-        if (startSeconds > 0) player.currentTime = startSeconds;
-        player.play();
-      } catch (e) {}
+        startPlayback(startSecondsRef.current);
+      } catch {}
     })();
     return () => {
       cancelled = true;
     };
-  }, [player, source, startSeconds]);
+  }, [player, source, startPlayback]);
 
-  const statusEvent = useEvent(player, 'statusChange', { status: player?.status });
-  const status = statusEvent.status;
-  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
-
-  // Sélectionne la piste audiodescription si l'option est active, et expose
-  // les pistes audio / sous-titres disponibles pour le choix manuel.
+  // Média prêt : fin d'un éventuel changement d'épisode, sélection de la piste
+  // audiodescription si l'option est active, et liste des pistes disponibles.
   useEffect(() => {
     if (status !== 'readyToPlay' || !player) return;
+    if (loadedItemIdRef.current === currentItemIdRef.current) advancingRef.current = false;
     setReady(true);
-    // Filet de sécurité : le player.play() de l'effet de chargement peut être
-    // émis juste avant que la source soit prête, puis perdu. Ici la source est
-    // réellement prête → on (re)lance, sauf si l'utilisateur a mis en pause.
+    // Filet de sécurité : le player.play() du chargement peut être émis juste
+    // avant que la source soit prête, puis perdu. On (re)lance ici, sauf si
+    // l'utilisateur a mis en pause.
     if (wantsPlayRef.current) {
       try {
         player.play();
-      } catch (e) {}
+      } catch {}
     }
     try {
       const aTracks = player.availableAudioTracks || [];
@@ -214,7 +334,7 @@ export default function PlayerScreen({ route, navigation }) {
       setSubtitleTracks(sTracks);
       setCurrentAudioId(player.audioTrack?.id ?? null);
       setCurrentSubId(player.subtitleTrack?.id ?? null);
-      if (settings.preferAudioDescription) {
+      if (settingsRef.current.preferAudioDescription) {
         const ad = aTracks.find((t) =>
           /audiodescription|audio.?description|description|ad\b|malvoyant/i.test(
             `${t.label || ''} ${t.language || ''}`
@@ -226,15 +346,42 @@ export default function PlayerScreen({ route, navigation }) {
           AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
         }
       }
-    } catch (e) {}
+    } catch {}
   }, [status, player]);
+
+  // Prépare l'épisode suivant PENDANT la lecture : à la fin, il suffit de le
+  // charger dans le lecteur, sans attendre le réseau (indispensable écran
+  // verrouillé, où le lecteur est à l'arrêt entre deux épisodes).
+  useEffect(() => {
+    if (!nextEpisode) return;
+    let alive = true;
+    const a = authRef.current;
+    (async () => {
+      try {
+        const it = await api.getItem(a.server, a.token, a.userId, nextEpisode.Id);
+        const prepared = await prepareSource(it);
+        if (alive) prefetchRef.current = { itemId: it.Id, item: it, ...prepared };
+      } catch {}
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [nextEpisode, prepareSource]);
+
+  // Remise à zéro de la garde de bascule à chaque nouvel épisode (déclarée
+  // AVANT l'effet de bascule pour s'exécuter en premier).
+  useEffect(() => {
+    switchedToLocalRef.current = false;
+  }, [currentItemId]);
 
   // Bascule automatique vers le FICHIER LOCAL si le téléchargement se termine
   // pendant qu'on regarde en streaming : on reprend à la même seconde, sur le
-  // même lecteur (replaceAsync), sans quitter l'écran. Économise la bande
-  // passante et rend la lecture robuste hors-ligne.
+  // même lecteur (replaceAsync), sans quitter l'écran.
   useEffect(() => {
-    if (!player || !ready || switchedToLocalRef.current) return;
+    if (!player || !ready || !item || switchedToLocalRef.current) return;
+    // Seulement quand le lecteur joue bien l'épisode affiché.
+    if (advancingRef.current || item.Id !== currentItemId) return;
+    if (loadedItemIdRef.current !== currentItemId) return;
     if (!isDownloaded(currentItemId)) return;
     const localUri = localUriFor(currentItemId);
     if (!localUri || source?.uri === localUri) {
@@ -248,31 +395,27 @@ export default function PlayerScreen({ route, navigation }) {
     (async () => {
       try {
         await player.replaceAsync({ uri: localUri, metadata: source?.metadata });
-        player.playbackRate = settings.playbackSpeed;
+        playMethodRef.current = 'DirectPlay'; // fichier local lu tel quel
+        player.playbackRate = settingsRef.current.playbackSpeed;
         if (pos > 0) player.currentTime = pos;
         player.play();
         AccessibilityInfo.announceForAccessibility('Lecture depuis le fichier téléchargé');
-      } catch (e) {}
+      } catch {}
     })();
-  }, [downloads, ready, player, currentItemId]);
+  }, [ready, player, item, currentItemId, source, isDownloaded, localUriFor]);
 
-  // Remise à zéro de la garde de bascule à chaque nouvel épisode.
-  useEffect(() => {
-    switchedToLocalRef.current = false;
-  }, [currentItemId]);
-
-  // Erreur de lecture native (format refusé par iOS, réseau…) : on l'affiche et
-  // on l'annonce au lieu de laisser un écran de commandes figé et muet à 0:00.
+  // Erreur de lecture native (format refusé, réseau…) : on l'affiche et on
+  // l'annonce au lieu de laisser un écran de commandes figé et muet à 0:00.
   useEffect(() => {
     if (status !== 'error') return;
-    const msg = statusEvent?.error?.message || 'format non pris en charge par ce téléphone';
+    advancingRef.current = false;
+    const msg = nativeErrorMessage || 'format non pris en charge par ce téléphone';
     setLoadError('Lecture impossible : ' + msg);
     AccessibilityInfo.announceForAccessibility('Erreur de lecture : ' + msg);
-  }, [status]);
+  }, [status, nativeErrorMessage]);
 
   // Filet anti-blocage : si rien n'est prêt après un long moment (le serveur
-  // prépare peut-être un transcodage), on prévient au lieu de laisser l'utilisateur
-  // devant un écran muet sans aucun retour.
+  // prépare peut-être un transcodage), on prévient l'utilisateur.
   useEffect(() => {
     if (!source || ready) return;
     const t = setTimeout(() => {
@@ -289,7 +432,7 @@ export default function PlayerScreen({ route, navigation }) {
       setCurrentAudioId(track.id);
       setPanel(null);
       AccessibilityInfo.announceForAccessibility(`Piste audio : ${track.label || track.language}`);
-    } catch (e) {}
+    } catch {}
   }
 
   function pickSubtitle(track) {
@@ -300,7 +443,7 @@ export default function PlayerScreen({ route, navigation }) {
       AccessibilityInfo.announceForAccessibility(
         track ? `Sous-titres : ${track.label || track.language}` : 'Sous-titres désactivés'
       );
-    } catch (e) {}
+    } catch {}
   }
 
   function jumpToChapter(ch) {
@@ -334,21 +477,36 @@ export default function PlayerScreen({ route, navigation }) {
   // Rapport de progression au serveur toutes les ~15 s.
   useEffect(() => {
     if (!ready || !item) return;
-    api.reportStart(auth.server, auth.token, item.Id, playSessionRef.current);
+    const a = authRef.current;
+    const itemId = item.Id;
+    const session = playSessionRef.current;
+    api.reportStart(a.server, a.token, itemId, session, playMethodRef.current);
     progressReportRef.current = setInterval(() => {
+      // Le lecteur joue déjà un autre épisode : ne pas mélanger les positions.
+      if (loadedItemIdRef.current !== itemId) return;
       try {
         const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
-        api.reportProgress(auth.server, auth.token, item.Id, ticks, !player.playing, playSessionRef.current);
-      } catch (e) {}
+        api.reportProgress(
+          a.server,
+          a.token,
+          itemId,
+          ticks,
+          !player.playing,
+          session,
+          playMethodRef.current
+        );
+      } catch {}
     }, 15000);
     return () => {
       clearInterval(progressReportRef.current);
+      // Déjà signalé par advanceTo avec la bonne position (avant le changement de média).
+      if (stopReportedRef.current === itemId) return;
       try {
         const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
-        api.reportStopped(auth.server, auth.token, item.Id, ticks, playSessionRef.current);
-      } catch (e) {}
+        api.reportStopped(a.server, a.token, itemId, ticks, session);
+      } catch {}
     };
-  }, [ready, item]);
+  }, [ready, item, player]);
 
   // Timer de sommeil.
   useEffect(() => {
@@ -356,25 +514,24 @@ export default function PlayerScreen({ route, navigation }) {
       sleepTimerRef.current = setTimeout(() => {
         try {
           player.pause();
-        } catch (e) {}
+        } catch {}
         AccessibilityInfo.announceForAccessibility('Minuteur de sommeil : lecture en pause');
       }, sleepMinutes * 60000);
       return () => clearTimeout(sleepTimerRef.current);
     }
-  }, [sleepMinutes, ready]);
+  }, [sleepMinutes, ready, player]);
 
-  // Fin de lecture → épisode suivant automatique.
-  const { currentTime } = useEvent(player, 'timeUpdate', { currentTime: 0, currentLiveTimestamp: 0, currentOffsetFromLive: 0, bufferedPosition: 0 });
   // Pré-téléchargement de l'épisode suivant, uniquement en Wi-Fi pour ne pas
   // consommer de données mobiles.
   useEffect(() => {
     if (!settings.autoDownloadNext || !nextEpisode) return;
-    if (isDownloaded(nextEpisode.Id)) return;
+    const d = dlRef.current;
+    if (d.isDownloaded(nextEpisode.Id)) return;
     let alive = true;
     Network.getNetworkStateAsync()
       .then((state) => {
         if (alive && state.type === Network.NetworkStateType.WIFI) {
-          downloadItem(nextEpisode).catch(() => {});
+          d.downloadItem(nextEpisode).catch(() => {});
           AccessibilityInfo.announceForAccessibility('Téléchargement du prochain épisode lancé');
         }
       })
@@ -384,40 +541,85 @@ export default function PlayerScreen({ route, navigation }) {
     };
   }, [nextEpisode, settings.autoDownloadNext]);
 
-  // Refs à jour pour le callback natif playToEnd (abonné une seule fois).
-  const itemRef = useRef(null);
-  itemRef.current = item;
-  const nextEpisodeRef = useRef(null);
-  nextEpisodeRef.current = nextEpisode;
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  // Passe à l'épisode suivant EN PLACE (même lecteur, pas de navigation).
+  // Si l'épisode a été préparé à l'avance, il est chargé et lancé directement
+  // côté natif, sans attendre le réseau ni un rendu React : c'est ce qui permet
+  // l'enchaînement écran verrouillé. Sinon, chargement classique.
+  const advanceTo = useCallback(
+    async (nextEp) => {
+      if (!nextEp || advancingRef.current) return;
+      advancingRef.current = true;
+      // L'épisode quitté est clos : un signal de fin tardif ne doit plus le relancer.
+      endedItemIdRef.current = currentItemIdRef.current;
+      clearInterval(progressReportRef.current);
+      const leaving = itemRef.current;
+      if (leaving) {
+        // Arrêt signalé MAINTENANT, tant que le lecteur contient encore cet épisode.
+        const a = authRef.current;
+        let ticks = 0;
+        try {
+          ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
+        } catch {}
+        api.reportStopped(a.server, a.token, leaving.Id, ticks, playSessionRef.current);
+        stopReportedRef.current = leaving.Id;
+      }
 
-  // Passe à l'épisode suivant EN PLACE (même lecteur, pas de navigation) : c'est
-  // ce qui permet l'enchaînement quand l'écran est verrouillé.
-  const advanceTo = useCallback((nextEp) => {
-    if (!nextEp) return;
-    endHandledRef.current = false;
-    setCurrentItemId(nextEp.Id);
-  }, []);
+      let pre =
+        prefetchRef.current && prefetchRef.current.itemId === nextEp.Id ? prefetchRef.current : null;
+      if (pre) {
+        // Téléchargé entre-temps : on préfère le fichier local.
+        const d = dlRef.current;
+        if (d.isDownloaded(nextEp.Id)) {
+          const localUri = d.localUriFor(nextEp.Id);
+          if (localUri && pre.source.uri !== localUri) {
+            pre = {
+              ...pre,
+              source: { uri: localUri, metadata: pre.source.metadata },
+              playSessionId: null,
+              playMethod: 'DirectPlay',
+            };
+          }
+        }
+        try {
+          wantsPlayRef.current = true;
+          loadedSourceRef.current = pre.source;
+          loadedItemIdRef.current = nextEp.Id;
+          await player.replaceAsync(pre.source);
+          startPlayback(pre.startSeconds);
+          preloadedRef.current = pre;
+        } catch {
+          // Échec : l'effet de chargement reprendra la voie classique.
+          loadedSourceRef.current = null;
+          preloadedRef.current = null;
+        }
+      }
+      setCurrentItemId(nextEp.Id);
+    },
+    [player, startPlayback]
+  );
 
-  // Fin d'un épisode : suppression auto éventuelle puis enchaînement.
+  // Fin d'un épisode : suppression auto éventuelle puis enchaînement. Traitée
+  // UNE seule fois par épisode, et seulement si le lecteur joue bien l'épisode
+  // courant (pas pendant un changement d'épisode).
   const handleEnd = useCallback(() => {
-    if (endHandledRef.current) return;
-    endHandledRef.current = true;
+    const curId = currentItemIdRef.current;
+    if (advancingRef.current) return;
+    if (loadedItemIdRef.current !== curId) return;
+    if (endedItemIdRef.current === curId) return;
+    endedItemIdRef.current = curId;
     const s = settingsRef.current;
-    const cur = itemRef.current;
-    if (s.autoDeleteWatched && cur && isDownloaded(cur.Id)) {
-      removeDownload(cur.Id);
+    const d = dlRef.current;
+    if (s.autoDeleteWatched && d.isDownloaded(curId)) {
+      d.removeDownload(curId);
       AccessibilityInfo.announceForAccessibility('Téléchargement supprimé automatiquement');
     }
     if (s.autoPlayNext && nextEpisodeRef.current) {
       AccessibilityInfo.announceForAccessibility('Épisode suivant');
       advanceTo(nextEpisodeRef.current);
     }
-  }, [isDownloaded, removeDownload, advanceTo]);
+  }, [advanceTo]);
 
-  // Événement natif de fin : fiable même écran verrouillé (le seuil basé sur
-  // timeUpdate, lui, est ralenti en arrière-plan).
+  // Événement natif de fin : fiable même écran verrouillé.
   useEffect(() => {
     if (!player) return;
     const sub = player.addListener('playToEnd', handleEnd);
@@ -425,10 +627,20 @@ export default function PlayerScreen({ route, navigation }) {
   }, [player, handleEnd]);
 
   // Filet complémentaire au premier plan : déclenche juste avant la toute fin.
+  // Lit la position et la durée RÉELLES du lecteur (pas un état React qui
+  // pourrait encore porter la position de l'épisode précédent).
   useEffect(() => {
-    if (!ready || !player?.duration) return;
-    if (currentTime > 0 && player.duration - currentTime < 1.5) handleEnd();
-  }, [currentTime]);
+    if (!ready || !player || status !== 'readyToPlay') return;
+    const dur = player.duration || 0;
+    const t = player.currentTime || 0;
+    if (dur <= 0 || t <= 0) return;
+    // Durée encore partielle (flux HLS en cours de préparation par le serveur) :
+    // la « fin » apparente n'est pas la fin de l'épisode.
+    const runtime = (itemRef.current?.RunTimeTicks || 0) / api.TICKS_PER_SECOND;
+    if (runtime > 0 && dur < runtime - 5) return;
+    const remaining = dur - t;
+    if (remaining >= 0 && remaining < 1.5) handleEnd();
+  }, [currentTime, ready, player, status, handleEnd]);
 
   function togglePlay() {
     if (player.playing) {
@@ -469,7 +681,7 @@ export default function PlayerScreen({ route, navigation }) {
   function seekTo(seconds) {
     try {
       player.currentTime = seconds;
-    } catch (e) {}
+    } catch {}
   }
 
   // Segment (intro / générique) en cours à la position actuelle.
@@ -478,13 +690,6 @@ export default function PlayerScreen({ route, navigation }) {
     const end = (s.EndTicks || 0) / api.TICKS_PER_SECOND;
     return currentTime >= start && currentTime < end - 0.5;
   });
-
-  const SEGMENT_LABELS = {
-    Intro: "Passer l'introduction",
-    Outro: 'Passer le générique',
-    Recap: 'Passer le résumé',
-    Preview: "Passer l'aperçu",
-  };
 
   function skipSegment() {
     if (!activeSegment) return;
@@ -549,17 +754,9 @@ export default function PlayerScreen({ route, navigation }) {
     );
   }
 
-  if (!source || !item) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator color={colors.accent} size="large" />
-        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
-          Préparation de la lecture…
-        </Text>
-      </View>
-    );
-  }
-
+  // Pendant un chargement, le VideoView reste MONTÉ (le lecteur garde sa
+  // surface) : l'indicateur de chargement s'affiche par-dessus.
+  const loading = !source || !item;
   const duration = player?.duration || 0;
   const pos = currentTime || 0;
 
@@ -572,105 +769,117 @@ export default function PlayerScreen({ route, navigation }) {
         player={player}
         allowsFullscreen
         allowsPictureInPicture
-        startsPictureInPictureAutomatically
+        startsPictureInPictureAutomatically={pip.autoEnter}
+        onPictureInPictureStop={pip.onPictureInPictureStop}
         nativeControls={false}
         accessible={false}
       />
 
-      {/* Couche de toucher plein écran : affiche / masque les commandes. Retirée
-          du lecteur d'écran quand les commandes sont visibles, pour ne pas gêner
-          la navigation TalkBack dans le panneau. */}
-      <Pressable
-        style={StyleSheet.absoluteFill}
-        onPress={toggleControls}
-        accessible={!controlsVisible}
-        accessibilityElementsHidden={controlsVisible}
-        importantForAccessibility={controlsVisible ? 'no-hide-descendants' : 'auto'}
-        accessibilityRole="button"
-        accessibilityLabel={`Vidéo : ${item.Name}. Toucher pour afficher les commandes`}
-      />
-
-      {controlsVisible ? (
-        <View style={styles.overlay} pointerEvents="box-none">
-          <ScrollView style={styles.overlayScroll} contentContainerStyle={styles.content}>
-            <View style={styles.topRow}>
-              <Pressable
-                style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
-                onPress={() => {
-                  tapFeedback();
-                  navigation.goBack();
-                }}
-                android_ripple={ui.ripple}
-                hitSlop={ui.hitSlop}
-                accessible={true}
-                accessibilityRole="button"
-                accessibilityLabel="Retour à l'application"
-              >
-                <Text style={styles.backBtnText} accessible={false}>‹ Retour</Text>
-              </Pressable>
-              <Pressable
-                style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
-                onPress={() => {
-                  tapFeedback();
-                  hideControls();
-                }}
-                android_ripple={ui.ripple}
-                hitSlop={ui.hitSlop}
-                accessible={true}
-                accessibilityRole="button"
-                accessibilityLabel="Masquer les commandes"
-              >
-                <Text style={styles.backBtnText} accessible={false}>Masquer</Text>
-              </Pressable>
-            </View>
-
-            <Text style={styles.title} accessibilityRole="header">
-              {item.Name}
-            </Text>
-            {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
-
-            <PlayerControls
-              player={player}
-              position={pos}
-              duration={duration}
-              trickplay={trickplay}
-              seekStep={settings.skipForwardSeconds}
-              onSeek={seekTo}
-              onAdjust={skip}
-              isPlaying={isPlaying}
-              onTogglePlay={togglePlay}
-              skipBackwardSeconds={settings.skipBackwardSeconds}
-              skipForwardSeconds={settings.skipForwardSeconds}
-              onSkip={skip}
-              activeSegment={activeSegment}
-              segmentLabel={(activeSegment && SEGMENT_LABELS[activeSegment.Type]) || 'Passer ce segment'}
-              onSkipSegment={skipSegment}
-              nextEpisode={nextEpisode}
-              onNextEpisode={() => advanceTo(nextEpisode)}
-              hasChapters={chapters.length > 1}
-              onChapterPrev={() => chapterStep(-1)}
-              onChapterNext={() => chapterStep(1)}
-            />
-
-            <PlayerOptionsPanel
-              panel={panel}
-              setPanel={setPanel}
-              playbackSpeed={settings.playbackSpeed}
-              onSetSpeed={setSpeed}
-              audioTracks={audioTracks}
-              currentAudioId={currentAudioId}
-              onPickAudio={pickAudio}
-              subtitleTracks={subtitleTracks}
-              currentSubId={currentSubId}
-              onPickSubtitle={pickSubtitle}
-              chapters={chapters}
-              onJumpToChapter={jumpToChapter}
-              sleepMinutes={sleepMinutes}
-              onStartSleep={startSleepTimer}
-            />
-          </ScrollView>
+      {loading ? (
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator color={colors.accent} size="large" />
+          <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+            Préparation de la lecture…
+          </Text>
         </View>
-      ) : null}
+      ) : (
+        <>
+          {/* Couche de toucher plein écran : affiche / masque les commandes. Retirée
+              du lecteur d'écran quand les commandes sont visibles, pour ne pas gêner
+              la navigation TalkBack dans le panneau. */}
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={toggleControls}
+            accessible={!controlsVisible}
+            accessibilityElementsHidden={controlsVisible}
+            importantForAccessibility={controlsVisible ? 'no-hide-descendants' : 'auto'}
+            accessibilityRole="button"
+            accessibilityLabel={`Vidéo : ${item.Name}. Toucher pour afficher les commandes`}
+          />
+
+          {controlsVisible ? (
+            <View style={styles.overlay} pointerEvents="box-none">
+              <ScrollView style={styles.overlayScroll} contentContainerStyle={styles.content}>
+                <View style={styles.topRow}>
+                  <Pressable
+                    style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                    onPress={() => {
+                      tapFeedback();
+                      navigation.goBack();
+                    }}
+                    android_ripple={ui.ripple}
+                    hitSlop={ui.hitSlop}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retour à l'application"
+                  >
+                    <Text style={styles.backBtnText} accessible={false}>‹ Retour</Text>
+                  </Pressable>
+                  <Pressable
+                    style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                    onPress={() => {
+                      tapFeedback();
+                      hideControls();
+                    }}
+                    android_ripple={ui.ripple}
+                    hitSlop={ui.hitSlop}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel="Masquer les commandes"
+                  >
+                    <Text style={styles.backBtnText} accessible={false}>Masquer</Text>
+                  </Pressable>
+                </View>
+
+                <Text style={styles.title} accessibilityRole="header">
+                  {item.Name}
+                </Text>
+                {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
+
+                <PlayerControls
+                  player={player}
+                  position={pos}
+                  duration={duration}
+                  trickplay={trickplay}
+                  seekStep={settings.skipForwardSeconds}
+                  onSeek={seekTo}
+                  onAdjust={skip}
+                  isPlaying={isPlaying}
+                  onTogglePlay={togglePlay}
+                  skipBackwardSeconds={settings.skipBackwardSeconds}
+                  skipForwardSeconds={settings.skipForwardSeconds}
+                  onSkip={skip}
+                  activeSegment={activeSegment}
+                  segmentLabel={(activeSegment && SEGMENT_LABELS[activeSegment.Type]) || 'Passer ce segment'}
+                  onSkipSegment={skipSegment}
+                  nextEpisode={nextEpisode}
+                  onNextEpisode={() => advanceTo(nextEpisode)}
+                  hasChapters={chapters.length > 1}
+                  onChapterPrev={() => chapterStep(-1)}
+                  onChapterNext={() => chapterStep(1)}
+                />
+
+                <PlayerOptionsPanel
+                  panel={panel}
+                  setPanel={setPanel}
+                  playbackSpeed={settings.playbackSpeed}
+                  onSetSpeed={setSpeed}
+                  audioTracks={audioTracks}
+                  currentAudioId={currentAudioId}
+                  onPickAudio={pickAudio}
+                  subtitleTracks={subtitleTracks}
+                  currentSubId={currentSubId}
+                  onPickSubtitle={pickSubtitle}
+                  chapters={chapters}
+                  onJumpToChapter={jumpToChapter}
+                  sleepMinutes={sleepMinutes}
+                  onStartSleep={startSleepTimer}
+                />
+              </ScrollView>
+            </View>
+          ) : null}
+        </>
+      )}
     </View>
   );
 }
@@ -680,6 +889,13 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#000' },
   content: { padding: spacing.lg, paddingBottom: spacing.xl },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
+  // Indicateur de chargement posé PAR-DESSUS la vidéo (qui reste montée).
+  loadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: colors.bg,
+  },
   loadingText: { color: colors.textDim, marginTop: spacing.md },
   errorText: { color: colors.danger, fontSize: 16, textAlign: 'center', padding: spacing.xl },
   errorBtn: {
