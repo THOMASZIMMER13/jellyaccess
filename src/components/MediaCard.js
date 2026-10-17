@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, Pressable, Image, StyleSheet } from 'react-native';
 import { colors, spacing, formatDuration, actionsHint, ui } from '../theme';
 import { imageUrl } from '../api/jellyfin';
@@ -20,6 +20,10 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
   const { auth } = useAuth();
   const showActionMenu = useActionMenu();
   const [imgFailed, setImgFailed] = useState(false);
+  // Actions les plus récentes : le menu d'appui long les relit en direct, donc
+  // un menu ouvert suit l'état (ex. téléchargement qui se termine).
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
   const tag = item.ImageTags?.Primary;
   const uri = auth && tag && !imgFailed ? imageUrl(auth.server, item.Id, tag) : null;
 
@@ -76,7 +80,9 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
     <Pressable
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       onPress={onPress}
-      onLongPress={actions?.length ? () => showActionMenu(item.Name, actions) : undefined}
+      onLongPress={
+        actions?.length ? () => showActionMenu(item.Name, () => actionsRef.current) : undefined
+      }
       android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
       accessible={true}
       accessibilityRole="button"

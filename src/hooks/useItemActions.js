@@ -5,21 +5,29 @@ import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 
 /**
- * Actions communes proposées dans le rotor VoiceOver pour un élément média.
- * Centralisé ici pour que l'accueil, les bibliothèques et les listes
- * d'épisodes offrent exactement les mêmes possibilités.
+ * Actions communes proposées pour un élément média (menu d'actions TalkBack /
+ * appui long). Centralisé ici pour que l'accueil, les bibliothèques et les
+ * listes d'épisodes offrent exactement les mêmes possibilités.
+ *
+ * L'état de téléchargement (téléchargé / en cours / absent) est lu en direct
+ * dans DownloadContext : les actions et le badge suivent ses changements sans
+ * rechargement manuel de l'écran.
  *
  * ⚠️ Les `name` sont en français : VoiceOver annonce le `name` et ignore le
  * `label` sur la nouvelle architecture iOS (react-native#53496).
  *
- * @param onChanged rappelé après une modification, pour rafraîchir la liste.
+ * @param onChanged rappelé après une modification CÔTÉ SERVEUR (vu, favori…),
+ *   pour rafraîchir la liste.
  */
 export function useItemActions(onChanged) {
   const { auth } = useAuth();
-  const { downloadItem, isDownloaded, removeDownload } = useDownloads();
+  const { downloadItem, isDownloaded, removeDownload, cancelDownload, active } = useDownloads();
   const navigation = useNavigation();
 
   const isPlayable = (item) => item.Type === 'Movie' || item.Type === 'Episode';
+
+  // Téléchargement en cours (progression connue ou indéterminée).
+  const isDownloading = (item) => active?.[item.Id] !== undefined;
 
   function hintFor(item) {
     return isPlayable(item) ? 'Toucher deux fois pour lancer la lecture' : undefined;
@@ -31,6 +39,20 @@ export function useItemActions(onChanged) {
     return `${verb} cet élément`;
   }
 
+  /**
+   * Badge d'état de téléchargement pour MediaCard (affiché ET ajouté au libellé
+   * lu par le lecteur d'écran). undefined si l'élément n'est pas concerné.
+   */
+  function downloadBadgeFor(item) {
+    if (!isPlayable(item)) return undefined;
+    if (isDownloaded(item.Id)) return '✓ Téléchargé';
+    if (isDownloading(item)) {
+      const p = active[item.Id];
+      return p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours';
+    }
+    return undefined;
+  }
+
   async function toggleFavorite(item) {
     const next = !item.UserData?.IsFavorite;
     AccessibilityInfo.announceForAccessibility(
@@ -39,7 +61,7 @@ export function useItemActions(onChanged) {
     try {
       await api.setFavorite(auth.server, auth.token, auth.userId, item.Id, next);
       onChanged?.();
-    } catch (e) {
+    } catch {
       AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
     }
   }
@@ -52,7 +74,7 @@ export function useItemActions(onChanged) {
     try {
       await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, next);
       onChanged?.();
-    } catch (e) {
+    } catch {
       AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
     }
   }
@@ -66,21 +88,26 @@ export function useItemActions(onChanged) {
         onPress: async () => {
           await removeDownload(item.Id);
           AccessibilityInfo.announceForAccessibility(`${item.Name} supprimé du stockage`);
-          onChanged?.();
         },
       },
     ]);
   }
 
+  // Lance le téléchargement. downloadItem rend la main dès que la tâche native
+  // DÉMARRE : la fin réelle (« terminé ») et l'échec sont annoncés par
+  // DownloadContext. On n'annonce donc ici que le lancement.
   async function startDownload(item) {
     AccessibilityInfo.announceForAccessibility(`Téléchargement de ${item.Name} lancé`);
     try {
       await downloadItem(item);
-      AccessibilityInfo.announceForAccessibility(`${item.Name} téléchargé`);
-      onChanged?.();
-    } catch (e) {
+    } catch {
       AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name}`);
     }
+  }
+
+  async function stopDownload(item) {
+    await cancelDownload(item.Id);
+    AccessibilityInfo.announceForAccessibility(`Téléchargement de ${item.Name} annulé`);
   }
 
   /**
@@ -94,6 +121,11 @@ export function useItemActions(onChanged) {
         acts.push({
           name: labelFor(item, 'Supprimer') + ' téléchargé',
           onPress: () => confirmDeleteDownload(item),
+        });
+      } else if (isDownloading(item)) {
+        acts.push({
+          name: 'Annuler le téléchargement',
+          onPress: () => stopDownload(item),
         });
       } else {
         acts.push({
@@ -130,5 +162,5 @@ export function useItemActions(onChanged) {
     return acts;
   }
 
-  return { actionsFor, hintFor };
+  return { actionsFor, hintFor, downloadBadgeFor };
 }

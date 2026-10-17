@@ -54,9 +54,10 @@ export default function HomeScreen({ navigation }) {
     setSections(secs);
   }, [auth]);
 
-  // Après un favori ou un téléchargement, on recharge l'accueil pour que les
-  // statuts annoncés par VoiceOver restent justes.
-  const { actionsFor, hintFor } = useItemActions(load);
+  // Après un favori ou un « vu », on recharge l'accueil pour que les statuts
+  // annoncés restent justes. L'état de téléchargement, lui, est local et suivi
+  // en direct (badge + actions), sans rechargement.
+  const { actionsFor, hintFor, downloadBadgeFor } = useItemActions(load);
 
   useFocusEffect(
     useCallback(() => {
@@ -95,7 +96,7 @@ export default function HomeScreen({ navigation }) {
             AccessibilityInfo.announceForAccessibility(`${item.Name} retiré de la liste`);
             try {
               await api.removeFromResume(auth.server, auth.token, auth.userId, item.Id);
-            } catch (e) {
+            } catch {
               AccessibilityInfo.announceForAccessibility('Le serveur a refusé, la liste est rétablie');
               load();
             }
@@ -170,6 +171,11 @@ export default function HomeScreen({ navigation }) {
           item={item}
           onPress={() => openItem(item, section.kind)}
           hint={hintFor(item)}
+          badge={
+            section.kind === 'library' || section.kind === 'folder'
+              ? undefined
+              : downloadBadgeFor(item)
+          }
           actions={sectionActions(item, section.kind)}
         />
       )}

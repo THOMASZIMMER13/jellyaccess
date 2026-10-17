@@ -60,9 +60,9 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [sortKey, setSortKey] = useState('name');
   const loadingRef = useRef(false);
   const sort = SORTS.find((s) => s.key === sortKey) || SORTS[0];
-  // Après un favori ou un téléchargement, on recharge pour que les statuts
-  // annoncés par VoiceOver restent justes.
-  const { actionsFor, hintFor } = useItemActions(() => setReloadKey((k) => k + 1));
+  // Après un favori ou un « vu », on recharge pour que les statuts annoncés
+  // restent justes. L'état de téléchargement est suivi en direct (badge).
+  const { actionsFor, hintFor, downloadBadgeFor } = useItemActions(() => setReloadKey((k) => k + 1));
 
   useLayoutEffect(() => {
     // Le nom du dossier parcouru sert d'en-tête, quel qu'il soit.
@@ -104,6 +104,9 @@ export default function LibraryItemsScreen({ route, navigation }) {
       return () => {
         alive = false;
       };
+      // reloadKey n'est pas lu ici : c'est un DÉCLENCHEUR volontaire (changé par
+      // les actions vu/favori) qui relance le chargement.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fetchPage, reloadKey])
   );
 
@@ -115,7 +118,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
       const r = await fetchPage(items.length);
       setItems((prev) => [...prev, ...r.items]);
       setTotal(r.total);
-    } catch (e) {
+    } catch {
       AccessibilityInfo.announceForAccessibility('Chargement de la suite impossible');
     } finally {
       loadingRef.current = false;
@@ -227,6 +230,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
           item={item}
           onPress={() => openItem(item)}
           hint={hintFor(item)}
+          badge={downloadBadgeFor(item)}
           actions={actionsFor(item)}
         />
       )}

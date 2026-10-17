@@ -10,6 +10,9 @@
  * Usage :
  *   const showActionMenu = useActionMenu();
  *   showActionMenu('Titre', [{ name, onPress }, …]);
+ *   // ou, pour un menu qui suit l'état en direct (ex. téléchargement qui se
+ *   // termine pendant que le menu est ouvert) : une fonction qui renvoie la liste.
+ *   showActionMenu('Titre', () => actionsCourantes);
  */
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import {
@@ -23,19 +26,33 @@ import {
 } from 'react-native';
 import { colors, spacing, ui } from '../theme';
 import { selectionFeedback } from '../utils/haptics';
+import { useDownloads } from './DownloadContext';
+
+// Liste d'actions : un tableau figé, ou une fonction relue à chaque rendu.
+function resolveActions(source) {
+  const list = typeof source === 'function' ? source() : source;
+  return Array.isArray(list) ? list : [];
+}
 
 const ActionMenuContext = createContext(null);
 
 export function ActionMenuProvider({ children }) {
-  const [menu, setMenu] = useState(null); // { title, actions }
+  const [menu, setMenu] = useState(null); // { title, source }
+  // Abonnement aux téléchargements : le fournisseur se re-rend quand leur état
+  // change, ce qui relit la liste d'un menu ouvert (source = fonction) au lieu
+  // de garder l'action d'avant (« Télécharger » alors que c'est terminé).
+  useDownloads();
 
-  const showActionMenu = useCallback((title, actions) => {
-    if (!actions || !actions.length) return;
-    setMenu({ title: title || 'Actions', actions });
+  const showActionMenu = useCallback((title, source) => {
+    const initial = resolveActions(source);
+    if (!initial.length) return;
+    setMenu({ title: title || 'Actions', source });
     AccessibilityInfo.announceForAccessibility(
-      `${title || 'Actions'}, ${actions.length} action${actions.length > 1 ? 's' : ''}`
+      `${title || 'Actions'}, ${initial.length} action${initial.length > 1 ? 's' : ''}`
     );
   }, []);
+
+  const actions = menu ? resolveActions(menu.source) : [];
 
   const close = useCallback(() => setMenu(null), []);
 
@@ -48,7 +65,7 @@ export function ActionMenuProvider({ children }) {
       setTimeout(() => {
         try {
           onPress();
-        } catch (e) {}
+        } catch {}
       }, 120);
     },
     []
@@ -66,7 +83,7 @@ export function ActionMenuProvider({ children }) {
               {menu?.title}
             </Text>
             <ScrollView style={styles.scroll}>
-              {menu?.actions.map((a, i) => (
+              {actions.map((a, i) => (
                 <Pressable
                   key={`${a.name}-${i}`}
                   style={({ pressed }) => [styles.item, pressed && ui.pressed]}
