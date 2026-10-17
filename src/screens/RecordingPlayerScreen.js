@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, ScrollView } from 'react-native';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import SeekBar from '../components/SeekBar';
 import AirPlayRow from '../components/AirPlayRow';
 import { shortTime as fmt, configureBackgroundPlayback } from '../utils/mediaUtils';
@@ -18,8 +19,14 @@ export default function RecordingPlayerScreen({ route }) {
   const [loadError, setLoadError] = useState(null);
   const configuredRef = useRef(false);
 
-  const source = url ? { uri: url, metadata: { title: name || 'Enregistrement' } } : null;
+  // Source stable (useMemo) : un nouvel objet à chaque rendu relancerait l'effet.
+  const source = useMemo(
+    () => (url ? { uri: url, metadata: { title: name || 'Enregistrement' } } : null),
+    [url, name]
+  );
   const player = useVideoPlayer(source);
+  // PiP automatique coupé en quittant le lecteur ; fenêtre PiP fermée = pause.
+  const pip = usePictureInPictureLifecycle(player);
 
   useEffect(() => {
     if (!player || !source || configuredRef.current) return;
@@ -28,7 +35,7 @@ export default function RecordingPlayerScreen({ route }) {
     try {
       player.timeUpdateEventInterval = 1;
       player.play();
-    } catch (e) {}
+    } catch {}
   }, [player, source]);
 
   const { status } = useEvent(player, 'statusChange', { status: player?.status });
@@ -63,7 +70,7 @@ export default function RecordingPlayerScreen({ route }) {
   function seekTo(sec) {
     try {
       player.currentTime = sec;
-    } catch (e) {}
+    } catch {}
   }
 
   const duration = player?.duration || 0;
@@ -75,7 +82,8 @@ export default function RecordingPlayerScreen({ route }) {
         player={player}
         allowsFullscreen
         allowsPictureInPicture
-        startsPictureInPictureAutomatically
+        startsPictureInPictureAutomatically={pip.autoEnter}
+        onPictureInPictureStop={pip.onPictureInPictureStop}
         nativeControls={false}
         accessible={true}
         accessibilityLabel={`Enregistrement : ${name || ''}`}
