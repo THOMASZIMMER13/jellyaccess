@@ -2,10 +2,14 @@
  * Contexte des réglages (vitesse, audiodescription auto, sauts, débit…).
  *
  * Chargés d'abord en local (AsyncStorage) pour un démarrage rapide et hors
- * ligne, puis synchronisés avec le serveur Jellyfin (DisplayPreferences) afin de
- * suivre l'utilisateur sur tous ses appareils. La synchronisation est optionnelle.
+ * ligne, PUIS — une fois le chargement local terminé, jamais en parallèle —
+ * synchronisés avec le serveur Jellyfin (DisplayPreferences) afin de suivre
+ * l'utilisateur sur tous ses appareils. La synchronisation est optionnelle et
+ * se décide appareil par appareil ; les réglages propres au téléphone (voir
+ * NON_SYNCED_KEYS dans api/jellyfin.js) ne quittent jamais l'appareil.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import * as api from '../api/jellyfin';
@@ -40,19 +44,31 @@ export const BITRATE_OPTIONS = [
   { value: 2000000, label: '2 Mb/s', a11y: '2 mégabits par seconde, économie de données' },
 ];
 
+function logWarn(what, e) {
+  console.warn(`[settings] ${what}`, e?.message);
+}
+
 export function SettingsProvider({ children }) {
   const { auth } = useAuth();
   const [settings, setSettings] = useState(DEFAULTS);
-  const loadedRef = useRef(false);
+  // Vrai une fois les réglages du téléphone chargés : la synchro serveur et les
+  // envois attendent ce moment (sinon course entre les deux chargements).
+  const [localReady, setLocalReady] = useState(false);
+  const localReadyRef = useRef(false);
+  // Valeurs à jour pour les callbacks (évite de lire un `settings` figé).
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const authRef = useRef(auth);
+  authRef.current = auth;
   const pushTimer = useRef(null);
 
   // Écrit les réglages en local SANS le jeton (qui va dans SecureStore).
   const persistLocal = useCallback((obj) => {
     const { recorderToken, ...rest } = obj;
-    AsyncStorage.setItem(KEY, JSON.stringify(rest)).catch(() => {});
+    AsyncStorage.setItem(KEY, JSON.stringify(rest)).catch((e) => logWarn('enregistrement local impossible', e));
   }, []);
 
-  // Étape 1 : chargement local immédiat, rapide et hors ligne. Le jeton vient du
+  // Étape 1 : chargement local, rapide et hors ligne. Le jeton vient du
   // trousseau chiffré ; s'il n'y est pas encore mais qu'un ancien blob en clair
   // le contient, on le migre puis on réécrit le blob purgé.
   useEffect(() => {
@@ -61,14 +77,23 @@ export function SettingsProvider({ children }) {
       try {
         const raw = await AsyncStorage.getItem(KEY);
         if (raw) base = JSON.parse(raw);
-      } catch (e) {}
+      } catch (e) {
+        logWarn('lecture des réglages impossible', e);
+        base = {};
+        AccessibilityInfo.announceForAccessibility('Réglages illisibles, valeurs par défaut utilisées');
+      }
       let token = '';
       try {
         token = (await SecureStore.getItemAsync(RECORDER_TOKEN_KEY)) || '';
-      } catch (e) {}
+      } catch (e) {
+        logWarn('lecture du jeton du service d\'enregistrement impossible', e);
+        AccessibilityInfo.announceForAccessibility(
+          "Jeton du service d'enregistrement illisible, à ressaisir dans Réglages"
+        );
+      }
       if (!token && base.recorderToken) {
         token = base.recorderToken;
-        SecureStore.setItemAsync(RECORDER_TOKEN_KEY, token).catch(() => {});
+        SecureStore.setItemAsync(RECORDER_TOKEN_KEY, token).catch((e) => logWarn('migration du jeton impossible', e));
       }
       if (base.recorderToken) {
         // Retire la copie en clair de l'ancien blob.
@@ -76,33 +101,37 @@ export function SettingsProvider({ children }) {
         persistLocal(base);
       }
       setSettings((prev) => ({ ...prev, ...base, recorderToken: token }));
-      loadedRef.current = true;
+      localReadyRef.current = true;
+      setLocalReady(true);
     })();
   }, [persistLocal]);
 
-  // Étape 2 : quand un compte est actif, on récupère les réglages du serveur.
-  // S'ils existent, ils font foi — c'est le principe même de la synchronisation.
+  // Étape 2 : APRÈS le chargement local, et seulement si la synchro est activée
+  // SUR CE TÉLÉPHONE, on applique les réglages du serveur (ils font foi pour les
+  // clés partagées ; getSyncedSettings a déjà retiré les clés propres à l'appareil).
+  // Relancé au changement de compte.
+  const userId = auth?.userId;
+  const server = auth?.server;
   useEffect(() => {
-    if (!auth) return;
+    const a = authRef.current;
+    if (!localReady || !a) return;
+    if (settingsRef.current.syncSettings === false) return;
     let alive = true;
     api
-      .getSyncedSettings(auth.server, auth.token, auth.userId)
+      .getSyncedSettings(a.server, a.token, a.userId)
       .then((remote) => {
-        if (alive && remote && settings.syncSettings !== false) {
-          // Mise à jour fonctionnelle : ne pas repartir d'un `settings` figé.
-          // getSyncedSettings a déjà retiré les champs sensibles côté serveur.
-          setSettings((prev) => {
-            const merged = { ...prev, ...remote };
-            persistLocal(merged);
-            return merged;
-          });
-        }
+        if (!alive || !remote || settingsRef.current.syncSettings === false) return;
+        setSettings((prev) => {
+          const merged = { ...prev, ...remote };
+          persistLocal(merged);
+          return merged;
+        });
       })
-      .catch(() => {});
+      .catch((e) => logWarn('lecture des réglages du serveur impossible', e));
     return () => {
       alive = false;
     };
-  }, [auth?.userId]);
+  }, [localReady, userId, server, persistLocal]);
 
   const update = useCallback(
     (patch) => {
@@ -111,19 +140,26 @@ export function SettingsProvider({ children }) {
         persistLocal(next); // blob local sans le jeton
         // Le jeton, s'il change, va dans le trousseau chiffré uniquement.
         if ('recorderToken' in patch) {
-          SecureStore.setItemAsync(RECORDER_TOKEN_KEY, patch.recorderToken || '').catch(() => {});
+          SecureStore.setItemAsync(RECORDER_TOKEN_KEY, patch.recorderToken || '').catch((e) =>
+            logWarn('enregistrement du jeton impossible', e)
+          );
         }
-        // Pousse vers le serveur, avec un léger délai pour regrouper les changements.
-        if (auth && next.syncSettings !== false) {
+        // Pousse vers le serveur (léger délai pour regrouper les changements),
+        // jamais avant la fin du chargement local : on y enverrait les valeurs
+        // par défaut.
+        const a = authRef.current;
+        if (a && localReadyRef.current && next.syncSettings !== false) {
           clearTimeout(pushTimer.current);
           pushTimer.current = setTimeout(() => {
-            api.saveSyncedSettings(auth.server, auth.token, auth.userId, next).catch(() => {});
+            api
+              .saveSyncedSettings(a.server, a.token, a.userId, next)
+              .catch((e) => logWarn('envoi des réglages au serveur impossible', e));
           }, 800);
         }
         return next;
       });
     },
-    [auth, persistLocal]
+    [persistLocal]
   );
 
   const value = useMemo(() => ({ settings, update }), [settings, update]);

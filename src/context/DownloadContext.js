@@ -25,6 +25,10 @@ import { useAuth } from './AuthContext';
 const DownloadContext = createContext(null);
 const KEY = 'jellyaccess.downloads';
 
+function logWarn(what, e) {
+  console.warn(`[downloads] ${what}`, e?.message);
+}
+
 // Dossier système où la lib écrit les fichiers (chemin « nu », sans file://).
 // Repli sur le dossier documents d'expo si la constante native n'est pas prête.
 const BASE =
@@ -69,7 +73,9 @@ export function DownloadProvider({ children }) {
   const updateDownloads = useCallback((updater) => {
     setDownloads((prev) => {
       const next = updater(prev);
-      AsyncStorage.setItem(KEY, JSON.stringify(next));
+      AsyncStorage.setItem(KEY, JSON.stringify(next)).catch((e) =>
+        logWarn('enregistrement de la liste impossible', e)
+      );
       return next;
     });
   }, []);
@@ -92,7 +98,9 @@ export function DownloadProvider({ children }) {
       try {
         const info = await FileSystem.getInfoAsync(localUri);
         size = info.size || 0;
-      } catch (e) {}
+      } catch (e) {
+        logWarn('taille du fichier inconnue', e);
+      }
       updateDownloads((prev) => ({
         ...prev,
         [itemId]: { item: slimItem(item), localUri, sizeBytes: size, status: 'done' },
@@ -118,7 +126,9 @@ export function DownloadProvider({ children }) {
           AccessibilityInfo.announceForAccessibility(`${item.Name || 'Téléchargement'} terminé`);
           try {
             completeHandler(id);
-          } catch (e) {}
+          } catch (e) {
+            logWarn('fin de tâche non signalée au système', e);
+          }
         })
         .error(() => {
           clearActive(id);
@@ -137,12 +147,17 @@ export function DownloadProvider({ children }) {
         showNotificationsEnabled: true,
         showCompletionNotification: false,
       });
-    } catch (e) {}
+    } catch (e) {
+      logWarn('configuration du téléchargeur impossible', e);
+    }
 
-    // Liste des téléchargements terminés.
-    AsyncStorage.getItem(KEY).then((raw) => {
-      if (raw) setDownloads(JSON.parse(raw));
-    });
+    // Liste des téléchargements terminés (protégée : une liste abîmée ne doit
+    // pas planter l'app, on repart d'une liste vide).
+    AsyncStorage.getItem(KEY)
+      .then((raw) => {
+        if (raw) setDownloads(JSON.parse(raw));
+      })
+      .catch((e) => logWarn('lecture de la liste impossible', e));
 
     // Ré-attache les téléchargements lancés avant la fermeture de l'app.
     (async () => {
@@ -152,7 +167,10 @@ export function DownloadProvider({ children }) {
           setActive((a) => ({ ...a, [task.id]: 0 }));
           wireTask(task);
         });
-      } catch (e) {}
+      } catch (e) {
+        logWarn('ré-attachement des tâches impossible', e);
+        AccessibilityInfo.announceForAccessibility('Impossible de retrouver les téléchargements en cours');
+      }
     })();
   }, [wireTask]);
 
@@ -169,7 +187,10 @@ export function DownloadProvider({ children }) {
         try {
           const full = await api.getItem(auth.server, auth.token, auth.userId, item.Id);
           container = full?.MediaSources?.[0]?.Container || full?.Container || null;
-        } catch (e) {}
+        } catch (e) {
+          // Sans conteneur connu, le serveur convertit en MP4 : sans risque.
+          logWarn('conteneur inconnu', e);
+        }
       }
       const url = api.downloadUrl(auth.server, auth.token, item.Id, container);
 
@@ -189,10 +210,17 @@ export function DownloadProvider({ children }) {
   const pauseDownload = useCallback(async (itemId) => {
     const task = tasksRef.current.get(itemId);
     if (!task) return;
+    const item = task.metadata?.item || { Id: itemId, Name: '' };
     try {
       await task.pause();
-    } catch (e) {}
-    const item = task.metadata?.item || { Id: itemId, Name: '' };
+    } catch (e) {
+      // Échec : la tâche continue ; on ne prétend pas l'avoir mise en pause.
+      logWarn('mise en pause impossible', e);
+      AccessibilityInfo.announceForAccessibility(
+        `Impossible de mettre en pause ${item.Name || 'ce téléchargement'}`
+      );
+      return;
+    }
     setPaused((p) => ({ ...p, [itemId]: item }));
     setActive((a) => {
       const c = { ...a };
@@ -215,7 +243,20 @@ export function DownloadProvider({ children }) {
         setActive((a) => ({ ...a, [itemId]: -1 }));
         try {
           await task.resume();
-        } catch (e) {}
+        } catch (e) {
+          // Échec : la tâche revient dans « En pause », et on le dit.
+          logWarn('reprise impossible', e);
+          setActive((a) => {
+            const c = { ...a };
+            delete c[itemId];
+            return c;
+          });
+          if (item) setPaused((p) => ({ ...p, [itemId]: item }));
+          AccessibilityInfo.announceForAccessibility(
+            `Impossible de reprendre ${item?.Name || 'ce téléchargement'}`
+          );
+          return;
+        }
         AccessibilityInfo.announceForAccessibility(`Reprise du téléchargement de ${item?.Name || ''}`.trim());
       } else if (item) {
         // Tâche perdue (app fermée) : on relance depuis le début.
@@ -232,11 +273,15 @@ export function DownloadProvider({ children }) {
       if (task) {
         try {
           await task.stop();
-        } catch (e) {}
+        } catch (e) {
+          logWarn('arrêt de la tâche impossible', e);
+        }
       }
       try {
         await FileSystem.deleteAsync(toFileUri(destForId(itemId)), { idempotent: true });
-      } catch (e) {}
+      } catch (e) {
+        logWarn('suppression du fichier partiel impossible', e);
+      }
       clearActive(itemId);
       setPaused((p) => {
         if (!p[itemId]) return p;
@@ -256,7 +301,9 @@ export function DownloadProvider({ children }) {
         try {
           await downloadItem(it);
           started++;
-        } catch (e) {}
+        } catch (e) {
+          logWarn(`lancement impossible pour ${it?.Name || it?.Id}`, e);
+        }
       }
       return { total: items.length, started };
     },
@@ -269,7 +316,14 @@ export function DownloadProvider({ children }) {
       if (entry) {
         try {
           await FileSystem.deleteAsync(entry.localUri, { idempotent: true });
-        } catch (e) {}
+        } catch (e) {
+          // L'entrée disparaît quand même de la liste ; le fichier restant sera
+          // repris par le nettoyage des fichiers orphelins.
+          logWarn('suppression du fichier impossible', e);
+          AccessibilityInfo.announceForAccessibility(
+            `Le fichier de ${entry.item?.Name || 'ce téléchargement'} n'a pas pu être effacé`
+          );
+        }
       }
       updateDownloads((prev) => {
         const next = { ...prev };
