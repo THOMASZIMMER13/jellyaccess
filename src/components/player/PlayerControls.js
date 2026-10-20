@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { useEvent } from 'expo';
 import SeekBar from '../SeekBar';
 import AirPlayRow from '../AirPlayRow';
 import { tapFeedback } from '../../utils/haptics';
@@ -11,14 +12,25 @@ const HIT = { top: 10, bottom: 10, left: 10, right: 10 };
 const RIPPLE = { color: 'rgba(255,255,255,0.22)', borderless: true, radius: 44 };
 const RIPPLE_DARK = { color: 'rgba(0,0,0,0.20)', borderless: true, radius: 44 };
 
+// Barre de progression abonnée SEULE au temps de lecture (1 fois par seconde) :
+// ni PlayerControls ni PlayerScreen ne se re-rendent à chaque seconde.
+function TimedSeekBar({ player, ...rest }) {
+  const { currentTime } = useEvent(player, 'timeUpdate', {
+    currentTime: player?.currentTime || 0,
+    currentLiveTimestamp: 0,
+    currentOffsetFromLive: 0,
+    bufferedPosition: 0,
+  });
+  return <SeekBar position={currentTime || 0} duration={player?.duration || 0} {...rest} />;
+}
+
 /**
  * Contrôles de transport du lecteur — design « premium » (cercle/pilule, ombres,
  * ripple Android, haptique) mais logique inchangée (tout vient de PlayerScreen).
+ * La position et la durée sont lues sur le lecteur par TimedSeekBar.
  */
 export default function PlayerControls({
   player,
-  position,
-  duration,
   trickplay,
   seekStep,
   onSeek,
@@ -47,9 +59,8 @@ export default function PlayerControls({
     <>
       <AirPlayRow player={player} />
 
-      <SeekBar
-        position={position}
-        duration={duration}
+      <TimedSeekBar
+        player={player}
         onSeek={onSeek}
         onAdjust={onAdjust}
         step={seekStep}

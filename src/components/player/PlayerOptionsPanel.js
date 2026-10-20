@@ -49,12 +49,35 @@ function Chip({ label, a11y, selected, onPress }) {
   );
 }
 
+// Deux listes de pistes équivalentes pour l'affichage : mêmes pistes, mêmes
+// noms (les listes sont recalculées à chaque rendu du lecteur).
+function sameTracks(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((t, i) => t.id === b[i].id && trackName(t, i) === trackName(b[i], i));
+}
+
+// Mémoïsation : le panneau ne se re-rend que si ce qu'il affiche change. Les
+// rappels reçus sont à identité stable (useStableCallback dans PlayerScreen).
+function propsEqual(prev, next) {
+  for (const key of Object.keys(next)) {
+    if (key === 'audioTracks' || key === 'subtitleTracks') {
+      if (!sameTracks(prev[key], next[key])) return false;
+    } else if (!Object.is(prev[key], next[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export default React.memo(PlayerOptionsPanel, propsEqual);
+
 /**
  * Panneau d'options du lecteur (présentation pure) : un seul accordéon déplié à
  * la fois. La logique (sélection de piste, vitesse, minuteur…) reste dans
  * PlayerScreen et est passée via les callbacks.
  */
-export default function PlayerOptionsPanel({
+function PlayerOptionsPanel({
   panel,
   setPanel,
   playbackSpeed,

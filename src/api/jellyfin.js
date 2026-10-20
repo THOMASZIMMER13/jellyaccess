@@ -1,5 +1,6 @@
 // Client API Jellyfin — toutes les requêtes réseau passent par ici.
 import { Platform } from 'react-native';
+import { sameLanguage } from '../utils/mediaUtils';
 
 const CLIENT = 'JellyAccess';
 // Nom d'appareil affiché dans le tableau de bord Jellyfin (purement cosmétique).
@@ -339,49 +340,197 @@ function isDirectPlayContainer(container) {
 // → quasi zéro CPU sur le NAS, qui n'a pas de transcodage matériel).
 // Les pistes audio hors de cette liste (DTS, TrueHD…) déclenchent toujours une
 // conversion côté serveur, même dans un MKV.
-const DEVICE_PROFILE = {
-  MaxStreamingBitrate: 120000000,
-  DirectPlayProfiles: [
-    {
-      Container: 'mp4,m4v,mov,mkv,webm',
-      Type: 'Video',
-      VideoCodec: 'h264,hevc,vp9',
-      AudioCodec: 'aac,mp3,ac3,eac3,flac,alac,opus,vorbis',
-    },
-  ],
-  TranscodingProfiles: [
-    {
-      Container: 'mp4',
-      Type: 'Video',
-      VideoCodec: 'hevc,h264',
-      AudioCodec: 'aac,mp3,ac3,eac3',
-      Protocol: 'hls',
-      Context: 'Streaming',
-      MinSegments: 1,
-      BreakOnNonKeyFrames: true,
-    },
-  ],
-  CodecProfiles: [],
-  SubtitleProfiles: [],
-};
+//
+// Dolby (AC3 / E-AC3) : ExoPlayer ne le lit que si le téléphone a un décodeur
+// matériel, ce qui est rare. Par défaut il est donc retiré des DEUX profils
+// (sinon le serveur le recopierait tel quel dans le flux HLS) : le NAS copie la
+// vidéo et ne convertit que l'audio en AAC. Le réglage « Mon téléphone décode
+// le Dolby » le réactive.
+//
+// `fallback` : repli après une erreur du lecteur natif.
+//  - 1 = audio : plus de lecture directe, vidéo copiée, audio converti (léger) ;
+//  - 2 = vidéo : plus de lecture directe, vidéo ré-encodée en H.264 (lourd pour
+//        le NAS, mais lisible par tous les téléphones).
+const MAX_STREAMING_BITRATE = 120000000;
+function buildDeviceProfile({ dolby = false, fallback = 0 } = {}) {
+  const dolbyCodecs = dolby ? ',ac3,eac3' : '';
+  return {
+    MaxStreamingBitrate: MAX_STREAMING_BITRATE,
+    DirectPlayProfiles:
+      fallback > 0
+        ? []
+        : [
+            {
+              Container: 'mp4,m4v,mov,mkv,webm',
+              Type: 'Video',
+              VideoCodec: 'h264,hevc,vp9',
+              AudioCodec: `aac,mp3${dolbyCodecs},flac,alac,opus,vorbis`,
+            },
+          ],
+    TranscodingProfiles: [
+      {
+        Container: 'mp4',
+        Type: 'Video',
+        VideoCodec: fallback >= 2 ? 'h264' : 'hevc,h264',
+        AudioCodec: fallback > 0 ? 'aac,mp3' : `aac,mp3${dolbyCodecs}`,
+        Protocol: 'hls',
+        Context: 'Streaming',
+        MinSegments: 1,
+        BreakOnNonKeyFrames: true,
+      },
+    ],
+    CodecProfiles: [],
+    // Sous-titres TEXTE uniquement (les sous-titres image PGS / VobSub ne sont
+    // pas déclarés : les incruster forcerait un ré-encodage lourd sur le NAS).
+    //  - Embed : lecture directe, ExoPlayer lit les sous-titres intégrés au MKV / MP4 ;
+    //  - Hls   : flux converti, le serveur les fournit en WebVTT dans le flux HLS.
+    // Pas de méthode « External » : expo-video ne sait pas charger un fichier de
+    // sous-titres séparé (VideoSource n'a pas de champ pour cela).
+    SubtitleProfiles: [
+      { Format: 'srt', Method: 'Embed' },
+      { Format: 'subrip', Method: 'Embed' },
+      { Format: 'ass', Method: 'Embed' },
+      { Format: 'ssa', Method: 'Embed' },
+      { Format: 'vtt', Method: 'Embed' },
+      { Format: 'webvtt', Method: 'Embed' },
+      { Format: 'vtt', Method: 'Hls' },
+    ],
+  };
+}
+
+// --- Choix des pistes (langues préférées, audiodescription) ---
+
+// Préférences de lecture du compte Jellyfin (langues audio / sous-titres, mode
+// des sous-titres). Une seule requête par jeton ; null si le serveur ne répond pas.
+const userConfigCache = new Map(); // token -> Promise<Configuration | null>
+export function getUserConfiguration(server, token) {
+  if (!userConfigCache.has(token)) {
+    userConfigCache.set(
+      token,
+      request(server, '/Users/Me', { token, timeoutMs: 8000 })
+        .then((u) => u?.Configuration || null)
+        .catch(() => {
+          userConfigCache.delete(token); // réessai à la prochaine lecture
+          return null;
+        })
+    );
+  }
+  return userConfigCache.get(token);
+}
+
+// Piste audiodescription, d'après les métadonnées du SERVEUR (titre du flux) :
+// une seule règle pour toute l'app. « AD » doit être un mot entier.
+const AUDIO_DESCRIPTION_RE = /audio[\s-]?description|audiodescription|malvoyant|descriptive|\bAD\b/i;
+export function findAudioDescriptionStream(streams) {
+  return (
+    (streams || []).find(
+      (s) =>
+        s.Type === 'Audio' && AUDIO_DESCRIPTION_RE.test(`${s.DisplayTitle || ''} ${s.Title || ''}`)
+    ) || null
+  );
+}
+
+/**
+ * Pistes à demander au serveur, d'après les flux de l'élément, les préférences
+ * du compte et les réglages de l'app. Renvoie { audio, subtitle } :
+ *  - audio : Index du flux, ou null (piste par défaut du serveur) ;
+ *  - subtitle : Index du flux, -1 (aucun sous-titre) ou null (choix du serveur).
+ */
+export function pickStreams(streams, config, { preferAudioDescription } = {}) {
+  const all = streams || [];
+  const audios = all.filter((s) => s.Type === 'Audio');
+  // Sous-titres texte seulement (voir SubtitleProfiles).
+  const subs = all.filter((s) => s.Type === 'Subtitle' && s.IsTextSubtitleStream !== false);
+
+  let audio = null;
+  const ad = preferAudioDescription ? findAudioDescriptionStream(all) : null;
+  if (ad) audio = ad.Index;
+  else if (config?.AudioLanguagePreference) {
+    const pref = audios.find((s) => sameLanguage(s.Language, config.AudioLanguagePreference));
+    if (pref) audio = pref.Index;
+  }
+
+  if (!config) return { audio, subtitle: null };
+  const subPref = config.SubtitleLanguagePreference;
+  const inPrefLang = (s) => !subPref || sameLanguage(s.Language, subPref);
+  const forced = subs.find((s) => s.IsForced && inPrefLang(s)) || subs.find((s) => s.IsForced);
+  let subtitle = null;
+  switch (config.SubtitleMode) {
+    case 'None':
+      subtitle = -1;
+      break;
+    case 'Always': {
+      const s = subs.find(inPrefLang) || subs.find((x) => x.IsDefault);
+      subtitle = s ? s.Index : -1;
+      break;
+    }
+    case 'OnlyForced':
+      subtitle = forced ? forced.Index : -1;
+      break;
+    case 'Smart': {
+      // Sous-titres seulement si l'audio retenu n'est pas dans la langue des sous-titres.
+      const chosen =
+        audios.find((s) => s.Index === audio) || audios.find((s) => s.IsDefault) || audios[0];
+      if (subPref && chosen && !sameLanguage(chosen.Language, subPref)) {
+        const s = subs.find(inPrefLang);
+        subtitle = s ? s.Index : forced ? forced.Index : -1;
+      } else {
+        subtitle = forced ? forced.Index : -1;
+      }
+      break;
+    }
+    default: {
+      // « Default » : pistes marquées par défaut ou forcées dans le fichier.
+      const s = subs.find((x) => x.IsDefault) || forced;
+      subtitle = s ? s.Index : -1;
+    }
+  }
+  return { audio, subtitle };
+}
+
+// Raisons de conversion (TranscodeReasons) qui imposent de RÉ-ENCODER la
+// vidéo. Les autres (conteneur, audio, sous-titres) ne font que ré-emballer la
+// vidéo telle quelle : c'est un DirectStream pour Jellyfin.
+const VIDEO_TRANSCODE_REASON =
+  /^(Video\w*|RefFramesNotSupported|AnamorphicVideoNotSupported|InterlacedVideoNotSupported|ContainerBitrateExceedsLimit)$/;
+
+function transcodeReasons(ms) {
+  if (Array.isArray(ms?.TranscodeReasons) && ms.TranscodeReasons.length) return ms.TranscodeReasons;
+  const url = ms?.TranscodingUrl || '';
+  const q = url.includes('?') ? url.slice(url.indexOf('?') + 1) : '';
+  const raw = new URLSearchParams(q).get('TranscodeReasons') || '';
+  return raw.split(',').map((r) => r.trim()).filter(Boolean);
+}
+
+// Méthode réelle d'un flux converti par le serveur, d'après ses raisons :
+// vidéo ré-encodée → 'Transcode' ; vidéo copiée → 'DirectStream'.
+function convertedPlayMethod(ms, fallback = 0) {
+  if (fallback >= 2) return 'Transcode'; // vidéo ré-encodée en H.264 imposée
+  const reasons = transcodeReasons(ms);
+  if (!reasons.length) return ms?.SupportsDirectStream ? 'DirectStream' : 'Transcode';
+  return reasons.some((r) => VIDEO_TRANSCODE_REASON.test(r)) ? 'Transcode' : 'DirectStream';
+}
 
 // Négocie avec le serveur la meilleure façon de lire un élément.
 // Renvoie { uri, mediaSource, playSessionId, playMethod }, où playMethod est la
 // méthode réellement utilisée, à déclarer à Jellyfin :
 //  - 'DirectPlay'   : fichier d'origine lu tel quel ;
-//  - 'DirectStream' : flux du serveur que Jellyfin annonce comme simple
-//                     ré-emballage (SupportsDirectStream, copie des pistes) ;
-//  - 'Transcode'    : flux converti par le serveur (codec, plafond de débit…).
+//  - 'DirectStream' : flux du serveur où la vidéo est COPIÉE (ré-emballage,
+//                     audio ou sous-titres éventuellement convertis) ;
+//  - 'Transcode'    : flux où la vidéo est ré-encodée (codec, plafond de débit…).
+// La distinction se fait d'après les TranscodeReasons (convertedPlayMethod).
+// Options : `dolby` (le téléphone décode AC3 / E-AC3), `fallback` (1 ou 2 :
+// repli après une erreur de lecture, voir buildDeviceProfile).
 export async function resolvePlayback(
   server,
   token,
   userId,
   itemId,
-  { audioStreamIndex, maxBitrate } = {}
+  { audioStreamIndex, subtitleStreamIndex, maxBitrate, dolby = false, fallback = 0 } = {}
 ) {
   const base = server.replace(/\/$/, '');
-  const bitrate = maxBitrate > 0 ? maxBitrate : DEVICE_PROFILE.MaxStreamingBitrate;
-  const profile = { ...DEVICE_PROFILE, MaxStreamingBitrate: bitrate };
+  const bitrate = maxBitrate > 0 ? maxBitrate : MAX_STREAMING_BITRATE;
+  const profile = { ...buildDeviceProfile({ dolby, fallback }), MaxStreamingBitrate: bitrate };
   // Un plafond de débit impose un vrai transcodage : on retire la lecture
   // directe pour que le serveur respecte la limite.
   if (maxBitrate > 0) profile.DirectPlayProfiles = [];
@@ -392,6 +541,8 @@ export async function resolvePlayback(
     MaxStreamingBitrate: bitrate,
   };
   if (audioStreamIndex != null) body.AudioStreamIndex = audioStreamIndex;
+  // -1 = aucun sous-titre ; null = choix du serveur.
+  if (subtitleStreamIndex != null) body.SubtitleStreamIndex = subtitleStreamIndex;
   const info = await request(base, `/Items/${itemId}/PlaybackInfo?UserId=${userId}`, {
     method: 'POST',
     token,
@@ -401,10 +552,14 @@ export async function resolvePlayback(
   if (!ms) throw new Error('Aucune source de lecture renvoyée par le serveur.');
   let uri;
   let playMethod;
-  if (maxBitrate > 0 && ms.TranscodingUrl) {
-    // Plafond de débit : vrai transcodage imposé.
+  if ((maxBitrate > 0 || fallback > 0) && ms.TranscodingUrl) {
+    // Plafond de débit, ou repli après une erreur : flux converti imposé.
     uri = `${base}${ms.TranscodingUrl}`;
-    playMethod = 'Transcode';
+    playMethod = convertedPlayMethod(ms, fallback);
+  } else if (fallback > 0) {
+    // Repli demandé mais le serveur ne propose aucun flux converti : rien de
+    // plus à tenter, l'appelant affiche l'erreur.
+    throw new Error('le serveur ne propose pas de version convertie');
   } else if (ms.SupportsDirectPlay && isDirectPlayContainer(ms.Container)) {
     // Fichier d'origine (MP4, MKV, WebM…) lu directement par ExoPlayer.
     uri = `${base}/Videos/${itemId}/stream?static=true&mediaSourceId=${ms.Id}&api_key=${token}`;
@@ -412,25 +567,12 @@ export async function resolvePlayback(
   } else if (ms.TranscodingUrl) {
     // Flux HLS préparé par le serveur : ré-emballage ou conversion.
     uri = `${base}${ms.TranscodingUrl}`;
-    playMethod = ms.SupportsDirectStream ? 'DirectStream' : 'Transcode';
+    playMethod = convertedPlayMethod(ms, fallback);
   } else {
     uri = `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
     playMethod = 'DirectPlay';
   }
   return { uri, mediaSource: ms, playSessionId: info.PlaySessionId, playMethod };
-}
-
-// Repère la piste audiodescription dans les MediaStreams d'un élément.
-export function findAudioDescriptionIndex(item) {
-  const streams = item?.MediaStreams || [];
-  const ad = streams.find(
-    (s) =>
-      s.Type === 'Audio' &&
-      /audiodescription|audio.?description|malvoyant|\bad\b/i.test(
-        `${s.DisplayTitle || ''} ${s.Title || ''}`
-      )
-  );
-  return ad ? ad.Index : null;
 }
 
 // URL de téléchargement : fichier d'origine s'il est déjà en MP4/MOV, sinon
@@ -455,11 +597,26 @@ export function downloadUrl(server, token, itemId, container) {
 // Suivi de la progression côté serveur (reprendre plus tard, sur tous les appareils).
 // PlaySessionId permet aussi au serveur d'arrêter son ffmpeg à la fin d'un remux.
 // playMethod : méthode réelle ('DirectPlay' | 'DirectStream' | 'Transcode').
-export function reportStart(server, token, itemId, playSessionId, playMethod = 'DirectPlay') {
+// `streams` (facultatif) : { mediaSourceId, audioStreamIndex, subtitleStreamIndex }
+// — source et pistes réellement lues, pour un tableau de bord Jellyfin exact.
+function playbackDetails(streams = {}) {
+  const d = { CanSeek: true };
+  if (streams.mediaSourceId) d.MediaSourceId = streams.mediaSourceId;
+  if (streams.audioStreamIndex != null) d.AudioStreamIndex = streams.audioStreamIndex;
+  if (streams.subtitleStreamIndex != null) d.SubtitleStreamIndex = streams.subtitleStreamIndex;
+  return d;
+}
+
+export function reportStart(server, token, itemId, playSessionId, playMethod = 'DirectPlay', streams) {
   return request(server, '/Sessions/Playing', {
     method: 'POST',
     token,
-    body: { ItemId: itemId, PlayMethod: playMethod, PlaySessionId: playSessionId },
+    body: {
+      ItemId: itemId,
+      PlayMethod: playMethod,
+      PlaySessionId: playSessionId,
+      ...playbackDetails(streams),
+    },
   }).catch(() => {});
 }
 
@@ -470,7 +627,8 @@ export function reportProgress(
   positionTicks,
   isPaused,
   playSessionId,
-  playMethod = 'DirectPlay'
+  playMethod = 'DirectPlay',
+  streams
 ) {
   return request(server, '/Sessions/Playing/Progress', {
     method: 'POST',
@@ -481,10 +639,23 @@ export function reportProgress(
       IsPaused: !!isPaused,
       PlayMethod: playMethod,
       PlaySessionId: playSessionId,
+      ...playbackDetails(streams),
     },
   })
     .then(() => true)
     .catch(() => false); // false = non reçu (hors ligne) : la position est gardée en local
+}
+
+// Filet de sécurité : demande au serveur d'arrêter l'encodage (ffmpeg) d'une
+// session, au cas où le signal « Stopped » se serait perdu. Sans attente ni
+// erreur remontée ; à n'appeler que pour un flux converti (DirectStream /
+// Transcode) — en lecture directe, il n'y a aucun ffmpeg à arrêter.
+export function stopActiveEncoding(server, token, playSessionId) {
+  if (!playSessionId) return Promise.resolve(false);
+  const q = new URLSearchParams({ deviceId: DEVICE_ID, playSessionId }).toString();
+  return request(server, `/Videos/ActiveEncodings?${q}`, { method: 'DELETE', token })
+    .then(() => true)
+    .catch(() => false);
 }
 
 export function reportStopped(server, token, itemId, positionTicks, playSessionId) {
@@ -516,6 +687,7 @@ const NON_SYNCED_KEYS = [
   'autoDownloadNext',
   'maxBitrate',
   'syncSettings',
+  'deviceDecodesDolby', // dépend du téléphone, pas du compte
 ];
 
 function stripNonSynced(obj) {

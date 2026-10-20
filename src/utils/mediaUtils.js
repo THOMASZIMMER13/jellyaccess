@@ -72,14 +72,31 @@ const LANGUAGE_NAMES = {
   nl: 'néerlandais',
 };
 
+// Clé de comparaison d'une langue : « fre », « fra » et « fr » donnent la même.
+function languageKey(code) {
+  const c = String(code || '').trim().toLowerCase();
+  if (!c) return '';
+  return LANGUAGE_NAMES[c] || c;
+}
+
+// Vrai si deux codes de langue (ISO 639-1 ou 639-2) désignent la même langue.
+// Faux si l'un des deux est inconnu.
+export function sameLanguage(a, b) {
+  const ka = languageKey(a);
+  return !!ka && ka === languageKey(b);
+}
+
 /**
  * Nom d'une piste (audio ou sous-titres) pour l'affichage et TalkBack :
- * son libellé, sinon sa langue traduite, sinon le code brut, sinon « Piste N »
+ * son libellé (piste du lecteur `label`, ou flux du serveur `DisplayTitle`),
+ * sinon sa langue traduite, sinon le code brut, sinon « Piste N »
  * (`index` à partir de 0). Jamais « undefined ».
  */
 export function trackName(track, index) {
   if (track?.label) return track.label;
-  const code = track?.language ? String(track.language).trim() : '';
+  if (track?.DisplayTitle) return track.DisplayTitle;
+  const raw = track?.language || track?.Language; // lecteur : language ; serveur : Language
+  const code = raw ? String(raw).trim() : '';
   if (code) return LANGUAGE_NAMES[code.toLowerCase()] || code;
   return `Piste ${(index ?? 0) + 1}`;
 }

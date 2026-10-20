@@ -1,12 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, Alert } from 'react-native';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
-import { useKeepAwake } from 'expo-keep-awake';
 import { useLiveTV } from '../context/LiveTVContext';
 import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import AirPlayRow from '../components/AirPlayRow';
 import { configureBackgroundPlayback } from '../utils/mediaUtils';
 import { tapFeedback } from '../utils/haptics';
@@ -19,22 +19,32 @@ export default function LivePlayerScreen({ route, navigation }) {
   const { channels } = useLiveTV();
   const { settings } = useSettings();
   const prompt = usePrompt();
-  useKeepAwake();
+  // Pas de useKeepAwake : expo-video garde l'écran allumé PENDANT la lecture
+  // (keepScreenOnWhilePlaying, vrai par défaut) ; en pause, l'écran peut s'éteindre.
   const [index, setIndex] = useState(route.params?.index || 0);
   const channel = channels[index];
   const [loadError, setLoadError] = useState(null);
   const titleRef = useA11yFocus();
   const configuredRef = useRef(false);
 
-  const source = channel
-    ? { uri: channel.url, metadata: { title: channel.name, artist: channel.group || 'TV en direct' } }
-    : null;
+  // Source mémorisée : un nouvel objet à chaque rendu relancerait les effets.
+  const source = useMemo(
+    () =>
+      channel
+        ? { uri: channel.url, metadata: { title: channel.name, artist: channel.group || 'TV en direct' } }
+        : null,
+    [channel]
+  );
   const player = useVideoPlayer(source);
 
+  // PiP : même cycle de vie que les autres lecteurs (pas de fenêtre fantôme en
+  // quittant l'écran, pause quand on ferme la fenêtre PiP).
+  const pip = usePictureInPictureLifecycle(player);
+
+  // Nouvelle chaîne : réglages et lecture à réappliquer.
   useEffect(() => {
-    if (!player || !source) return;
     configuredRef.current = false;
-  }, [index]);
+  }, [source]);
 
   useEffect(() => {
     if (!player || !source || configuredRef.current) return;
@@ -42,8 +52,10 @@ export default function LivePlayerScreen({ route, navigation }) {
     configureBackgroundPlayback(player);
     try {
       player.play();
-    } catch (e) {}
-  }, [player, source, index]);
+    } catch {
+      // Lecteur pas encore prêt : l'erreur éventuelle est annoncée via le statut.
+    }
+  }, [player, source]);
 
   const { status } = useEvent(player, 'statusChange', { status: player?.status });
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
@@ -139,6 +151,8 @@ export default function LivePlayerScreen({ route, navigation }) {
         player={player}
         allowsFullscreen
         allowsPictureInPicture
+        startsPictureInPictureAutomatically={pip.autoEnter}
+        onPictureInPictureStop={pip.onPictureInPictureStop}
         nativeControls={false}
         accessible={true}
         accessibilityLabel={`Vidéo en direct : ${channel.name}`}

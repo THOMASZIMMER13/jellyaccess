@@ -12,7 +12,6 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { useKeepAwake } from 'expo-keep-awake';
 import * as Network from 'expo-network';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
@@ -22,7 +21,13 @@ import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
 import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import { focusElement } from '../hooks/useA11yFocus';
-import { shortTime as formatTime, configureBackgroundPlayback, trackName } from '../utils/mediaUtils';
+import {
+  shortTime as formatTime,
+  configureBackgroundPlayback,
+  trackName,
+  sameLanguage,
+  seasonNumber,
+} from '../utils/mediaUtils';
 import {
   getLocalProgress,
   saveLocalProgress,
@@ -58,6 +63,38 @@ function announceAudioDescriptionOnce(ref, itemId) {
   AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
 }
 
+// Flux d'un type (« Audio », « Subtitle ») INTÉGRÉS au fichier, dans l'ordre du
+// serveur : ce sont ceux qu'ExoPlayer expose en lecture directe.
+function embeddedStreams(item, type) {
+  return (item?.MediaStreams || []).filter((s) => s.Type === type && !s.IsExternal);
+}
+
+// Piste du lecteur correspondant au flux serveur `index` : même rang parmi les
+// flux intégrés du même type. Prudence : si les nombres diffèrent, ou si les
+// langues connues ne concordent pas, on ne devine pas (null) plutôt que de
+// choisir la mauvaise piste.
+function matchPlayerTrack(playerTracks, streams, index) {
+  if (index == null || index < 0) return null;
+  const pos = streams.findIndex((s) => s.Index === index);
+  if (pos < 0 || !playerTracks || playerTracks.length !== streams.length) return null;
+  const t = playerTracks[pos];
+  if (t?.language && streams[pos].Language && !sameLanguage(t.language, streams[pos].Language)) {
+    return null;
+  }
+  return t || null;
+}
+
+const NO_CHOICE = { itemId: null, audio: null, subtitle: null, defaultAudio: null, defaultSubtitle: null };
+
+// Fonction à identité STABLE qui appelle toujours la version la plus récente
+// de `fn` : permet au panneau d'options mémoïsé de ne pas se re-rendre à chaque
+// rendu du lecteur.
+function useStableCallback(fn) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback((...args) => ref.current(...args), []);
+}
+
 // Métadonnées affichées et annoncées sur l'écran verrouillé / la notification.
 function buildMetadata(it) {
   return {
@@ -69,27 +106,61 @@ function buildMetadata(it) {
   };
 }
 
-// Hors ligne : épisode TÉLÉCHARGÉ qui suit `current` dans la même saison
-// (même série, même saison, numéro immédiatement supérieur parmi les fichiers
-// présents). Repli quand le serveur ne peut pas donner la liste des épisodes.
+// Hors ligne : épisode TÉLÉCHARGÉ qui suit `current` — le suivant de la même
+// saison parmi les fichiers présents, sinon le premier épisode téléchargé de la
+// saison suivante. Repli quand le serveur ne peut pas donner la liste.
 function findNextDownloaded(downloads, current) {
   if (!current || current.Type !== 'Episode' || current.IndexNumber == null) return null;
-  let best = null;
+  // Le résumé enregistré au téléchargement n'a pas de numéro de saison : on le
+  // tire du nom (« Saison 2 »). 999 = nom sans numéro (spéciaux…), ignoré.
+  const curSeason = seasonNumber(current.SeasonName);
+  let best = null; // même saison, épisode suivant
+  let bestNextSeason = null; // sinon : premier épisode de la saison suivante
   for (const d of Object.values(downloads || {})) {
     const it = d?.item;
     if (d?.status !== 'done' || !it || it.Type !== 'Episode' || it.Id === current.Id) continue;
-    if (it.SeriesName !== current.SeriesName || it.SeasonName !== current.SeasonName) continue;
-    if (it.IndexNumber == null || it.IndexNumber <= current.IndexNumber) continue;
-    if (!best || it.IndexNumber < best.IndexNumber) best = it;
+    if (it.SeriesName !== current.SeriesName || it.IndexNumber == null) continue;
+    if (it.SeasonName === current.SeasonName) {
+      if (it.IndexNumber <= current.IndexNumber) continue;
+      if (!best || it.IndexNumber < best.IndexNumber) best = it;
+    } else {
+      const s = seasonNumber(it.SeasonName);
+      if (curSeason === 999 || s === 999 || s <= curSeason) continue;
+      const bs = bestNextSeason ? seasonNumber(bestNextSeason.SeasonName) : Infinity;
+      if (s < bs || (s === bs && it.IndexNumber < bestNextSeason.IndexNumber)) bestNextSeason = it;
+    }
   }
-  return best;
+  return best || bestNextSeason;
+}
+
+// Épisode suivant d'après le serveur : le suivant de la saison, ou, en fin de
+// saison, le premier épisode de la saison suivante (dans l'ordre, et non le
+// « prochain non vu » de NextUp, qui sauterait des épisodes lors d'un
+// re-visionnage). Les spéciaux (saison 0) ne sont pas enchaînés depuis une
+// saison normale.
+async function findNextServerEpisode(a, it) {
+  const eps = await api.getEpisodes(a.server, a.token, a.userId, it.SeriesId, it.SeasonId);
+  const idx = eps.findIndex((e) => e.Id === it.Id);
+  if (idx < 0) return null;
+  if (idx < eps.length - 1) return eps[idx + 1];
+  const seasons = await api.getSeasons(a.server, a.token, a.userId, it.SeriesId);
+  const sIdx = seasons.findIndex((s) => s.Id === it.SeasonId);
+  if (sIdx < 0) return null;
+  const fromSpecials = seasons[sIdx].IndexNumber === 0;
+  for (let i = sIdx + 1; i < seasons.length; i++) {
+    if (seasons[i].IndexNumber === 0 && !fromSpecials) continue;
+    const next = await api.getEpisodes(a.server, a.token, a.userId, it.SeriesId, seasons[i].Id);
+    if (next.length) return next[0];
+  }
+  return null;
 }
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
   const { downloads, localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
   const { settings, update } = useSettings();
-  useKeepAwake();
+  // Pas de useKeepAwake : expo-video garde l'écran allumé PENDANT la lecture
+  // (keepScreenOnWhilePlaying, vrai par défaut) ; en pause, l'écran peut s'éteindre.
 
   // Refs « toujours à jour » : lues par les callbacks natifs et les tâches
   // asynchrones, sans relancer les effets à chaque changement de valeur.
@@ -153,10 +224,14 @@ export default function PlayerScreen({ route, navigation }) {
   const playSessionRef = useRef(null);
   // Méthode de lecture réelle déclarée à Jellyfin (DirectPlay / DirectStream / Transcode).
   const playMethodRef = useRef('DirectPlay');
+  // Source serveur lue (MediaSourceId), déclarée dans les rapports ; null en local.
+  const mediaSourceIdRef = useRef(null);
   const announcedSegmentRef = useRef(null);
   const adAnnouncedRef = useRef(null); // épisode dont l'audiodescription a été annoncée
   // Garde : une seule bascule vers le fichier local par épisode.
   const switchedToLocalRef = useRef(false);
+  // Vrai après une bascule réussie vers le fichier local (même épisode).
+  const playingLocalRef = useRef(false);
   const itemRef = useRef(null);
   itemRef.current = item;
   const nextEpisodeRef = useRef(null);
@@ -180,9 +255,36 @@ export default function PlayerScreen({ route, navigation }) {
   const preloadedRef = useRef(null);
   // Épisode dont l'arrêt a déjà été signalé au serveur par advanceTo.
   const stopReportedRef = useRef(null);
-  // Intention de lecture : vraie au chargement d'un média, remise à faux
-  // seulement quand l'utilisateur met volontairement en pause.
+  // Épisode vu à effacer (« Supprimer après visionnage »), en attente.
+  const pendingDeleteRef = useRef(null);
+  // Intention de lecture : vraie au chargement d'un média ; fausse dès que la
+  // lecture est mise en pause, que ce soit dans l'app, par la notification, le
+  // casque Bluetooth ou le minuteur de sommeil.
   const wantsPlayRef = useRef(true);
+  // Relance automatique au « prêt » : UNE seule fois par source chargée. Une
+  // remise en mémoire tampon (re-buffering) ne relance donc jamais une pause.
+  const autoPlayPendingRef = useRef(false);
+  // Repli après une erreur du lecteur natif : palier déjà tenté pour l'épisode
+  // (1 = audio converti, 2 = vidéo ré-encodée).
+  const fallbackRef = useRef({ itemId: null, stage: 0, busy: false });
+  // Session de lecture déclarée au serveur : changer `sessionTag` termine
+  // l'ancienne (Stopped) puis ouvre la nouvelle (Start), dans cet ordre.
+  const [sessionTag, setSessionTag] = useState(0);
+  const stopPromiseRef = useRef(null); // dernier « Stopped » envoyé, attendu avant « Start »
+  // Pistes demandées pour l'épisode (Index des flux serveur) : audio, sous-titres
+  // (-1 = aucun), et pistes par défaut annoncées par le serveur.
+  const [streamChoice, setStreamChoice] = useState(NO_CHOICE);
+  const streamChoiceRef = useRef(NO_CHOICE);
+  const applyChoice = useCallback((c) => {
+    streamChoiceRef.current = c;
+    setStreamChoice(c);
+  }, []);
+  // Source pour laquelle le choix a déjà été appliqué aux pistes du lecteur :
+  // un re-buffering (nouveau « prêt ») ne réimpose pas le choix.
+  const choiceAppliedRef = useRef(null);
+  // Intention de lecture à conserver au prochain chargement (changement de
+  // piste pendant une pause) ; null = lecture.
+  const nextWantsPlayRef = useRef(null);
 
   // UN SEUL lecteur pour toute la durée de l'écran : source constante (null) →
   // il n'est jamais recréé. Chaque épisode est chargé via replaceAsync, ce qui
@@ -198,18 +300,56 @@ export default function PlayerScreen({ route, navigation }) {
   const statusEvent = useEvent(player, 'statusChange', { status: player?.status });
   const status = statusEvent.status;
   const nativeErrorMessage = statusEvent?.error?.message;
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player?.playing });
-  const { currentTime } = useEvent(player, 'timeUpdate', {
-    currentTime: 0,
-    currentLiveTimestamp: 0,
-    currentOffsetFromLive: 0,
-    bufferedPosition: 0,
-  });
 
+  // Pause ou reprise venues de L'EXTÉRIEUR de l'app (notification, casque
+  // Bluetooth) : l'intention de lecture suit. Une lecture qui s'arrête pendant
+  // un chargement ou un re-buffering (statut ≠ « prêt ») n'est PAS une pause.
+  useEffect(() => {
+    if (isPlaying) {
+      wantsPlayRef.current = true;
+      return;
+    }
+    if (statusRef.current === 'readyToPlay' && !advancingRef.current) wantsPlayRef.current = false;
+  }, [isPlaying]);
   // Dernière position connue de l'élément chargé : sert de repli quand le
   // lecteur natif n'est plus interrogeable (écran en cours de fermeture).
   const lastPosRef = useRef({ itemId: null, sec: 0 });
-  if (currentTime > 0) lastPosRef.current = { itemId: loadedItemIdRef.current, sec: currentTime };
+
+  // Temps de lecture (1 fois par seconde) écouté SANS état React : l'écran
+  // entier ne se re-rend plus à chaque seconde. Seule la barre de progression
+  // (TimedSeekBar) s'abonne au temps. Ici, à chaque tick :
+  //  - dernière position connue ;
+  //  - segment en cours (intro / générique) : état modifié seulement à
+  //    l'entrée ou à la sortie d'un segment ;
+  //  - filet de fin d'épisode (voir onTimeTickRef plus bas).
+  const [activeSegment, setActiveSegment] = useState(null);
+  const segmentsRef = useRef(segments);
+  segmentsRef.current = segments;
+  const onTimeTickRef = useRef(null); // filet de fin, défini après handleEnd
+  useEffect(() => {
+    if (!player) return undefined;
+    const sub = player.addListener('timeUpdate', ({ currentTime: t }) => {
+      if (t > 0) lastPosRef.current = { itemId: loadedItemIdRef.current, sec: t };
+      const seg =
+        segmentsRef.current.find((s) => {
+          const start = (s.StartTicks || 0) / api.TICKS_PER_SECOND;
+          const end = (s.EndTicks || 0) / api.TICKS_PER_SECOND;
+          return t >= start && t < end - 0.5;
+        }) || null;
+      setActiveSegment((prev) => (prev === seg ? prev : seg));
+      onTimeTickRef.current?.(t);
+    });
+    return () => sub.remove();
+  }, [player]);
+
+  // Nouvel épisode (segments remplacés) : plus de segment en cours.
+  useEffect(() => {
+    setActiveSegment(null);
+  }, [segments]);
+
   const readPositionSec = useCallback(
     (itemId) => {
       try {
@@ -221,15 +361,16 @@ export default function PlayerScreen({ route, navigation }) {
     [player]
   );
 
-  // Applique les réglages au média chargé puis lance la lecture.
+  // Applique les réglages au média chargé puis lance la lecture (sauf `play`
+  // faux : changement de piste pendant une pause).
   const startPlayback = useCallback(
-    (startSec) => {
+    (startSec, play = true) => {
       // Arrière-plan + contrôles système (commun aux 3 lecteurs).
       configureBackgroundPlayback(player);
       player.playbackRate = settingsRef.current.playbackSpeed;
       player.timeUpdateEventInterval = 1;
       if (startSec > 0) player.currentTime = startSec;
-      player.play();
+      if (play) player.play();
     },
     [player]
   );
@@ -242,27 +383,56 @@ export default function PlayerScreen({ route, navigation }) {
     const a = authRef.current;
     const metadata = buildMetadata(it);
     const startSec = (it.UserData?.PlaybackPositionTicks || 0) / api.TICKS_PER_SECOND;
+    const adStream = api.findAudioDescriptionStream(it.MediaStreams);
     if (d.isDownloaded(it.Id)) {
+      // Fichier local : pas d'appel réseau bloquant (hors ligne possible). Seule
+      // l'audiodescription est retenue ; elle sera appliquée aux pistes du
+      // lecteur si le fichier contient bien les mêmes pistes que le serveur.
+      const choice = api.pickStreams(it.MediaStreams, null, {
+        preferAudioDescription: s.preferAudioDescription,
+      });
       return {
         source: { uri: d.localUriFor(it.Id), metadata },
         playSessionId: null,
         playMethod: 'DirectPlay',
+        mediaSourceId: null,
         startSeconds: startSec,
         adIndex: null,
+        choice: { ...NO_CHOICE, itemId: it.Id, audio: choice.audio },
       };
     }
-    // Piste audiodescription choisie côté serveur si l'option est active.
-    const adIndex = s.preferAudioDescription ? api.findAudioDescriptionIndex(it) : null;
+    // Pistes choisies d'après les flux de l'élément, les langues préférées du
+    // compte Jellyfin et le réglage d'audiodescription.
+    const config = await api.getUserConfiguration(a.server, a.token);
+    const choice = api.pickStreams(it.MediaStreams, config, {
+      preferAudioDescription: s.preferAudioDescription,
+    });
     const pb = await api.resolvePlayback(a.server, a.token, a.userId, it.Id, {
-      audioStreamIndex: adIndex,
+      audioStreamIndex: choice.audio,
+      subtitleStreamIndex: choice.subtitle,
       maxBitrate: s.maxBitrate,
+      dolby: !!s.deviceDecodesDolby,
     });
     return {
       source: { uri: pb.uri, metadata },
       playSessionId: pb.playSessionId,
       playMethod: pb.playMethod || 'DirectPlay',
+      mediaSourceId: pb.mediaSource?.Id || null,
       startSeconds: startSec,
-      adIndex,
+      // Annoncée tout de suite seulement pour un flux du serveur (la piste y est
+      // imposée) ; en lecture directe, l'annonce suit l'application réelle de la
+      // piste au lecteur (effet « prêt »).
+      adIndex:
+        adStream && choice.audio === adStream.Index && pb.playMethod !== 'DirectPlay'
+          ? adStream.Index
+          : null,
+      choice: {
+        itemId: it.Id,
+        audio: choice.audio,
+        subtitle: choice.subtitle,
+        defaultAudio: pb.mediaSource?.DefaultAudioStreamIndex ?? null,
+        defaultSubtitle: pb.mediaSource?.DefaultSubtitleStreamIndex ?? null,
+      },
     };
   }, []);
 
@@ -285,10 +455,12 @@ export default function PlayerScreen({ route, navigation }) {
       // simplement l'interface, sans aucune requête bloquante.
       playSessionRef.current = pre.playSessionId;
       playMethodRef.current = pre.playMethod || 'DirectPlay';
+      mediaSourceIdRef.current = pre.mediaSourceId || null;
       setItem(pre.item);
       setChapters(pre.item.Chapters || []);
       setTrickplay(api.makeTrickplay(auth.server, auth.token, pre.item));
       setStartSeconds(pre.startSeconds);
+      applyChoice(pre.choice || { ...NO_CHOICE, itemId: currentItemId });
       setSource(pre.source);
       if (pre.adIndex != null) announceAudioDescriptionOnce(adAnnouncedRef, currentItemId);
       // Le média a pu devenir prêt avant ce rendu : fin du changement d'épisode.
@@ -299,8 +471,10 @@ export default function PlayerScreen({ route, navigation }) {
       setSource(null);
       setChapters([]);
       setStartSeconds(0);
+      applyChoice(NO_CHOICE);
       playSessionRef.current = null;
       playMethodRef.current = 'DirectPlay';
+      mediaSourceIdRef.current = null;
     }
 
     (async () => {
@@ -346,7 +520,9 @@ export default function PlayerScreen({ route, navigation }) {
         const resumeTicks = pickResumeTicks(offline ? null : it.UserData, local);
         playSessionRef.current = prepared.playSessionId;
         playMethodRef.current = prepared.playMethod;
+        mediaSourceIdRef.current = prepared.mediaSourceId || null;
         setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
+        applyChoice(prepared.choice || { ...NO_CHOICE, itemId: currentItemId });
         setSource(prepared.source);
         if (offline) {
           AccessibilityInfo.announceForAccessibility('Lecture hors ligne');
@@ -362,15 +538,13 @@ export default function PlayerScreen({ route, navigation }) {
           if (alive) setSegments(segs);
         });
       }
-      // Épisode suivant pour l'enchaînement automatique : liste du serveur si
-      // possible, sinon l'épisode téléchargé suivant de la même saison.
+      // Épisode suivant pour l'enchaînement automatique (y compris d'une saison
+      // à la suivante) : serveur si possible, sinon parmi les téléchargements.
       if (it.Type === 'Episode') {
         let next = null;
         if (!offline && it.SeriesId && it.SeasonId) {
           try {
-            const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, it.SeriesId, it.SeasonId);
-            const idx = eps.findIndex((e) => e.Id === it.Id);
-            next = idx >= 0 && idx < eps.length - 1 ? eps[idx + 1] : null;
+            next = await findNextServerEpisode(auth, it);
           } catch {
             next = findNextDownloaded(dlRef.current.downloads, it);
           }
@@ -391,7 +565,7 @@ export default function PlayerScreen({ route, navigation }) {
     return () => {
       alive = false;
     };
-  }, [currentItemId, auth, player, prepareSource]);
+  }, [currentItemId, auth, player, prepareSource, applyChoice]);
 
   // Charge la source dans le lecteur UNIQUE via replaceAsync puis démarre.
   // Ignoré si cette source y est déjà (épisode enchaîné nativement par advanceTo).
@@ -401,12 +575,15 @@ export default function PlayerScreen({ route, navigation }) {
     loadedSourceRef.current = source;
     loadedItemIdRef.current = currentItemIdRef.current;
     let cancelled = false;
-    wantsPlayRef.current = true;
+    // Nouvelle source = lecture, sauf changement de piste demandé pendant une pause.
+    wantsPlayRef.current = nextWantsPlayRef.current ?? true;
+    nextWantsPlayRef.current = null;
+    autoPlayPendingRef.current = true;
     (async () => {
       try {
         await player.replaceAsync(source);
         if (cancelled) return;
-        startPlayback(startSecondsRef.current);
+        startPlayback(startSecondsRef.current, wantsPlayRef.current);
       } catch {}
     })();
     return () => {
@@ -421,12 +598,16 @@ export default function PlayerScreen({ route, navigation }) {
     if (loadedItemIdRef.current === currentItemIdRef.current) advancingRef.current = false;
     setReady(true);
     // Filet de sécurité : le player.play() du chargement peut être émis juste
-    // avant que la source soit prête, puis perdu. On (re)lance ici, sauf si
-    // l'utilisateur a mis en pause.
-    if (wantsPlayRef.current) {
-      try {
-        player.play();
-      } catch {}
+    // avant que la source soit prête, puis perdu. On (re)lance ici, mais
+    // SEULEMENT au premier « prêt » d'une nouvelle source : après un
+    // re-buffering, une pause (app, notification, casque, minuteur) est respectée.
+    if (autoPlayPendingRef.current) {
+      autoPlayPendingRef.current = false;
+      if (wantsPlayRef.current) {
+        try {
+          player.play();
+        } catch {}
+      }
     }
     try {
       const aTracks = player.availableAudioTracks || [];
@@ -435,20 +616,51 @@ export default function PlayerScreen({ route, navigation }) {
       setSubtitleTracks(sTracks);
       setCurrentAudioId(player.audioTrack?.id ?? null);
       setCurrentSubId(player.subtitleTrack?.id ?? null);
-      if (settingsRef.current.preferAudioDescription) {
-        const ad = aTracks.find((t) =>
-          /audiodescription|audio.?description|description|ad\b|malvoyant/i.test(
-            `${t.label || ''} ${t.language || ''}`
-          )
+    } catch {}
+  }, [status, player]);
+
+  // Lecture DIRECTE (fichier du serveur ou fichier local) : ExoPlayer choisit
+  // seul ses pistes ; on lui applique le choix (langues préférées,
+  // audiodescription) en retrouvant chaque flux du serveur parmi ses pistes.
+  // UNE fois par source, quand l'épisode affiché, le choix et le média chargé
+  // concordent et que le média est prêt. En flux HLS, le serveur l'a déjà imposé.
+  useEffect(() => {
+    if (!ready || !player || !item || status !== 'readyToPlay') return;
+    const c = streamChoice;
+    if (c.itemId !== item.Id || loadedItemIdRef.current !== item.Id) return;
+    if (playMethodRef.current !== 'DirectPlay') return;
+    const current = loadedSourceRef.current;
+    if (choiceAppliedRef.current === current) return;
+    choiceAppliedRef.current = current;
+    try {
+      const aMatch = matchPlayerTrack(
+        player.availableAudioTracks || [],
+        embeddedStreams(item, 'Audio'),
+        c.audio
+      );
+      if (aMatch) {
+        player.audioTrack = aMatch;
+        setCurrentAudioId(aMatch.id);
+        if (api.findAudioDescriptionStream(item.MediaStreams)?.Index === c.audio) {
+          announceAudioDescriptionOnce(adAnnouncedRef, item.Id);
+        }
+      }
+      if (c.subtitle === -1) {
+        player.subtitleTrack = null;
+        setCurrentSubId(null);
+      } else {
+        const sMatch = matchPlayerTrack(
+          player.availableSubtitleTracks || [],
+          embeddedStreams(item, 'Subtitle'),
+          c.subtitle
         );
-        if (ad) {
-          player.audioTrack = ad;
-          setCurrentAudioId(ad.id);
-          announceAudioDescriptionOnce(adAnnouncedRef, currentItemIdRef.current);
+        if (sMatch) {
+          player.subtitleTrack = sMatch;
+          setCurrentSubId(sMatch.id);
         }
       }
     } catch {}
-  }, [status, player]);
+  }, [ready, player, item, status, streamChoice]);
 
   // Prépare l'épisode suivant PENDANT la lecture : à la fin, il suffit de le
   // charger dans le lecteur, sans attendre le réseau (indispensable écran
@@ -476,6 +688,7 @@ export default function PlayerScreen({ route, navigation }) {
   // AVANT l'effet de bascule pour s'exécuter en premier).
   useEffect(() => {
     switchedToLocalRef.current = false;
+    playingLocalRef.current = false;
   }, [currentItemId]);
 
   // Bascule automatique vers le FICHIER LOCAL si le téléchargement se termine
@@ -496,27 +709,134 @@ export default function PlayerScreen({ route, navigation }) {
     const pos = player.currentTime || 0;
     switchedToLocalRef.current = true;
     if (dur > 0 && dur - pos < 10) return; // trop près de la fin : inutile
+    // Pause en cours (app, notification, casque) : la bascule ne relance pas.
+    const resume = wantsPlayRef.current;
     (async () => {
       try {
         await player.replaceAsync({ uri: localUri, metadata: source?.metadata });
-        playMethodRef.current = 'DirectPlay'; // fichier local lu tel quel
         player.playbackRate = settingsRef.current.playbackSpeed;
         if (pos > 0) player.currentTime = pos;
-        player.play();
+        if (resume) player.play();
         AccessibilityInfo.announceForAccessibility('Lecture depuis le fichier téléchargé');
+        // Le flux réseau n'est plus lu : on clôt sa session côté serveur AVANT
+        // d'ouvrir celle du fichier local (sessionTag → Stopped puis Start), ce
+        // qui arrête le ffmpeg du NAS. Fait APRÈS le replaceAsync réussi, pour ne
+        // pas couper le flux si le changement avait échoué.
+        const oldSession = playSessionRef.current;
+        const oldMethod = playMethodRef.current;
+        playingLocalRef.current = true; // pistes = celles du fichier local
+        mediaSourceIdRef.current = null;
+        playSessionRef.current = null; // fichier local : aucune session serveur
+        playMethodRef.current = 'DirectPlay'; // fichier local lu tel quel
+        setSessionTag((t) => t + 1);
+        if (oldMethod !== 'DirectPlay') {
+          const a = authRef.current;
+          api.stopActiveEncoding(a.server, a.token, oldSession);
+        }
       } catch {}
     })();
   }, [ready, player, item, currentItemId, source, isDownloaded, localUriFor]);
 
-  // Erreur de lecture native (format refusé, réseau…) : on l'affiche et on
-  // l'annonce au lieu de laisser un écran de commandes figé et muet à 0:00.
+  // Nouvelle négociation avec le serveur pour l'épisode EN COURS, à la même
+  // position : repli après une erreur (`stage`), ou changement de piste audio /
+  // sous-titres (`audio`, `subtitle` : Index des flux serveur, -1 = aucun
+  // sous-titre). L'ancienne session est close (Stopped, puis filet
+  // ActiveEncodings si un ffmpeg tournait) avant que la nouvelle ne s'ouvre.
+  // `keepPause` : une lecture en pause le reste après le changement.
+  // Renvoie false si l'épisode a changé entre-temps ; lève une erreur si le
+  // serveur ne répond pas.
+  const renegotiate = useCallback(
+    async ({ stage = 0, audio = null, subtitle = null, position, keepPause = true }) => {
+      const itemId = currentItemIdRef.current;
+      const it = itemRef.current;
+      const current = loadedSourceRef.current;
+      if (!it || it.Id !== itemId || !current) throw new Error('aucun épisode en cours');
+      const pos = position ?? (readPositionSec(itemId) || startSecondsRef.current || 0);
+      const a = authRef.current;
+      const s = settingsRef.current;
+      const pb = await api.resolvePlayback(a.server, a.token, a.userId, itemId, {
+        audioStreamIndex: audio,
+        subtitleStreamIndex: subtitle,
+        maxBitrate: s.maxBitrate,
+        dolby: !!s.deviceDecodesDolby,
+        fallback: stage,
+      });
+      if (currentItemIdRef.current !== itemId) return false; // épisode quitté entre-temps
+      const oldSession = playSessionRef.current;
+      const oldMethod = playMethodRef.current;
+      // Ancienne session close (ready → false : Stopped) avant la nouvelle.
+      setReady(false);
+      if (oldMethod !== 'DirectPlay') api.stopActiveEncoding(a.server, a.token, oldSession);
+      playSessionRef.current = pb.playSessionId;
+      playMethodRef.current = pb.playMethod;
+      mediaSourceIdRef.current = pb.mediaSource?.Id || null;
+      applyChoice({
+        itemId,
+        audio,
+        subtitle,
+        defaultAudio: pb.mediaSource?.DefaultAudioStreamIndex ?? null,
+        defaultSubtitle: pb.mediaSource?.DefaultSubtitleStreamIndex ?? null,
+      });
+      if (keepPause) nextWantsPlayRef.current = wantsPlayRef.current;
+      setSessionTag((t) => t + 1);
+      setStartSeconds(pos);
+      setSource({ uri: pb.uri, metadata: current.metadata });
+      return true;
+    },
+    [readPositionSec, applyChoice]
+  );
+
+  // Erreur de lecture native (format refusé, décodage trop lourd, réseau…).
+  // Flux du SERVEUR : repli automatique, à la même position, par paliers —
+  //   1. audio converti, vidéo copiée (léger pour le NAS) ;
+  //   2. vidéo ré-encodée en H.264 (lourd, mais lisible partout).
+  // Le message d'ExoPlayer ne dit pas de façon fiable si l'audio ou la vidéo
+  // est en cause : on tente d'abord le palier le moins coûteux.
+  // Fichier LOCAL, ou paliers épuisés : message + annonce, comme avant.
   useEffect(() => {
     if (status !== 'error') return;
     advancingRef.current = false;
     const msg = nativeErrorMessage || 'format non pris en charge par ce téléphone';
-    setLoadError('Lecture impossible : ' + msg);
-    AccessibilityInfo.announceForAccessibility('Erreur de lecture : ' + msg);
-  }, [status, nativeErrorMessage]);
+    const showError = () => {
+      setLoadError('Lecture impossible : ' + msg);
+      AccessibilityInfo.announceForAccessibility('Erreur de lecture : ' + msg);
+    };
+
+    const itemId = currentItemIdRef.current;
+    const it = itemRef.current;
+    const current = loadedSourceRef.current;
+    const fromServer = !!current?.uri && !String(current.uri).startsWith('file:');
+    const same = fallbackRef.current.itemId === itemId;
+    // Repli déjà en cours (second message d'erreur du même échec) : on attend.
+    if (same && fallbackRef.current.busy) return;
+    const tried = same ? fallbackRef.current.stage : 0;
+    if (!fromServer || !it || it.Id !== itemId || tried >= 2) {
+      showError();
+      return;
+    }
+
+    const stage = tried + 1;
+    fallbackRef.current = { itemId, stage, busy: true };
+    AccessibilityInfo.announceForAccessibility(
+      stage === 1
+        ? 'Format non lu par ce téléphone, conversion par le serveur…'
+        : 'Conversion complète de la vidéo, le démarrage peut prendre du temps'
+    );
+    // Position lue AVANT de vider la source ; session en échec close côté
+    // serveur (ready → false : Stopped) ; indicateur « Préparation de la
+    // lecture… » pendant la négociation.
+    const pos = readPositionSec(itemId) || startSecondsRef.current || 0;
+    setReady(false);
+    setSource(null);
+    const c = streamChoiceRef.current;
+    renegotiate({ stage, audio: c.audio, subtitle: c.subtitle, position: pos, keepPause: false })
+      .catch(() => {
+        if (currentItemIdRef.current === itemId) showError();
+      })
+      .finally(() => {
+        if (fallbackRef.current.itemId === itemId) fallbackRef.current.busy = false;
+      });
+  }, [status, nativeErrorMessage, readPositionSec, renegotiate]);
 
   // Filet anti-blocage : si rien n'est prêt après un long moment (le serveur
   // prépare peut-être un transcodage), on prévient l'utilisateur.
@@ -530,27 +850,122 @@ export default function PlayerScreen({ route, navigation }) {
     return () => clearTimeout(t);
   }, [source, ready]);
 
+  // Pistes proposées dans le panneau.
+  //  - Flux du SERVEUR : les flux de l'élément (MediaStreams), car un flux HLS
+  //    ne contient que la piste choisie ; en lecture directe, seulement les flux
+  //    intégrés au fichier ; en HLS, les sous-titres texte (convertis en WebVTT).
+  //  - Fichier LOCAL : les pistes réellement présentes dans le fichier (lecteur).
+  const serverSource =
+    !!source?.uri && !String(source.uri).startsWith('file:') && !playingLocalRef.current;
+  const isDirect = playMethodRef.current === 'DirectPlay';
+  const itemStreams = serverSource ? item?.MediaStreams || [] : [];
+  const serverAudio = itemStreams.filter((s) => s.Type === 'Audio' && (!isDirect || !s.IsExternal));
+  const serverSubs = itemStreams.filter(
+    (s) => s.Type === 'Subtitle' && (isDirect ? !s.IsExternal : s.IsTextSubtitleStream !== false)
+  );
+  const useServerTracks = serverAudio.length > 0;
+  const toOption = (s) => ({
+    id: `srv-${s.Index}`,
+    index: s.Index,
+    server: true,
+    DisplayTitle: s.DisplayTitle,
+    Language: s.Language,
+  });
+  const audioOptions = useServerTracks ? serverAudio.map(toOption) : audioTracks;
+  const subtitleOptions = useServerTracks ? serverSubs.map(toOption) : subtitleTracks;
+  const choiceForItem = streamChoice.itemId === item?.Id ? streamChoice : NO_CHOICE;
+  const shownAudio =
+    choiceForItem.audio ??
+    choiceForItem.defaultAudio ??
+    (serverAudio.find((s) => s.IsDefault) || serverAudio[0])?.Index;
+  const shownSub = choiceForItem.subtitle ?? choiceForItem.defaultSubtitle ?? -1;
+  const selectedAudioId = useServerTracks ? `srv-${shownAudio}` : currentAudioId;
+  const selectedSubId = useServerTracks ? (shownSub >= 0 ? `srv-${shownSub}` : null) : currentSubId;
+
+  // Palier de repli en cours pour l'épisode (0 si aucun) : un changement de
+  // piste le conserve, pour ne pas retomber sur un format refusé.
+  function currentFallbackStage() {
+    return fallbackRef.current.itemId === currentItemIdRef.current ? fallbackRef.current.stage : 0;
+  }
+
+  // Change de piste via le serveur (flux HLS, ou piste introuvable en lecture
+  // directe) : nouvelle négociation à la position exacte.
+  async function switchViaServer({ audio, subtitle, label }) {
+    AccessibilityInfo.announceForAccessibility(`${label}, changement en cours…`);
+    // En lecture directe, le fichier d'origine resterait identique : on passe
+    // au flux du serveur (vidéo copiée), seul moyen d'imposer la piste.
+    const stage = Math.max(currentFallbackStage(), playMethodRef.current === 'DirectPlay' ? 1 : 0);
+    try {
+      await renegotiate({ stage, audio, subtitle });
+    } catch {
+      AccessibilityInfo.announceForAccessibility('Changement de piste impossible, le serveur ne répond pas');
+    }
+  }
+
+  // Piste audio choisie dans le panneau. Flux du serveur (`server`) : en
+  // lecture directe, on règle la piste correspondante du lecteur ; sinon le
+  // serveur prépare un flux avec cette piste. Fichier local : piste du lecteur.
   function pickAudio(track) {
+    setPanel(null);
+    const name = trackName(track, audioOptions.findIndex((o) => o.id === track.id));
+    if (track.server) {
+      const it = itemRef.current;
+      const c = streamChoiceRef.current;
+      if (playMethodRef.current === 'DirectPlay') {
+        const t = matchPlayerTrack(player.availableAudioTracks || [], embeddedStreams(it, 'Audio'), track.index);
+        if (t) {
+          try {
+            player.audioTrack = t;
+            setCurrentAudioId(t.id);
+          } catch {}
+          applyChoice({ ...c, itemId: it.Id, audio: track.index });
+          AccessibilityInfo.announceForAccessibility(`Piste audio : ${name}`);
+          return;
+        }
+      }
+      switchViaServer({ audio: track.index, subtitle: c.subtitle, label: `Piste audio : ${name}` });
+      return;
+    }
     try {
       player.audioTrack = track;
       setCurrentAudioId(track.id);
-      setPanel(null);
-      AccessibilityInfo.announceForAccessibility(
-        `Piste audio : ${trackName(track, audioTracks.indexOf(track))}`
-      );
+      AccessibilityInfo.announceForAccessibility(`Piste audio : ${name}`);
     } catch {}
   }
 
+  // Sous-titres choisis dans le panneau (null = aucun) : même logique que l'audio.
   function pickSubtitle(track) {
+    setPanel(null);
+    const name = track
+      ? trackName(track, subtitleOptions.findIndex((o) => o.id === track.id))
+      : null;
+    const label = track ? `Sous-titres : ${name}` : 'Sous-titres désactivés';
+    const serverMode = track ? !!track.server : subtitleOptions.some((o) => o.server);
+    if (serverMode) {
+      const it = itemRef.current;
+      const c = streamChoiceRef.current;
+      const index = track ? track.index : -1;
+      if (playMethodRef.current === 'DirectPlay') {
+        const t = track
+          ? matchPlayerTrack(player.availableSubtitleTracks || [], embeddedStreams(it, 'Subtitle'), index)
+          : null;
+        if (!track || t) {
+          try {
+            player.subtitleTrack = t; // null = désactiver
+            setCurrentSubId(t?.id ?? null);
+          } catch {}
+          applyChoice({ ...c, itemId: it.Id, subtitle: index });
+          AccessibilityInfo.announceForAccessibility(label);
+          return;
+        }
+      }
+      switchViaServer({ audio: c.audio, subtitle: index, label });
+      return;
+    }
     try {
       player.subtitleTrack = track; // null = désactiver
       setCurrentSubId(track?.id ?? null);
-      setPanel(null);
-      AccessibilityInfo.announceForAccessibility(
-        track
-          ? `Sous-titres : ${trackName(track, subtitleTracks.indexOf(track))}`
-          : 'Sous-titres désactivés'
-      );
+      AccessibilityInfo.announceForAccessibility(label);
     } catch {}
   }
 
@@ -564,7 +979,10 @@ export default function PlayerScreen({ route, navigation }) {
   // Chapitre précédent / suivant relativement à la position actuelle.
   function chapterStep(dir) {
     if (!chapters.length) return;
-    const now = currentTime || 0;
+    let now = 0;
+    try {
+      now = player.currentTime || 0; // position réelle (plus d'état « currentTime »)
+    } catch {}
     const starts = chapters.map((c) => (c.StartPositionTicks || 0) / api.TICKS_PER_SECOND);
     let target;
     if (dir > 0) {
@@ -582,13 +1000,32 @@ export default function PlayerScreen({ route, navigation }) {
     else AccessibilityInfo.announceForAccessibility(dir > 0 ? 'Dernier chapitre' : 'Premier chapitre');
   }
 
-  // Rapport de progression au serveur toutes les ~15 s.
+  // Rapport de progression au serveur toutes les ~15 s, pour UNE session de
+  // lecture (session et méthode figées pour la durée de l'effet). Un changement
+  // de session (`sessionTag` : bascule vers le fichier local, repli après une
+  // erreur) clôt l'ancienne — Stopped, qui arrête aussi le ffmpeg du NAS — puis
+  // ouvre la nouvelle : le Start attend que le Stopped précédent soit parti.
   useEffect(() => {
     if (!ready || !item) return;
     const a = authRef.current;
     const itemId = item.Id;
     const session = playSessionRef.current;
-    api.reportStart(a.server, a.token, itemId, session, playMethodRef.current);
+    const method = playMethodRef.current;
+    const mediaSourceId = mediaSourceIdRef.current;
+    // Pistes réellement lues, relues à chaque rapport (un changement de piste en
+    // lecture directe ne change pas de session).
+    const streamsNow = () => {
+      const c = streamChoiceRef.current;
+      const mine = c.itemId === itemId;
+      return {
+        mediaSourceId,
+        audioStreamIndex: mine ? (c.audio ?? c.defaultAudio) : null,
+        subtitleStreamIndex: mine ? (c.subtitle ?? c.defaultSubtitle) : null,
+      };
+    };
+    Promise.resolve(stopPromiseRef.current).then(() =>
+      api.reportStart(a.server, a.token, itemId, session, method, streamsNow())
+    );
     progressReportRef.current = setInterval(() => {
       // Le lecteur joue déjà un autre épisode : ne pas mélanger les positions.
       if (loadedItemIdRef.current !== itemId) return;
@@ -599,7 +1036,7 @@ export default function PlayerScreen({ route, navigation }) {
         paused = !player.playing;
       } catch {}
       api
-        .reportProgress(a.server, a.token, itemId, ticks, paused, session, playMethodRef.current)
+        .reportProgress(a.server, a.token, itemId, ticks, paused, session, method, streamsNow())
         // Toujours une copie locale ; « à envoyer » si le serveur ne l'a pas reçue.
         .then((ok) => saveLocalProgress(itemId, ticks, { pending: !ok, auth: a }));
     }, 15000);
@@ -608,16 +1045,21 @@ export default function PlayerScreen({ route, navigation }) {
       // Déjà signalé par advanceTo avec la bonne position (avant le changement de média).
       if (stopReportedRef.current === itemId) return;
       const ticks = Math.floor(readPositionSec(itemId) * api.TICKS_PER_SECOND);
-      api.reportStopped(a.server, a.token, itemId, ticks, session).then((ok) => {
-        if (ticks > 0) saveLocalProgress(itemId, ticks, { pending: !ok, auth: a });
-      });
+      stopPromiseRef.current = api
+        .reportStopped(a.server, a.token, itemId, ticks, session)
+        .then((ok) => {
+          if (ticks > 0) saveLocalProgress(itemId, ticks, { pending: !ok, auth: a });
+        });
     };
-  }, [ready, item, player, readPositionSec]);
+    // sessionTag n'est pas lu : c'est le DÉCLENCHEUR du changement de session.
+  }, [ready, item, player, readPositionSec, sessionTag]);
 
   // Timer de sommeil.
   useEffect(() => {
     if (sleepMinutes > 0 && ready) {
       sleepTimerRef.current = setTimeout(() => {
+        // Pause VOULUE : aucun « prêt » ultérieur (re-buffering) ne la relance.
+        wantsPlayRef.current = false;
         try {
           player.pause();
         } catch {}
@@ -664,9 +1106,12 @@ export default function PlayerScreen({ route, navigation }) {
         const a = authRef.current;
         const leavingId = leaving.Id;
         const ticks = Math.floor(readPositionSec(leavingId) * api.TICKS_PER_SECOND);
-        api.reportStopped(a.server, a.token, leavingId, ticks, playSessionRef.current).then((ok) => {
-          if (ticks > 0) saveLocalProgress(leavingId, ticks, { pending: !ok, auth: a });
-        });
+        // Le Start de l'épisode suivant attend ce Stopped (même ordre qu'ailleurs).
+        stopPromiseRef.current = api
+          .reportStopped(a.server, a.token, leavingId, ticks, playSessionRef.current)
+          .then((ok) => {
+            if (ticks > 0) saveLocalProgress(leavingId, ticks, { pending: !ok, auth: a });
+          });
         stopReportedRef.current = leavingId;
       }
 
@@ -688,6 +1133,9 @@ export default function PlayerScreen({ route, navigation }) {
         }
         try {
           wantsPlayRef.current = true;
+          autoPlayPendingRef.current = true;
+          // Choix de pistes de l'épisode suivant posé AVANT son chargement.
+          applyChoice(pre.choice || { ...NO_CHOICE, itemId: nextEp.Id });
           loadedSourceRef.current = pre.source;
           loadedItemIdRef.current = nextEp.Id;
           await player.replaceAsync(pre.source);
@@ -701,7 +1149,7 @@ export default function PlayerScreen({ route, navigation }) {
       }
       setCurrentItemId(nextEp.Id);
     },
-    [player, startPlayback, readPositionSec]
+    [player, startPlayback, readPositionSec, applyChoice]
   );
 
   // Fin d'un épisode : suppression auto éventuelle puis enchaînement. Traitée
@@ -718,15 +1166,44 @@ export default function PlayerScreen({ route, navigation }) {
     saveLocalProgress(curId, 0, { played: true, pending: true, auth: authRef.current });
     const s = settingsRef.current;
     const d = dlRef.current;
-    if (s.autoDeleteWatched && d.isDownloaded(curId)) {
-      d.removeDownload(curId);
-      AccessibilityInfo.announceForAccessibility('Téléchargement supprimé automatiquement');
-    }
+    // « Supprimer après visionnage » : PAS tout de suite — le fichier est encore
+    // chargé dans le lecteur (retour en arrière possible, enchaînement en cours).
+    // Il est effacé une fois l'épisode suivant prêt, ou à la fermeture du lecteur.
+    if (s.autoDeleteWatched && d.isDownloaded(curId)) pendingDeleteRef.current = curId;
     if (s.autoPlayNext && nextEpisodeRef.current) {
       AccessibilityInfo.announceForAccessibility('Épisode suivant');
       advanceTo(nextEpisodeRef.current);
     }
   }, [advanceTo]);
+
+  // Suppression différée d'un épisode vu (voir handleEnd) : seulement quand le
+  // lecteur ne contient plus ce fichier, sauf `force` (fermeture du lecteur).
+  const flushPendingDelete = useCallback((force = false) => {
+    const id = pendingDeleteRef.current;
+    if (!id) return;
+    if (!force && loadedItemIdRef.current === id) return;
+    pendingDeleteRef.current = null;
+    dlRef.current.removeDownload(id);
+    AccessibilityInfo.announceForAccessibility('Téléchargement supprimé automatiquement');
+  }, []);
+
+  // L'épisode suivant est prêt (le fichier vu n'est plus chargé) : on l'efface.
+  useEffect(() => {
+    if (ready && item) flushPendingDelete();
+  }, [ready, item, flushPendingDelete]);
+
+  // Fermeture du lecteur : effacement de l'épisode vu encore en attente.
+  useEffect(() => () => flushPendingDelete(true), [flushPendingDelete]);
+
+  // « Épisode suivant » touché pendant un changement d'épisode déjà en cours :
+  // on le dit, au lieu d'ignorer le geste sans rien annoncer.
+  function requestNextEpisode() {
+    if (advancingRef.current) {
+      AccessibilityInfo.announceForAccessibility("Changement d'épisode en cours");
+      return;
+    }
+    advanceTo(nextEpisode);
+  }
 
   // Événement natif de fin : fiable même écran verrouillé.
   useEffect(() => {
@@ -736,10 +1213,11 @@ export default function PlayerScreen({ route, navigation }) {
   }, [player, handleEnd]);
 
   // Filet complémentaire au premier plan : déclenche juste avant la toute fin.
-  // Lit la position et la durée RÉELLES du lecteur (pas un état React qui
-  // pourrait encore porter la position de l'épisode précédent).
-  useEffect(() => {
-    if (!ready || !player || status !== 'readyToPlay') return;
+  // Appelé à chaque tick de temps par l'écouteur (sans re-rendu). Lit la
+  // position et la durée RÉELLES du lecteur (pas un état React qui pourrait
+  // encore porter la position de l'épisode précédent). Mêmes conditions qu'avant.
+  onTimeTickRef.current = () => {
+    if (!ready || !player || statusRef.current !== 'readyToPlay') return;
     const dur = player.duration || 0;
     const t = player.currentTime || 0;
     if (dur <= 0 || t <= 0) return;
@@ -749,7 +1227,7 @@ export default function PlayerScreen({ route, navigation }) {
     if (runtime > 0 && dur < runtime - 5) return;
     const remaining = dur - t;
     if (remaining >= 0 && remaining < 1.5) handleEnd();
-  }, [currentTime, ready, player, status, handleEnd]);
+  };
 
   function togglePlay() {
     if (player.playing) {
@@ -790,13 +1268,7 @@ export default function PlayerScreen({ route, navigation }) {
     } catch {}
   }
 
-  // Segment (intro / générique) en cours à la position actuelle.
-  const activeSegment = segments.find((s) => {
-    const start = (s.StartTicks || 0) / api.TICKS_PER_SECOND;
-    const end = (s.EndTicks || 0) / api.TICKS_PER_SECOND;
-    return currentTime >= start && currentTime < end - 0.5;
-  });
-
+  // Le segment en cours (`activeSegment`) est tenu à jour par l'écouteur de temps.
   function skipSegment() {
     if (!activeSegment) return;
     const end = (activeSegment.EndTicks || 0) / api.TICKS_PER_SECOND;
@@ -857,6 +1329,14 @@ export default function PlayerScreen({ route, navigation }) {
     };
   }, [loading, loadError, controlsVisible]);
 
+  // Rappels du panneau d'options à identité stable (panneau mémoïsé). Hooks
+  // déclarés AVANT le retour anticipé de l'écran d'erreur.
+  const onSetSpeed = useStableCallback(setSpeed);
+  const onPickAudio = useStableCallback(pickAudio);
+  const onPickSubtitle = useStableCallback(pickSubtitle);
+  const onJumpToChapter = useStableCallback(jumpToChapter);
+  const onStartSleep = useStableCallback(startSleepTimer);
+
   if (loadError) {
     return (
       <View style={styles.center}>
@@ -880,9 +1360,6 @@ export default function PlayerScreen({ route, navigation }) {
       </View>
     );
   }
-
-  const duration = player?.duration || 0;
-  const pos = currentTime || 0;
 
   return (
     // Lecture immersive : la vidéo occupe tout l'écran ; un toucher affiche les
@@ -963,8 +1440,6 @@ export default function PlayerScreen({ route, navigation }) {
 
                 <PlayerControls
                   player={player}
-                  position={pos}
-                  duration={duration}
                   trickplay={trickplay}
                   seekStep={settings.skipForwardSeconds}
                   onSeek={seekTo}
@@ -978,7 +1453,7 @@ export default function PlayerScreen({ route, navigation }) {
                   segmentLabel={(activeSegment && SEGMENT_LABELS[activeSegment.Type]) || 'Passer ce segment'}
                   onSkipSegment={skipSegment}
                   nextEpisode={nextEpisode}
-                  onNextEpisode={() => advanceTo(nextEpisode)}
+                  onNextEpisode={requestNextEpisode}
                   hasChapters={chapters.length > 1}
                   onChapterPrev={() => chapterStep(-1)}
                   onChapterNext={() => chapterStep(1)}
@@ -989,17 +1464,17 @@ export default function PlayerScreen({ route, navigation }) {
                   panel={panel}
                   setPanel={setPanel}
                   playbackSpeed={settings.playbackSpeed}
-                  onSetSpeed={setSpeed}
-                  audioTracks={audioTracks}
-                  currentAudioId={currentAudioId}
-                  onPickAudio={pickAudio}
-                  subtitleTracks={subtitleTracks}
-                  currentSubId={currentSubId}
-                  onPickSubtitle={pickSubtitle}
+                  onSetSpeed={onSetSpeed}
+                  audioTracks={audioOptions}
+                  currentAudioId={selectedAudioId}
+                  onPickAudio={onPickAudio}
+                  subtitleTracks={subtitleOptions}
+                  currentSubId={selectedSubId}
+                  onPickSubtitle={onPickSubtitle}
                   chapters={chapters}
-                  onJumpToChapter={jumpToChapter}
+                  onJumpToChapter={onJumpToChapter}
                   sleepMinutes={sleepMinutes}
-                  onStartSleep={startSleepTimer}
+                  onStartSleep={onStartSleep}
                 />
               </ScrollView>
             </View>

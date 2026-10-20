@@ -238,6 +238,13 @@ export default function SettingsScreen() {
           onValueChange={(v) => update({ preferAudioDescription: v })}
         />
         <Toggle
+          label="Mon téléphone décode le Dolby"
+          hint="Lire l'audio Dolby (AC3, E-AC3) tel quel. À activer seulement si le son fonctionne sur ce téléphone"
+          value={!!settings.deviceDecodesDolby}
+          onValueChange={(v) => update({ deviceDecodesDolby: v })}
+          a11y="Mon téléphone décode l'audio Dolby"
+        />
+        <Toggle
           label="Épisode suivant automatique"
           hint="Enchaîner sans toucher l'écran"
           value={settings.autoPlayNext}

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, AccessibilityInfo, ScrollView } from 'react-native';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
-import { useKeepAwake } from 'expo-keep-awake';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import SeekBar from '../components/SeekBar';
@@ -14,7 +13,8 @@ import { colors, spacing, ui } from '../theme';
 // Lecteur d'un enregistrement (fichier MP4 servi par le service NAS).
 export default function RecordingPlayerScreen({ route }) {
   const { url, name } = route.params;
-  useKeepAwake();
+  // Pas de useKeepAwake : expo-video garde l'écran allumé PENDANT la lecture
+  // (keepScreenOnWhilePlaying, vrai par défaut) ; en pause, l'écran peut s'éteindre.
   const titleRef = useA11yFocus();
   const [loadError, setLoadError] = useState(null);
   const configuredRef = useRef(false);

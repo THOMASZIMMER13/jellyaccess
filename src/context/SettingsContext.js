@@ -28,6 +28,7 @@ const DEFAULTS = {
   skipForwardSeconds: 30,
   skipBackwardSeconds: 15,
   maxBitrate: 0, // 0 = qualité d'origine (lecture directe, aucun transcodage)
+  deviceDecodesDolby: false, // ce téléphone lit l'AC3 / E-AC3 (sinon le serveur convertit l'audio)
   autoDeleteWatched: false, // supprimer un téléchargement une fois l'épisode terminé
   autoDownloadNext: false, // pré-télécharger l'épisode suivant en Wi-Fi
   syncSettings: true, // synchroniser les réglages entre appareils via le serveur
