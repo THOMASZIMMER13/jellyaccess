@@ -505,12 +505,14 @@ export function DownloadProvider({ children }) {
       // anti-doublon est LIBÉRÉE (sinon l'élément resterait bloqué jusqu'au
       // redémarrage de l'app), puis l'erreur remonte à l'appelant qui l'annonce.
       try {
-        const url = api.downloadUrl(auth.server, auth.token, item.Id, container);
+        const url = api.downloadUrl(auth.server, item.Id, container);
         const slim = slimItem(item);
         markActive(item.Id, 0, slim);
         const task = createDownloadTask({
           id: item.Id,
           url,
+          // Jeton en en-tête (gardé par la lib pour les reprises après pause).
+          headers: api.mediaHeaders(auth.token),
           destination: destForId(item.Id),
           // notificationTitle : lu par la lib Android pour titrer la notification.
           // owner : compte qui LANCE le téléchargement (reste le propriétaire même

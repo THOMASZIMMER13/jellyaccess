@@ -1,6 +1,7 @@
 // Client API Jellyfin — toutes les requêtes réseau passent par ici.
 import { Platform } from 'react-native';
 import { sameLanguage } from '../utils/mediaUtils';
+import appConfig from '../../app.json';
 
 const CLIENT = 'JellyAccess';
 // Nom d'appareil affiché dans le tableau de bord Jellyfin (purement cosmétique).
@@ -9,7 +10,9 @@ const DEVICE = Platform.OS === 'ios' ? 'iPhone' : 'Android';
 // distingue les appareils (sessions, reprise, transcodages) par cet identifiant.
 // L'ancien « jellyaccess-ios » faisait passer l'Android pour l'iPhone.
 const DEVICE_ID = 'jellyaccess-android';
-const VERSION = '1.0.0';
+// Version déclarée au serveur (tableau de bord Jellyfin) : celle de l'app,
+// lue dans app.json — une seule source, plus de valeur recopiée à la main.
+const VERSION = appConfig?.expo?.version || '0.0.0';
 
 // L'API prévient l'app quand le serveur rejette le jeton (401), pour qu'elle
 // puisse ramener l'utilisateur à l'écran de connexion.
@@ -34,6 +37,24 @@ function authHeader(token) {
   let h = `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${DEVICE_ID}", Version="${VERSION}"`;
   if (token) h += `, Token="${token}"`;
   return h;
+}
+
+// En-têtes des flux média (lecture, téléchargement) : le jeton voyage dans
+// l'en-tête d'autorisation, pas dans l'adresse — il n'apparaît donc ni dans
+// les journaux du serveur ou du proxy inversé, ni dans l'historique réseau.
+// expo-video les applique à TOUTES les requêtes d'une source (playlists et
+// segments HLS compris), la lib de téléchargement aussi (reprises incluses).
+export function mediaHeaders(token) {
+  return { Authorization: authHeader(token) };
+}
+
+// Retire le jeton qu'ajoute le serveur aux adresses de flux converti
+// (`ApiKey=` ou `api_key=` selon la version de Jellyfin) : l'en-tête suffit.
+function stripApiKey(url) {
+  const [path, query] = String(url).split('?');
+  if (!query) return url;
+  const kept = query.split('&').filter((p) => !/^(api_key|apikey)=/i.test(p));
+  return kept.length ? `${path}?${kept.join('&')}` : path;
 }
 
 // `noAuthHook` : ne pas prévenir le gestionnaire de session sur un 401 (sert à
@@ -609,7 +630,7 @@ export async function resolvePlayback(
   let playMethod;
   if ((maxBitrate > 0 || fallback > 0) && ms.TranscodingUrl) {
     // Plafond de débit, ou repli après une erreur : flux converti imposé.
-    uri = `${base}${ms.TranscodingUrl}`;
+    uri = `${base}${stripApiKey(ms.TranscodingUrl)}`;
     playMethod = convertedPlayMethod(ms, fallback);
   } else if (fallback > 0) {
     // Repli demandé mais le serveur ne propose aucun flux converti : rien de
@@ -617,28 +638,35 @@ export async function resolvePlayback(
     throw new Error('le serveur ne propose pas de version convertie');
   } else if (ms.SupportsDirectPlay && isDirectPlayContainer(ms.Container)) {
     // Fichier d'origine (MP4, MKV, WebM…) lu directement par ExoPlayer.
-    uri = `${base}/Videos/${itemId}/stream?static=true&mediaSourceId=${ms.Id}&api_key=${token}`;
+    uri = `${base}/Videos/${itemId}/stream?static=true&mediaSourceId=${ms.Id}`;
     playMethod = 'DirectPlay';
   } else if (ms.TranscodingUrl) {
     // Flux HLS préparé par le serveur : ré-emballage ou conversion.
-    uri = `${base}${ms.TranscodingUrl}`;
+    uri = `${base}${stripApiKey(ms.TranscodingUrl)}`;
     playMethod = convertedPlayMethod(ms, fallback);
   } else {
-    uri = `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
+    uri = `${base}/Videos/${itemId}/stream?static=true`;
     playMethod = 'DirectPlay';
   }
-  return { uri, mediaSource: ms, playSessionId: info.PlaySessionId, playMethod };
+  // `headers` : à mettre dans la source expo-video (jeton hors de l'URL).
+  return {
+    uri,
+    headers: mediaHeaders(token),
+    mediaSource: ms,
+    playSessionId: info.PlaySessionId,
+    playMethod,
+  };
 }
 
 // URL de téléchargement : fichier d'origine s'il est déjà en MP4/MOV, sinon
 // conversion en MP4 par le serveur (copie des flux compatibles → CPU léger).
-export function downloadUrl(server, token, itemId, container) {
+// Sans jeton : la tâche de téléchargement envoie `mediaHeaders(token)`.
+export function downloadUrl(server, itemId, container) {
   const base = server.replace(/\/$/, '');
   if (DOWNLOAD_AS_IS_CONTAINERS.test(container || '')) {
-    return `${base}/Videos/${itemId}/stream?static=true&api_key=${token}`;
+    return `${base}/Videos/${itemId}/stream?static=true`;
   }
   const params = new URLSearchParams({
-    api_key: token,
     DeviceId: DEVICE_ID,
     VideoCodec: 'hevc,h264',
     AudioCodec: 'aac,mp3',

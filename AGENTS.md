@@ -10,6 +10,25 @@ Points spécifiques SDK 54 :
 - `expo-video` v3 : `useVideoPlayer`, `useEvent` (from 'expo'), `staysActiveInBackground`,
   `showNowPlayingNotification`, `availableAudioTracks` disponibles.
 
+# Version de l'app
+
+- La version vient d'**`app.json`** (`expo.version`, et `android.versionCode` pour Android).
+  `src/api/jellyfin.js` la lit directement (version déclarée au serveur Jellyfin) : ne pas
+  la recopier ailleurs. `package.json` garde la même valeur, à changer en même temps.
+
+# Patchs `patch-package` (dossier `patches/`)
+
+Appliqués à chaque `npm install` / `npm ci` (script `postinstall`), sur les DEUX branches :
+- `expo-video+3.0.16.patch` : ne modifie que `ios/NowPlayingManager.swift`.
+- `react-native+0.81.5.patch` : ne modifie que `Libraries/NativeComponent/BaseViewConfig.ios.js`.
+
+Les deux ne concernent **que iOS** (branche `main`) : aucun effet sur l'app Android.
+Le nom de chaque patch contient la version exacte du paquet. À chaque montée de version
+d'`expo-video` ou de `react-native` : vérifier si le correctif est toujours nécessaire,
+puis régénérer le patch (`npx patch-package <paquet>`) ou le supprimer. Un patch qui ne
+s'applique plus fait échouer `npm ci`, donc le build GitHub Actions — branche `android`
+comprise.
+
 # Accessibilité (critère n°1 du projet)
 
 - Chaque `Pressable`/touchable : `accessible={true}` + `accessibilityLabel` + `accessibilityRole`.

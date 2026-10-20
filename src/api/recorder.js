@@ -123,10 +123,17 @@ export function extendRecording(settings, id, deltaSec) {
   return call(settings, '/extend', { method: 'POST', body: { id, delta: deltaSec } });
 }
 
-// URL de lecture d'un enregistrement (le jeton passe en paramètre car le lecteur
-// vidéo ne peut pas ajouter d'en-tête). On utilise l'adresse qui a répondu au
+// En-têtes de lecture d'un enregistrement : le lecteur (expo-video) envoie le
+// jeton en en-tête X-Token, comme les autres appels du service.
+export function recordingFileHeaders(settings) {
+  return { 'X-Token': settings?.recorderToken || '' };
+}
+
+// URL de lecture d'un enregistrement. On utilise l'adresse qui a répondu au
 // dernier appel (la liste des enregistrements est chargée juste avant) : la
 // lecture fonctionne donc aussi hors du domicile, via l'adresse distante.
+// Le jeton reste AUSSI en paramètre `token=` : on ne sait pas encore si la
+// route /file du service lit l'en-tête X-Token. À retirer une fois vérifié.
 export function recordingFileUrl(settings, id) {
   const base = orderedEndpoints(settings)[0];
   if (!base) return null;

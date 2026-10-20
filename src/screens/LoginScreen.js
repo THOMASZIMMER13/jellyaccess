@@ -7,9 +7,11 @@ import {
   ScrollView,
   ActivityIndicator,
   AccessibilityInfo,
+  Alert,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { tapFeedback } from '../utils/haptics';
+import { isInsecureRemote } from '../utils/network';
 import { colors, spacing, ui } from '../theme';
 
 // Nom d'hôte lisible pour les annonces (« jellyfin.maison » plutôt que l'URL).
@@ -65,11 +67,41 @@ export default function LoginScreen() {
     }
   }, [storageError]);
 
-  async function onSubmit() {
+  // Adresse http:// hors réseau local déjà acceptée (une fois par adresse tant
+  // que l'écran est ouvert : pas de nouvelle alerte après un mauvais mot de passe).
+  const insecureOkRef = useRef(null);
+
+  function onSubmit() {
+    const target = server.trim();
+    if (isInsecureRemote(target) && insecureOkRef.current !== target) {
+      // L'alerte est lue par TalkBack (titre, message, boutons).
+      Alert.alert(
+        'Connexion non chiffrée',
+        `L'adresse ${hostOf(target)} est en http:// et ne fait pas partie de ton réseau local : ` +
+          'ton mot de passe et ta session vont transiter en clair sur Internet. ' +
+          "Utilise une adresse en https:// si ton serveur le permet.",
+        [
+          { text: 'Annuler', style: 'cancel' },
+          {
+            text: 'Continuer quand même',
+            style: 'destructive',
+            onPress: () => {
+              insecureOkRef.current = target;
+              doLogin(target);
+            },
+          },
+        ]
+      );
+      return;
+    }
+    doLogin(target);
+  }
+
+  async function doLogin(target) {
     setError(null);
     setBusy(true);
     try {
-      await login(server.trim(), username.trim(), password);
+      await login(target, username.trim(), password);
       AccessibilityInfo.announceForAccessibility('Connexion réussie');
     } catch (e) {
       const msg = e.message || 'Échec de la connexion.';

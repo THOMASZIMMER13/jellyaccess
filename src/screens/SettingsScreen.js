@@ -1,11 +1,21 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo, Platform } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
+import { isInsecureRemote } from '../utils/network';
 import { colors, spacing, isLight, ui } from '../theme';
+
+// Champs texte du service d'enregistrement, enregistrés en fin de saisie.
+const RECORDER_FIELDS = ['recorderUrl', 'recorderToken', 'recorderUrlRemote'];
+function pickRecorderFields(s) {
+  const out = {};
+  for (const f of RECORDER_FIELDS) out[f] = s?.[f] || '';
+  return out;
+}
 
 // Catégorie dépliable : son contenu ne s'affiche que si on la touche.
 function Section({ title, k, open, onToggle, children }) {
@@ -108,13 +118,82 @@ export default function SettingsScreen() {
   const [open, setOpen] = useState(null); // catégorie dépliée
   const [testResult, setTestResult] = useState(null);
 
-  const toggle = (k) => setOpen((o) => (o === k ? null : k));
+  // Replier une catégorie démonte ses champs : la saisie en cours est
+  // enregistrée avant (onEndEditing n'est pas garanti dans ce cas).
+  const toggle = (k) => {
+    commitDraft();
+    setOpen((o) => (o === k ? null : k));
+  };
+
+  // --- Champs du service d'enregistrement : brouillon local ---
+  // La frappe ne modifie que le brouillon ; l'enregistrement (AsyncStorage,
+  // SecureStore pour le jeton, synchro serveur) se fait à la fin de la saisie
+  // (onEndEditing), et non à chaque caractère.
+  const [draft, setDraft] = useState(() => pickRecorderFields(settings));
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const editingRef = useRef(null); // champ en cours de saisie
+
+  // Réglages modifiés ailleurs (autre appareil, migration) : le brouillon suit,
+  // sauf le champ en cours de saisie.
+  const { recorderUrl, recorderToken, recorderUrlRemote } = settings;
+  useEffect(() => {
+    const fresh = { recorderUrl, recorderToken, recorderUrlRemote };
+    setDraft((d) => {
+      let changed = false;
+      const next = { ...d };
+      for (const f of RECORDER_FIELDS) {
+        const v = fresh[f] || '';
+        if (editingRef.current !== f && d[f] !== v) {
+          next[f] = v;
+          changed = true;
+        }
+      }
+      return changed ? next : d;
+    });
+  }, [recorderUrl, recorderToken, recorderUrlRemote]);
+
+  // Enregistre les champs du brouillon qui diffèrent des réglages (nettoyés
+  // des espaces). Renvoie les réglages tels qu'ils seront après l'écriture.
+  const commitDraft = useCallback(() => {
+    const current = settingsRef.current;
+    const patch = {};
+    for (const f of RECORDER_FIELDS) {
+      const v = (draftRef.current[f] || '').trim();
+      if (v !== (current[f] || '')) patch[f] = v;
+    }
+    if (Object.keys(patch).length) update(patch);
+    return { ...current, ...patch };
+  }, [update]);
+
+  // Écran quitté pendant une saisie (autre onglet, retour, fermeture) :
+  // onEndEditing n'est pas garanti, on enregistre quand même. useFocusEffect
+  // couvre le changement d'onglet, où l'écran reste monté.
+  useFocusEffect(useCallback(() => () => commitDraft(), [commitDraft]));
+
+  function draftProps(field) {
+    return {
+      value: draft[field],
+      onChangeText: (v) => setDraft((d) => ({ ...d, [field]: v })),
+      onFocus: () => {
+        editingRef.current = field;
+      },
+      onEndEditing: () => {
+        editingRef.current = null;
+        commitDraft();
+      },
+    };
+  }
 
   async function testRecorder() {
+    // Le test porte sur ce qui vient d'être tapé (et l'enregistre).
+    const values = commitDraft();
     setTestResult('Test en cours…');
     AccessibilityInfo.announceForAccessibility('Test en cours');
     try {
-      await recorder.health(settings);
+      await recorder.health(values);
       setTestResult('✓ Service joignable, adresse et jeton valides');
       AccessibilityInfo.announceForAccessibility('Service d’enregistrement joignable, tout est bon');
     } catch (e) {
@@ -308,8 +387,7 @@ export default function SettingsScreen() {
         <Text style={styles.rowLabel}>Adresse du service</Text>
         <TextInput
           style={styles.input}
-          value={settings.recorderUrl}
-          onChangeText={(v) => update({ recorderUrl: v })}
+          {...draftProps('recorderUrl')}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
@@ -320,8 +398,7 @@ export default function SettingsScreen() {
         <Text style={styles.rowLabel}>Jeton du service</Text>
         <TextInput
           style={styles.input}
-          value={settings.recorderToken}
-          onChangeText={(v) => update({ recorderToken: v.trim() })}
+          {...draftProps('recorderToken')}
           autoCapitalize="none"
           autoCorrect={false}
           accessibilityLabel="Jeton du service d'enregistrement"
@@ -331,8 +408,7 @@ export default function SettingsScreen() {
         <Text style={styles.rowLabel}>Adresse distante (optionnel)</Text>
         <TextInput
           style={styles.input}
-          value={settings.recorderUrlRemote}
-          onChangeText={(v) => update({ recorderUrlRemote: v.trim() })}
+          {...draftProps('recorderUrlRemote')}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
@@ -340,6 +416,16 @@ export default function SettingsScreen() {
           placeholder="https://…  (via proxy inversé)"
           placeholderTextColor={colors.textDim}
         />
+        {/* Adresse distante en http:// vers Internet : le jeton circulerait en
+            clair. Simple avertissement (lu au balayage, sans liveRegion pour ne
+            pas parler à chaque frappe), rien n'est bloqué. */}
+        {isInsecureRemote(draft.recorderUrlRemote) ? (
+          <Text style={styles.warn}>
+            Attention : cette adresse est en http:// et passe par Internet. Le jeton du service et
+            les enregistrements y circulent en clair. Utilise une adresse en https:// (proxy
+            inversé avec certificat).
+          </Text>
+        ) : null}
         <Pressable
           style={({ pressed }) => [styles.testBtn, pressed && ui.pressed]}
           onPress={() => {
@@ -477,5 +563,6 @@ const styles = StyleSheet.create({
   },
   testBtnText: { color: colors.accent, fontSize: 16, fontWeight: '700' },
   testResult: { color: colors.danger, fontSize: 14, marginTop: spacing.sm, fontWeight: '600' },
+  warn: { color: colors.danger, fontSize: 14, lineHeight: 20, marginTop: spacing.sm, fontWeight: '600' },
   testOk: { color: colors.success },
 });

@@ -8,6 +8,8 @@ import SeekBar from '../components/SeekBar';
 import AirPlayRow from '../components/AirPlayRow';
 import { shortTime as fmt, configureBackgroundPlayback } from '../utils/mediaUtils';
 import { tapFeedback } from '../utils/haptics';
+import { useSettings } from '../context/SettingsContext';
+import * as recorder from '../api/recorder';
 import { colors, spacing, ui } from '../theme';
 
 // Lecteur d'un enregistrement (fichier MP4 servi par le service NAS).
@@ -19,10 +21,21 @@ export default function RecordingPlayerScreen({ route }) {
   const [loadError, setLoadError] = useState(null);
   const configuredRef = useRef(false);
 
+  const { settings } = useSettings();
+  const recorderToken = settings.recorderToken;
+
   // Source stable (useMemo) : un nouvel objet à chaque rendu relancerait l'effet.
+  // Jeton envoyé en en-tête X-Token (lu dans les réglages, pas dans la navigation).
   const source = useMemo(
-    () => (url ? { uri: url, metadata: { title: name || 'Enregistrement' } } : null),
-    [url, name]
+    () =>
+      url
+        ? {
+            uri: url,
+            headers: recorder.recordingFileHeaders({ recorderToken }),
+            metadata: { title: name || 'Enregistrement' },
+          }
+        : null,
+    [url, name, recorderToken]
   );
   const player = useVideoPlayer(source);
   // PiP automatique coupé en quittant le lecteur ; fenêtre PiP fermée = pause.

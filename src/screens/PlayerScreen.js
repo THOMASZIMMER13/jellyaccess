@@ -414,7 +414,8 @@ export default function PlayerScreen({ route, navigation }) {
       dolby: !!s.deviceDecodesDolby,
     });
     return {
-      source: { uri: pb.uri, metadata },
+      // `headers` : jeton en en-tête (lecture directe ET flux HLS).
+      source: { uri: pb.uri, headers: pb.headers, metadata },
       playSessionId: pb.playSessionId,
       playMethod: pb.playMethod || 'DirectPlay',
       mediaSourceId: pb.mediaSource?.Id || null,
@@ -780,7 +781,7 @@ export default function PlayerScreen({ route, navigation }) {
       if (keepPause) nextWantsPlayRef.current = wantsPlayRef.current;
       setSessionTag((t) => t + 1);
       setStartSeconds(pos);
-      setSource({ uri: pb.uri, metadata: current.metadata });
+      setSource({ uri: pb.uri, headers: pb.headers, metadata: current.metadata });
       return true;
     },
     [readPositionSec, applyChoice]
