@@ -80,9 +80,13 @@ export function useItemActions(onChanged) {
   // DÉMARRE : la fin réelle (« terminé ») et l'échec sont annoncés par
   // DownloadContext. On n'annonce donc ici que le lancement.
   async function startDownload(item) {
-    AccessibilityInfo.announceForAccessibility(`Téléchargement de ${item.Name} lancé`);
     try {
-      await downloadItem(item);
+      const r = await downloadItem(item);
+      AccessibilityInfo.announceForAccessibility(
+        r === 'skipped'
+          ? `${item.Name} est déjà téléchargé ou en cours`
+          : `Téléchargement de ${item.Name} lancé`
+      );
     } catch {
       AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name}`);
     }
@@ -94,29 +98,32 @@ export function useItemActions(onChanged) {
   }
 
   /**
+   * Action de téléchargement à 3 états d'un film ou d'un épisode : Supprimer
+   * (téléchargé), Annuler (en cours), Télécharger (absent) ; null sinon.
+   * Partagée par actionsFor et par la fiche série (mêmes règles partout).
+   */
+  function downloadActionFor(item) {
+    if (!isPlayable(item)) return null;
+    if (isDownloaded(item.Id)) {
+      return {
+        name: labelFor(item, 'Supprimer') + ' téléchargé',
+        onPress: () => confirmDeleteDownload(item),
+      };
+    }
+    if (isActive(item.Id)) {
+      return { name: 'Annuler le téléchargement', onPress: () => stopDownload(item) };
+    }
+    return { name: labelFor(item, 'Télécharger'), onPress: () => startDownload(item) };
+  }
+
+  /**
    * @param extra actions spécifiques à l'écran, ajoutées en tête.
    */
   function actionsFor(item, extra = []) {
     const acts = [...extra];
 
-    if (isPlayable(item)) {
-      if (isDownloaded(item.Id)) {
-        acts.push({
-          name: labelFor(item, 'Supprimer') + ' téléchargé',
-          onPress: () => confirmDeleteDownload(item),
-        });
-      } else if (isActive(item.Id)) {
-        acts.push({
-          name: 'Annuler le téléchargement',
-          onPress: () => stopDownload(item),
-        });
-      } else {
-        acts.push({
-          name: labelFor(item, 'Télécharger'),
-          onPress: () => startDownload(item),
-        });
-      }
-    }
+    const dl = downloadActionFor(item);
+    if (dl) acts.push(dl);
 
     acts.push({
       name: item.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
@@ -147,5 +154,5 @@ export function useItemActions(onChanged) {
 
   // `startDownload` est aussi exposé pour les boutons hors menu (fiche détail) :
   // même annonce de lancement, même annonce d'échec.
-  return { actionsFor, hintFor, startDownload };
+  return { actionsFor, hintFor, startDownload, downloadActionFor };
 }

@@ -30,6 +30,7 @@ export default function DownloadsScreen({ navigation }) {
     cancelDownload,
     removeDownload,
     totalBytes,
+    otherAccountsBytes,
   } = useDownloads();
   // Seul écran qui suit TOUTES les progressions (bridées à 1 fois par seconde).
   const progress = useAllDownloadProgress();
@@ -99,9 +100,16 @@ export default function DownloadsScreen({ navigation }) {
           <Text
             ref={titleRef}
             style={styles.storage}
-            accessibilityLabel={`Stockage utilisé : ${formatBytes(totalBytes)}, ${done.length} éléments`}
+            accessibilityLabel={`Stockage utilisé : ${formatBytes(totalBytes)}, ${done.length} éléments${
+              otherAccountsBytes > 0
+                ? `, dont ${formatBytes(otherAccountsBytes)} pour d'autres comptes`
+                : ''
+            }`}
           >
             {formatBytes(totalBytes)} · {done.length} élément{done.length > 1 ? 's' : ''}
+            {otherAccountsBytes > 0
+              ? `\nAutres comptes : ${formatBytes(otherAccountsBytes)}`
+              : ''}
           </Text>
           {activeIds.length > 0 ? (
             <View style={styles.activeBox}>

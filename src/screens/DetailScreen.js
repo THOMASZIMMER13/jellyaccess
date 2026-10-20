@@ -107,10 +107,11 @@ function StatusButtons({ played, favorite, onToggleWatched, onToggleFavorite }) 
 
 export default function DetailScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { downloadMany, isDownloaded, isActive } = useDownloads();
+  const { downloadMany, isDownloaded } = useDownloads();
   // Téléchargement unitaire (film, épisode) par le code partagé : annonce
-  // « Téléchargement de … lancé » et annonce vocale en cas d'échec.
-  const { startDownload } = useItemActions();
+  // « Téléchargement de … lancé » et annonce vocale en cas d'échec ; action à
+  // 3 états des épisodes (télécharger / annuler / supprimer).
+  const { startDownload, downloadActionFor } = useItemActions();
   const { itemId, title } = route.params;
   const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
   const loadedRef = useRef(false); // la fiche a déjà été affichée une fois
@@ -292,16 +293,24 @@ export default function DetailScreen({ route, navigation }) {
   }
 
   // Les transferts se poursuivent en arrière-plan (file sérielle) : on annonce
-  // combien d'épisodes ont été ajoutés à la file. La progression de chacun est
+  // combien d'épisodes ont RÉELLEMENT été ajoutés à la file (les épisodes déjà
+  // téléchargés ou en cours ne sont pas comptés). La progression de chacun est
   // visible dans l'onglet Téléchargements.
-  function announceQueued(label, n) {
-    AccessibilityInfo.announceForAccessibility(
-      `${label} : ${n} épisode${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} à la file de téléchargement`
-    );
+  function announceQueued(label, { started, skipped, failed }) {
+    const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+    let msg;
+    if (started === 0 && failed === 0) {
+      msg = `${label} : tous les épisodes sont déjà téléchargés ou en cours`;
+    } else {
+      msg = `${label} : ${plural(started, 'épisode')} ajouté${started > 1 ? 's' : ''} à la file`;
+      if (skipped > 0) msg += `, ${skipped} déjà téléchargé${skipped > 1 ? 's' : ''} ou en cours`;
+    }
+    if (failed > 0) msg += `, ${plural(failed, 'échec')}`;
+    AccessibilityInfo.announceForAccessibility(msg);
   }
 
   async function downloadSeason(season) {
-    AccessibilityInfo.announceForAccessibility(`Téléchargement de ${season.Name} lancé`);
+    AccessibilityInfo.announceForAccessibility(`Préparation du téléchargement de ${season.Name}…`);
     let eps = episodesBySeason[season.Id];
     if (!eps) {
       try {
@@ -313,28 +322,29 @@ export default function DetailScreen({ route, navigation }) {
       }
     }
     const r = await downloadMany(eps);
-    announceQueued(season.Name, r.total);
+    announceQueued(season.Name, r);
   }
 
   async function downloadSeries() {
-    AccessibilityInfo.announceForAccessibility('Téléchargement de la série entière lancé');
-    let total = 0;
+    AccessibilityInfo.announceForAccessibility('Préparation du téléchargement de la série entière…');
+    const sum = { started: 0, skipped: 0, failed: 0 };
     for (const s of seasons) {
       try {
         const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, s.Id);
         const r = await downloadMany(eps);
-        total += r.total;
+        sum.started += r.started;
+        sum.skipped += r.skipped;
+        sum.failed += r.failed;
       } catch {
         AccessibilityInfo.announceForAccessibility(`${s.Name} n'a pas pu être lue`);
       }
     }
-    announceQueued('Série entière', total);
+    announceQueued('Série entière', sum);
   }
 
   // Une carte d'épisode (badge de téléchargement en direct géré par la carte
   // elle-même via `trackDownload` + actions TalkBack).
   function renderEpisode(ep) {
-    const dl = isDownloaded(ep.Id);
     const epActions = [
       {
         name: ep.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
@@ -345,9 +355,10 @@ export default function DetailScreen({ route, navigation }) {
         onPress: () => toggleEpisode(ep, 'Favorite'),
       },
     ];
-    if (!dl && !isActive(ep.Id)) {
-      epActions.push({ name: 'Télécharger cet épisode', onPress: () => startDownload(ep) });
-    }
+    // Téléchargement à 3 états, mêmes règles que l'accueil : Télécharger,
+    // Annuler le téléchargement, ou Supprimer l'épisode téléchargé.
+    const dlAction = downloadActionFor(ep);
+    if (dlAction) epActions.push(dlAction);
     return (
       <MediaCard
         key={ep.Id}

@@ -97,6 +97,50 @@ function toFileUri(p) {
   return p.startsWith('file://') ? p : `file://${p}`;
 }
 
+// --- Propriétaire d'un téléchargement (compte + serveur) ---
+// Chaque entrée enregistrée porte `owners` : les comptes { server, userId }
+// auxquels elle appartient. Un même élément du MÊME serveur téléchargé par deux
+// comptes partage un seul fichier (même contenu, même chemin), d'où une liste.
+function normalizeServer(s) {
+  return String(s || '').trim().toLowerCase().replace(/\/+$/, '');
+}
+function ownerOf(auth) {
+  return auth?.server && auth?.userId
+    ? { server: normalizeServer(auth.server), userId: auth.userId }
+    : null;
+}
+function sameOwner(a, b) {
+  return !!a && !!b && a.server === b.server && a.userId === b.userId;
+}
+function belongsTo(entry, owner) {
+  return !!owner && (entry?.owners || []).some((o) => sameOwner(o, owner));
+}
+function withOwner(owners, owner) {
+  const list = owners || [];
+  if (!owner || list.some((o) => sameOwner(o, owner))) return list;
+  return [...list, owner];
+}
+
+// Pendant le transfert, la lib écrit dans « <destination>.tmp » (TempFileUtils
+// côté Android) et ne le renomme en .mp4 qu'à la fin : les deux sont effacés.
+async function deletePartialFiles(id) {
+  const base = toFileUri(destForId(id));
+  for (const uri of [base, `${base}.tmp`]) {
+    try {
+      await FileSystem.deleteAsync(uri, { idempotent: true });
+    } catch (e) {
+      logWarn(`suppression du fichier partiel impossible (${id})`, e);
+    }
+  }
+}
+
+// Nettoyage des fichiers orphelins au démarrage (voir purgeOrphans).
+// Seuls NOS fichiers sont candidats : identifiant Jellyfin (32 caractères
+// hexadécimaux) + .mp4, ou .mp4.tmp pour un transfert interrompu.
+const OWN_FILE_RE = /^([0-9a-f]{32})\.mp4(\.tmp)?$/i;
+const ORPHAN_DELAY_MS = 15000; // délai de grâce après le démarrage
+const RECENT_FILE_MS = 10 * 60 * 1000; // fichier modifié récemment : jamais touché
+
 function slimItem(item) {
   return {
     Id: item.Id,
@@ -110,6 +154,35 @@ function slimItem(item) {
   };
 }
 
+// Textes de la notification Android du téléchargeur (anglais par défaut).
+const NOTIFICATION_TEXTS = {
+  downloadTitle: 'Téléchargement',
+  downloadStarting: 'Démarrage du téléchargement…',
+  downloadProgress: 'Téléchargement… {progress} %',
+  downloadPaused: 'En pause',
+  downloadFinished: 'Téléchargement terminé',
+  downloadCancel: 'Annuler',
+  groupTitle: 'Téléchargements',
+  groupText: '{count} téléchargement(s) en cours',
+};
+
+// Titre affiché dans la notification système pour un élément :
+// « Série — S01E03 — Titre » (ou « Série — Épisode 3 — Titre » sans numéro de
+// saison), le titre seul pour un film. Calculé sur l'élément COMPLET (le résumé
+// enregistré n'a pas ParentIndexNumber).
+const pad2 = (n) => String(n).padStart(2, '0');
+function notificationTitleFor(item) {
+  const name = item?.Name || 'Téléchargement';
+  if (item?.Type !== 'Episode' || !item.SeriesName) return name;
+  let ep = '';
+  if (item.ParentIndexNumber != null && item.IndexNumber != null) {
+    ep = `S${pad2(item.ParentIndexNumber)}E${pad2(item.IndexNumber)}`;
+  } else if (item.IndexNumber != null) {
+    ep = `Épisode ${item.IndexNumber}`;
+  }
+  return [item.SeriesName, ep, name].filter(Boolean).join(' — ');
+}
+
 // Élément associé à une tâche native (métadonnées enregistrées à sa création).
 function itemFromTask(task) {
   return task.metadata?.item || task.metadata || { Id: task.id, Name: 'Téléchargement' };
@@ -117,8 +190,20 @@ function itemFromTask(task) {
 
 export function DownloadProvider({ children }) {
   const { auth } = useAuth();
-  // downloads : { [itemId]: { item, localUri, sizeBytes, status } }
+  // downloads : liste COMPLÈTE, tous comptes confondus —
+  // { [itemId]: { item, localUri, sizeBytes, status, owners: [{ server, userId }] } }.
+  // Seules les entrées du compte actif sont exposées à l'app (voir `visible`).
   const [downloads, setDownloads] = useState({});
+  // Liste à jour, lue par le nettoyage des orphelins (tâche asynchrone différée).
+  const downloadsRef = useRef(downloads);
+  downloadsRef.current = downloads;
+  // Vrai une fois la liste enregistrée lue avec succès (rattachement des anciens
+  // téléchargements au compte actif).
+  const [listLoaded, setListLoaded] = useState(false);
+  // Compte actif, normalisé : propriétaire des nouveaux téléchargements.
+  const owner = useMemo(() => ownerOf(auth), [auth]);
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
   // Identifiants en cours de téléchargement (change au début / à la fin seulement).
   const [activeIds, setActiveIds] = useState([]);
   // Élément (réduit) de chaque tâche en cours : sert à NOMMER la tâche dans
@@ -182,9 +267,10 @@ export function DownloadProvider({ children }) {
     [unmarkActive]
   );
 
-  // Enregistre un élément terminé.
+  // Enregistre un élément terminé, au nom du compte qui l'a LANCÉ (`taskOwner`,
+  // lu dans les métadonnées de la tâche) ; à défaut, le compte actif.
   const finalizeDone = useCallback(
-    async (itemId, item, location) => {
+    async (itemId, item, location, taskOwner) => {
       const localUri = toFileUri(location || destForId(itemId));
       let size = 0;
       try {
@@ -195,7 +281,13 @@ export function DownloadProvider({ children }) {
       }
       updateDownloads((prev) => ({
         ...prev,
-        [itemId]: { item: slimItem(item), localUri, sizeBytes: size, status: 'done' },
+        [itemId]: {
+          item: slimItem(item),
+          localUri,
+          sizeBytes: size,
+          status: 'done',
+          owners: withOwner(prev[itemId]?.owners, taskOwner || ownerRef.current),
+        },
       }));
     },
     [updateDownloads]
@@ -225,7 +317,7 @@ export function DownloadProvider({ children }) {
           store.set(id, v);
         })
         .done(({ location }) => {
-          finalizeDone(id, item, location);
+          finalizeDone(id, item, location, task.metadata?.owner || null);
           clearActive(id);
           AccessibilityInfo.announceForAccessibility(`${item.Name || 'Téléchargement'} terminé`);
           try {
@@ -236,6 +328,8 @@ export function DownloadProvider({ children }) {
         })
         .error(() => {
           clearActive(id);
+          // Fichier partiel inutile : effacé tout de suite (.mp4 et .mp4.tmp).
+          deletePartialFiles(id);
           AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name || ''}`.trim());
         });
     },
@@ -250,41 +344,150 @@ export function DownloadProvider({ children }) {
         maxParallelDownloads: 1,
         showNotificationsEnabled: true,
         showCompletionNotification: false,
+        // Textes de la notification système en français (la lib les passe par
+        // la config de regroupement, même regroupement désactivé).
+        notificationsGrouping: { enabled: false, texts: NOTIFICATION_TEXTS },
       });
     } catch (e) {
       logWarn('configuration du téléchargeur impossible', e);
     }
 
-    // Liste des téléchargements terminés (protégée : une liste abîmée ne doit
-    // pas planter l'app, on repart d'une liste vide).
-    AsyncStorage.getItem(KEY)
-      .then((raw) => {
-        if (raw) setDownloads(JSON.parse(raw));
-      })
-      .catch((e) => logWarn('lecture de la liste impossible', e));
+    let cancelled = false;
+    let purgeTimer = null;
 
-    // Ré-attache les téléchargements lancés avant la fermeture de l'app.
-    (async () => {
+    // Liste des téléchargements terminés (protégée : une liste abîmée ne doit
+    // pas planter l'app, on repart d'une liste vide). Renvoie la liste LUE, ou
+    // null si elle est illisible (aucun nettoyage alors).
+    async function readSaved() {
+      try {
+        const raw = await AsyncStorage.getItem(KEY);
+        const saved = raw ? JSON.parse(raw) : {};
+        if (raw && !cancelled) setDownloads(saved);
+        if (!cancelled) setListLoaded(true);
+        return saved;
+      } catch (e) {
+        logWarn('lecture de la liste impossible', e);
+        return null;
+      }
+    }
+
+    // Ré-attache les tâches natives lancées avant la fermeture de l'app, selon
+    // leur état. Renvoie les tâches, ou null en cas d'échec (aucun nettoyage).
+    async function reattachTasks() {
       try {
         const existing = await getExistingDownloadTasks();
         existing.forEach((task) => {
           // L'élément vient des métadonnées enregistrées avec la tâche.
           const item = itemFromTask(task);
-          markActive(task.id, 0, item);
-          wireTask(task, item);
+          if (task.state === 'PAUSED') {
+            // En pause : rangée dans « En pause » (pas « en cours » à 0 %), et
+            // branchée pour que « Reprendre » utilise la vraie tâche native.
+            wireTask(task, item);
+            setPaused((p) => ({ ...p, [task.id]: item }));
+          } else if (task.state === 'FAILED' || task.state === 'STOPPED') {
+            // Terminée sans fichier exploitable : rien à suivre, partiel effacé.
+            deletePartialFiles(task.id);
+          } else {
+            markActive(task.id, 0, item);
+            wireTask(task, item);
+          }
         });
+        return existing;
       } catch (e) {
         logWarn('ré-attachement des tâches impossible', e);
         AccessibilityInfo.announceForAccessibility('Impossible de retrouver les téléchargements en cours');
+        return null;
       }
+    }
+
+    (async () => {
+      const [saved, existing] = await Promise.all([readSaved(), reattachTasks()]);
+      // Nettoyage des orphelins SEULEMENT si les deux sources ont été lues avec
+      // succès, et après un délai de grâce.
+      if (cancelled || !saved || !existing) return;
+      purgeTimer = setTimeout(() => purgeOrphans(saved, existing), ORPHAN_DELAY_MS);
     })();
+
+    // Supprime les fichiers de téléchargement (.mp4, .mp4.tmp) qui ne
+    // correspondent à RIEN de connu. Garde-fous :
+    //  - liste des fichiers à garder construite à partir des données LUES
+    //    (liste enregistrée + tâches natives, tous états), pas de l'état React ;
+    //  - seuls nos fichiers (OWN_FILE_RE) sont candidats ;
+    //  - revérification juste avant chaque suppression (téléchargement lancé
+    //    entre-temps, liste à jour) ;
+    //  - un fichier modifié il y a moins de RECENT_FILE_MS n'est jamais touché.
+    async function purgeOrphans(saved, existing) {
+      const keep = new Set();
+      for (const [id, entry] of Object.entries(saved)) {
+        keep.add(id);
+        const m = String(entry?.localUri || '').split('/').pop().match(OWN_FILE_RE);
+        if (m) keep.add(m[1].toLowerCase());
+      }
+      existing.forEach((t) => keep.add(String(t.id).toLowerCase()));
+      const isKnown = (id) =>
+        keep.has(id) ||
+        activeRef.current.has(id) ||
+        tasksRef.current.has(id) ||
+        !!downloadsRef.current[id];
+
+      const dirUri = toFileUri(BASE);
+      let names;
+      try {
+        names = await FileSystem.readDirectoryAsync(dirUri);
+      } catch (e) {
+        logWarn('lecture du dossier de téléchargement impossible', e);
+        return;
+      }
+      for (const name of names) {
+        if (cancelled) return;
+        const m = name.match(OWN_FILE_RE);
+        if (!m) continue;
+        const id = m[1].toLowerCase();
+        if (isKnown(id) || isKnown(m[1])) continue;
+        const uri = `${dirUri}/${name}`;
+        try {
+          const info = await FileSystem.getInfoAsync(uri);
+          if (!info.exists || !info.modificationTime) continue; // date inconnue : on garde
+          // modificationTime : secondes depuis l'époque Unix.
+          if (Date.now() - info.modificationTime * 1000 < RECENT_FILE_MS) continue;
+          if (isKnown(id) || isKnown(m[1])) continue; // dernière vérification
+          await FileSystem.deleteAsync(uri, { idempotent: true });
+          logWarn(`orphelin supprimé : ${name}`);
+        } catch (e) {
+          logWarn(`suppression de l'orphelin ${name} impossible`, e);
+        }
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      clearTimeout(purgeTimer);
+    };
   }, [wireTask, markActive]);
 
+  // Lance le téléchargement d'un élément. Renvoie 'started' (tâche créée) ou
+  // 'skipped' (déjà téléchargé, ou déjà en cours / en pause) ; lève une erreur
+  // si le lancement échoue.
   const downloadItem = useCallback(
     async (item) => {
       if (!auth) throw new Error('Non connecté');
-      if (downloads[item.Id]?.status === 'done') return;
-      if (activeRef.current.has(item.Id)) return; // garde anti-double-lancement
+      const me = ownerRef.current;
+      const existing = downloads[item.Id];
+      if (existing?.status === 'done') {
+        if (belongsTo(existing, me)) return 'skipped';
+        // Déjà téléchargé par un AUTRE compte du même serveur : même fichier, on
+        // le partage avec ce compte au lieu de le télécharger une seconde fois.
+        if (me && (existing.owners || []).some((o) => o.server === me.server)) {
+          updateDownloads((prev) => ({
+            ...prev,
+            [item.Id]: { ...prev[item.Id], owners: withOwner(prev[item.Id]?.owners, me) },
+          }));
+        } else {
+          logWarn(`fichier ${item.Id} déjà présent pour un autre serveur : non retéléchargé`);
+        }
+        return 'skipped';
+      }
+      if (activeRef.current.has(item.Id)) return 'skipped'; // garde anti-double-lancement
       activeRef.current.add(item.Id);
 
       // Conteneur d'origine (sert au serveur à décider remux / transcodage).
@@ -298,20 +501,32 @@ export function DownloadProvider({ children }) {
           logWarn('conteneur inconnu', e);
         }
       }
-      const url = api.downloadUrl(auth.server, auth.token, item.Id, container);
-
-      const slim = slimItem(item);
-      markActive(item.Id, 0, slim);
-      const task = createDownloadTask({
-        id: item.Id,
-        url,
-        destination: destForId(item.Id),
-        metadata: { item: slim },
-      });
-      wireTask(task, slim);
-      task.start();
+      // Création et démarrage de la tâche : en cas d'échec immédiat, la garde
+      // anti-doublon est LIBÉRÉE (sinon l'élément resterait bloqué jusqu'au
+      // redémarrage de l'app), puis l'erreur remonte à l'appelant qui l'annonce.
+      try {
+        const url = api.downloadUrl(auth.server, auth.token, item.Id, container);
+        const slim = slimItem(item);
+        markActive(item.Id, 0, slim);
+        const task = createDownloadTask({
+          id: item.Id,
+          url,
+          destination: destForId(item.Id),
+          // notificationTitle : lu par la lib Android pour titrer la notification.
+          // owner : compte qui LANCE le téléchargement (reste le propriétaire même
+          // si l'on change de compte avant la fin, ou après un redémarrage).
+          metadata: { item: slim, notificationTitle: notificationTitleFor(item), owner: me },
+        });
+        wireTask(task, slim);
+        task.start();
+        return 'started';
+      } catch (e) {
+        logWarn(`création du téléchargement impossible (${item.Id})`, e);
+        clearActive(item.Id);
+        throw e;
+      }
     },
-    [auth, downloads, wireTask, markActive]
+    [auth, downloads, wireTask, markActive, clearActive, updateDownloads]
   );
 
   const pauseDownload = useCallback(
@@ -379,11 +594,8 @@ export function DownloadProvider({ children }) {
           logWarn('arrêt de la tâche impossible', e);
         }
       }
-      try {
-        await FileSystem.deleteAsync(toFileUri(destForId(itemId)), { idempotent: true });
-      } catch (e) {
-        logWarn('suppression du fichier partiel impossible', e);
-      }
+      // Fichier partiel : .mp4 ET .mp4.tmp (écrit par la lib pendant le transfert).
+      await deletePartialFiles(itemId);
       clearActive(itemId);
       setPaused((p) => {
         if (!p[itemId]) return p;
@@ -396,18 +608,24 @@ export function DownloadProvider({ children }) {
   );
 
   // Démarre tout un lot ; la lib les enchaîne en arrière-plan (file sérielle).
+  // Comptes EXACTS : started (ajoutés à la file), skipped (déjà téléchargés ou
+  // en cours), failed (lancement impossible).
   const downloadMany = useCallback(
     async (items) => {
       let started = 0;
+      let skipped = 0;
+      let failed = 0;
       for (const it of items) {
         try {
-          await downloadItem(it);
-          started++;
+          const r = await downloadItem(it);
+          if (r === 'started') started++;
+          else skipped++;
         } catch (e) {
+          failed++;
           logWarn(`lancement impossible pour ${it?.Name || it?.Id}`, e);
         }
       }
-      return { total: items.length, started };
+      return { total: items.length, started, skipped, failed };
     },
     [downloadItem]
   );
@@ -415,6 +633,15 @@ export function DownloadProvider({ children }) {
   const removeDownload = useCallback(
     async (itemId) => {
       const entry = downloads[itemId];
+      // Fichier partagé avec un autre compte : on retire seulement le compte
+      // actif de ses propriétaires, le fichier reste pour l'autre compte.
+      const remaining = (entry?.owners || []).filter((o) => !sameOwner(o, ownerRef.current));
+      if (entry && remaining.length > 0) {
+        updateDownloads((prev) =>
+          prev[itemId] ? { ...prev, [itemId]: { ...prev[itemId], owners: remaining } } : prev
+        );
+        return;
+      }
       if (entry) {
         try {
           await FileSystem.deleteAsync(entry.localUri, { idempotent: true });
@@ -436,20 +663,57 @@ export function DownloadProvider({ children }) {
     [downloads, updateDownloads]
   );
 
-  const isDownloaded = useCallback((itemId) => downloads[itemId]?.status === 'done', [downloads]);
+  // Anciens téléchargements sans propriétaire (versions précédentes) : rattachés
+  // au compte actif, une fois la liste lue, puis la liste est réenregistrée.
+  useEffect(() => {
+    if (!listLoaded || !owner) return;
+    const missing = Object.values(downloadsRef.current).some((e) => !e?.owners?.length);
+    if (!missing) return;
+    updateDownloads((prev) => {
+      const next = { ...prev };
+      for (const [id, e] of Object.entries(prev)) {
+        if (!e?.owners?.length) next[id] = { ...e, owners: [owner] };
+      }
+      return next;
+    });
+  }, [listLoaded, owner, updateDownloads]);
+
+  // Ce que l'app voit : UNIQUEMENT les téléchargements du compte actif. Un
+  // fichier d'un autre compte n'est donc jamais lu avec le mauvais jeton ni
+  // signalé au mauvais serveur. La liste complète reste enregistrée (et sert
+  // au nettoyage des orphelins) : changer de compte n'efface rien.
+  const visible = useMemo(() => {
+    const out = {};
+    for (const [id, e] of Object.entries(downloads)) {
+      if (belongsTo(e, owner)) out[id] = e;
+    }
+    return out;
+  }, [downloads, owner]);
+
+  const isDownloaded = useCallback((itemId) => visible[itemId]?.status === 'done', [visible]);
 
   const isActive = useCallback((itemId) => activeIds.includes(itemId), [activeIds]);
 
-  const localUriFor = useCallback((itemId) => downloads[itemId]?.localUri || null, [downloads]);
+  const localUriFor = useCallback((itemId) => visible[itemId]?.localUri || null, [visible]);
 
   const totalBytes = useMemo(
-    () => Object.values(downloads).reduce((s, d) => s + (d.sizeBytes || 0), 0),
-    [downloads]
+    () => Object.values(visible).reduce((s, d) => s + (d.sizeBytes || 0), 0),
+    [visible]
+  );
+
+  // Espace occupé par les téléchargements des AUTRES comptes (affiché à part).
+  const otherAccountsBytes = useMemo(
+    () =>
+      Object.values(downloads)
+        .filter((e) => !belongsTo(e, owner))
+        .reduce((s, d) => s + (d.sizeBytes || 0), 0),
+    [downloads, owner]
   );
 
   const value = useMemo(
     () => ({
-      downloads,
+      downloads: visible,
+      otherAccountsBytes,
       activeIds,
       activeItems,
       paused,
@@ -465,7 +729,8 @@ export function DownloadProvider({ children }) {
       totalBytes,
     }),
     [
-      downloads,
+      visible,
+      otherAccountsBytes,
       activeIds,
       activeItems,
       paused,
