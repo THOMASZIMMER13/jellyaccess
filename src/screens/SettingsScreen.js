@@ -132,13 +132,15 @@ export default function SettingsScreen() {
               accessibilityLabel={
                 activeAcc
                   ? `${a.userName}, compte actif, sur ${a.server}`
-                  : `Basculer vers ${a.userName} sur ${a.server}`
+                  : `Basculer vers ${a.userName} sur ${a.server}${
+                      a.expired ? ', session expirée, mot de passe à ressaisir' : ''
+                    }`
               }
               accessibilityState={{ selected: activeAcc }}
             >
               <View style={styles.rowText}>
                 <Text style={styles.rowLabel} accessible={false}>
-                  {a.userName} {activeAcc ? '· actif' : ''}
+                  {a.userName} {activeAcc ? '· actif' : a.expired ? '· session expirée' : ''}
                 </Text>
                 <Text style={styles.rowHint} accessible={false}>{a.server}</Text>
               </View>

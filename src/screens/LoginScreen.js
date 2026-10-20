@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Text,
   TextInput,
@@ -12,23 +12,58 @@ import { useAuth } from '../context/AuthContext';
 import { tapFeedback } from '../utils/haptics';
 import { colors, spacing, ui } from '../theme';
 
-export default function LoginScreen() {
-  const { login, sessionExpired, addingAccount, cancelAddAccount } = useAuth();
+// Nom d'hôte lisible pour les annonces (« jellyfin.maison » plutôt que l'URL).
+function hostOf(server) {
+  return String(server || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+}
 
-  // Si on arrive ici parce que le jeton a expiré, il faut le dire : sinon le
-  // retour brutal à l'écran de connexion est incompréhensible.
-  React.useEffect(() => {
-    if (sessionExpired) {
-      AccessibilityInfo.announceForAccessibility(
-        'Session expirée, reconnecte-toi à ton serveur Jellyfin'
-      );
-    }
-  }, [sessionExpired]);
-  const [server, setServer] = useState('');
-  const [username, setUsername] = useState('');
+export default function LoginScreen() {
+  const {
+    login,
+    accounts,
+    switchAccount,
+    expiredAccount,
+    storageError,
+    addingAccount,
+    cancelAddAccount,
+  } = useAuth();
+
+  // Session expirée (et pas un ajout de compte volontaire) : champs pré-remplis.
+  const expired = !addingAccount ? expiredAccount : null;
+  const [server, setServer] = useState(expired?.server || '');
+  const [username, setUsername] = useState(expired?.userName || '');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const passwordRef = useRef(null);
+
+  // Autres comptes encore valides : proposés, jamais utilisés d'office.
+  const otherAccounts = accounts.filter(
+    (a) => a.token && !a.expired && (!expired || a.userId !== expired.userId)
+  );
+
+  // Session expirée : pré-remplissage, annonce UNE fois, focus sur le mot de passe.
+  const expiredKey = expired ? `${expired.server}|${expired.userId}` : null;
+  useEffect(() => {
+    if (!expired) return;
+    setServer(expired.server || '');
+    setUsername(expired.userName || '');
+    AccessibilityInfo.announceForAccessibility(
+      `Session expirée, reconnecte-toi. Compte ${expired.userName || ''} sur ${hostOf(expired.server)}.`
+    );
+    const t = setTimeout(() => passwordRef.current?.focus(), 700);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expiredKey]);
+
+  // Trousseau illisible : on le dit, sinon l'écran vide est incompréhensible.
+  useEffect(() => {
+    if (storageError) {
+      AccessibilityInfo.announceForAccessibility(
+        'Les comptes enregistrés sont illisibles. Reconnecte-toi à ton serveur Jellyfin.'
+      );
+    }
+  }, [storageError]);
 
   async function onSubmit() {
     setError(null);
@@ -45,6 +80,12 @@ export default function LoginScreen() {
     }
   }
 
+  async function chooseOtherAccount(a) {
+    tapFeedback();
+    await switchAccount(a.userId);
+    AccessibilityInfo.announceForAccessibility(`Compte ${a.userName} actif`);
+  }
+
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <Text style={styles.title} accessibilityRole="header">
@@ -52,9 +93,16 @@ export default function LoginScreen() {
       </Text>
       <Text style={styles.subtitle}>Connexion à ton serveur Jellyfin</Text>
 
-      {sessionExpired ? (
-        <Text style={styles.expired} accessibilityLiveRegion="assertive">
-          Ta session a expiré. Saisis à nouveau ton mot de passe.
+      {/* Annoncé par l'effet ci-dessus : pas de liveRegion, pour ne pas le lire deux fois. */}
+      {expired ? (
+        <Text style={styles.expired}>
+          La session de {expired.userName || 'ce compte'} sur {hostOf(expired.server)} a expiré.
+          Saisis ton mot de passe pour te reconnecter.
+        </Text>
+      ) : null}
+      {storageError && !expired ? (
+        <Text style={styles.expired}>
+          Les comptes enregistrés sont illisibles. Reconnecte-toi à ton serveur.
         </Text>
       ) : null}
 
@@ -91,12 +139,15 @@ export default function LoginScreen() {
         Mot de passe
       </Text>
       <TextInput
+        ref={passwordRef}
         style={styles.input}
         value={password}
         onChangeText={setPassword}
         secureTextEntry
         accessibilityLabel="Mot de passe"
         placeholderTextColor={colors.textDim}
+        returnKeyType="go"
+        onSubmitEditing={() => !busy && onSubmit()}
       />
 
       {error ? (
@@ -125,6 +176,31 @@ export default function LoginScreen() {
           <Text style={styles.buttonText}>Se connecter</Text>
         )}
       </Pressable>
+
+      {/* Session expirée : les autres comptes sont proposés, c'est l'utilisateur qui choisit. */}
+      {expired && otherAccounts.length ? (
+        <>
+          <Text style={styles.otherHeader} accessibilityRole="header">
+            Ou utiliser un autre compte
+          </Text>
+          {otherAccounts.map((a) => (
+            <Pressable
+              key={`${a.server}|${a.userId}`}
+              style={({ pressed }) => [styles.otherBtn, pressed && ui.pressed]}
+              onPress={() => chooseOtherAccount(a)}
+              android_ripple={ui.ripple}
+              hitSlop={ui.hitSlop}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={`Utiliser le compte ${a.userName} sur ${hostOf(a.server)}`}
+            >
+              <Text style={styles.otherText} accessible={false}>
+                {a.userName} · {hostOf(a.server)}
+              </Text>
+            </Pressable>
+          ))}
+        </>
+      ) : null}
 
       {addingAccount ? (
         <Pressable
@@ -178,4 +254,16 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.6 },
   buttonText: { color: colors.bg, fontSize: 18, fontWeight: '700' },
   error: { color: colors.danger, fontSize: 15, marginTop: spacing.md },
+  otherHeader: { color: colors.text, fontSize: 17, fontWeight: '700', marginTop: spacing.xl, marginBottom: spacing.sm },
+  otherBtn: {
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    minHeight: 52,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  otherText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
 });
