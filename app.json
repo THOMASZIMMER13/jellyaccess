@@ -61,6 +61,22 @@
     "android": {
       "package": "com.tzimmer.jellyaccess",
       "versionCode": 1,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT"],
+          "data": [
+            { "scheme": "content", "mimeType": "audio/x-mpegurl" },
+            { "scheme": "content", "mimeType": "audio/mpegurl" },
+            { "scheme": "content", "mimeType": "application/x-mpegurl" },
+            { "scheme": "content", "mimeType": "application/vnd.apple.mpegurl" },
+            { "scheme": "file", "mimeType": "audio/x-mpegurl" },
+            { "scheme": "file", "mimeType": "audio/mpegurl" },
+            { "scheme": "file", "mimeType": "application/x-mpegurl" },
+            { "scheme": "file", "mimeType": "application/vnd.apple.mpegurl" }
+          ]
+        }
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",

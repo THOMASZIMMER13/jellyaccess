@@ -22,7 +22,7 @@ import { useDownloads, useItemProgress } from '../context/DownloadContext';
  */
 // `ref` (React 19 : simple prop) : transmis au bouton de la carte, pour que
 // l'écran puisse y replacer le focus TalkBack au retour (useScreenFocus).
-export default function MediaCard({
+function MediaCard({
   ref,
   item,
   onPress,
@@ -161,6 +161,36 @@ export default function MediaCard({
     </Pressable>
   );
 }
+
+// Noms des actions, dans l'ordre : ce que l'appui long proposera.
+function sameActionNames(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.name !== b[i]?.name) return false;
+  }
+  return true;
+}
+
+// Les écrans recréent `onPress` et `actions` à chaque rendu (fonctions
+// fléchées) : une comparaison par défaut re-rendrait toutes les cartes à
+// chaque changement d'état de l'écran. On compare ce qui change l'affichage
+// ou l'annonce TalkBack ; `onPress` est ignoré (il ne dépend que de l'élément,
+// comparé par identité : un rechargement fournit de nouveaux objets).
+// L'état de téléchargement est suivi par la carte elle-même (abonnements).
+function propsEqual(prev, next) {
+  return (
+    prev.item === next.item &&
+    prev.ref === next.ref &&
+    prev.badge === next.badge &&
+    prev.hint === next.hint &&
+    prev.subtitleOverride === next.subtitleOverride &&
+    prev.trackDownload === next.trackDownload &&
+    sameActionNames(prev.actions, next.actions)
+  );
+}
+
+export default React.memo(MediaCard, propsEqual);
 
 const styles = StyleSheet.create({
   card: {

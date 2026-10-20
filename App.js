@@ -47,14 +47,23 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
 
-// Reçoit un fichier .m3u ouvert depuis Fichiers / le partage iOS et l'importe.
+// Reçoit un fichier .m3u ouvert avec JellyAccess depuis une autre app (gestionnaire
+// de fichiers…) et l'importe. Android transmet le plus souvent une adresse
+// content:// (fournisseur de contenu), parfois file:// ; les deux se lisent.
 function FileOpenHandler() {
   const { importFromUri } = useLiveTV();
   useEffect(() => {
     async function handle(url) {
-      if (!url || !url.startsWith('file://')) return;
+      if (!url || !/^(file|content):\/\//.test(url)) return;
       try {
-        const name = decodeURIComponent(url.split('/').pop() || 'Playlist');
+        // Nom : fin de l'adresse décodée, après le dernier « / » ou « : »
+        // (un document content:// ressemble à « primary:Download/liste.m3u »).
+        let name = 'Playlist';
+        try {
+          name = decodeURIComponent(url).split(/[/:]/).filter(Boolean).pop() || name;
+        } catch {
+          name = url.split('/').pop() || name;
+        }
         const n = await importFromUri(url, name);
         AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
         if (navigationRef.isReady()) navigationRef.navigate('TV en direct');

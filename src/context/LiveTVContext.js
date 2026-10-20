@@ -1,10 +1,155 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 
 const LiveTVContext = createContext(null);
+// Anciennes clés AsyncStorage : lues UNE fois pour la migration vers les fichiers.
 const KEY = 'jellyaccess.livetv';
 const EPG_KEY = 'jellyaccess.epg';
+
+function logWarn(what, e) {
+  console.warn(`[livetv] ${what}`, e?.message);
+}
+
+// --- Stockage en FICHIERS (et non AsyncStorage) ---
+// Sur Android, AsyncStorage (SQLite) échoue au-delà d'environ 2 Mo par valeur
+// (« Row too big to fit into CursorWindow ») : un guide EPG ou une grosse
+// playlist n'y tiennent pas. On écrit donc des fichiers JSON.
+const DIR = `${FileSystem.documentDirectory}livetv/`;
+const PLAYLISTS_FILE = `${DIR}playlists.json`;
+const EPG_FILE = `${DIR}epg.json`;
+
+// Délais maximaux d'import (téléchargement ET lecture du contenu).
+const PLAYLIST_TIMEOUT_MS = 20000;
+const EPG_TIMEOUT_MS = 40000; // un guide XMLTV pèse souvent des dizaines de Mo
+
+// Fenêtre utile du guide : programmes finissant après « maintenant − 2 h » et
+// commençant avant « maintenant + 48 h ». Le reste n'est jamais affiché.
+const EPG_PAST_MS = 2 * 3600 * 1000;
+const EPG_FUTURE_MS = 48 * 3600 * 1000;
+
+async function ensureDir() {
+  const info = await FileSystem.getInfoAsync(DIR);
+  if (!info.exists) await FileSystem.makeDirectoryAsync(DIR, { intermediates: true });
+}
+
+// Écriture sûre : d'abord un .tmp, puis remplacement du fichier final. Une
+// interruption laisse au pire le .tmp, repris à la lecture.
+async function writeJsonFile(path, data) {
+  await ensureDir();
+  const tmp = `${path}.tmp`;
+  await FileSystem.writeAsStringAsync(tmp, JSON.stringify(data));
+  await FileSystem.deleteAsync(path, { idempotent: true });
+  await FileSystem.moveAsync({ from: tmp, to: path });
+}
+
+// Lit le fichier, sinon son .tmp ; undefined si aucun des deux n'est lisible.
+async function readJsonFile(path) {
+  for (const p of [path, `${path}.tmp`]) {
+    try {
+      const info = await FileSystem.getInfoAsync(p);
+      if (!info.exists) continue;
+      return JSON.parse(await FileSystem.readAsStringAsync(p));
+    } catch (e) {
+      logWarn(`lecture de ${p.split('/').pop()} impossible`, e);
+    }
+  }
+  return undefined;
+}
+
+// Chargement avec MIGRATION transparente depuis l'ancienne clé AsyncStorage :
+// fichier présent → utilisé ; sinon ancienne clé → écrite dans le fichier
+// (attendu), et SEULEMENT ensuite supprimée d'AsyncStorage. Une ancienne clé
+// illisible (trop grosse) est supprimée : il suffira de réimporter.
+async function loadStored(path, legacyKey) {
+  const fromFile = await readJsonFile(path);
+  if (fromFile !== undefined) return fromFile;
+  let raw;
+  try {
+    raw = await AsyncStorage.getItem(legacyKey);
+  } catch (e) {
+    logWarn(`ancienne donnée ${legacyKey} illisible, supprimée`, e);
+    await AsyncStorage.removeItem(legacyKey).catch(() => {});
+    return null;
+  }
+  if (!raw) return null;
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    logWarn(`ancienne donnée ${legacyKey} abîmée, supprimée`, e);
+    await AsyncStorage.removeItem(legacyKey).catch(() => {});
+    return null;
+  }
+  try {
+    await writeJsonFile(path, data);
+    await AsyncStorage.removeItem(legacyKey);
+  } catch (e) {
+    // Fichier non écrit : l'ancienne clé est GARDÉE, nouvel essai au prochain démarrage.
+    logWarn(`migration de ${legacyKey} reportée`, e);
+  }
+  return data;
+}
+
+// Ne garde que la fenêtre utile du guide (voir EPG_PAST_MS / EPG_FUTURE_MS).
+function trimEpg(map, now = Date.now()) {
+  const out = {};
+  for (const k of Object.keys(map || {})) {
+    const list = (map[k] || []).filter(
+      (p) => (p.stop || p.start) > now - EPG_PAST_MS && p.start < now + EPG_FUTURE_MS
+    );
+    if (list.length) out[k] = list;
+  }
+  return out;
+}
+
+// Téléchargement texte avec délai maximal et vérification du code HTTP : une
+// page d'erreur (404, 500…) n'est jamais analysée comme une playlist.
+// `signal` (facultatif) : annulation par l'appelant (écran quitté) ; l'erreur
+// levée porte alors `aborted = true`, à ignorer sans rien annoncer.
+export async function fetchText(url, timeoutMs, signal) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort);
+  }
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) {
+      throw new Error(`Le serveur a répondu ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ''}.`);
+    }
+    return await resp.text();
+  } catch (e) {
+    if (signal?.aborted) {
+      const err = new Error('Requête annulée.');
+      err.aborted = true;
+      throw err;
+    }
+    if (e?.name === 'AbortError') {
+      throw new Error(`Délai dépassé (${Math.round(timeoutMs / 1000)} s).`);
+    }
+    if (e instanceof TypeError) {
+      throw new Error('Adresse injoignable : vérifie l’URL et ta connexion.');
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+// Adresses de flux acceptées dans une playlist (toute autre ligne est ignorée).
+const STREAM_URL_RE = /^(https?|rtmp|rtsp|rtp|udp|mms):\/\//i;
+
+// Une vraie playlist M3U commence par #EXTM3U (trimStart retire aussi un
+// éventuel BOM U+FEFF, considéré comme un espace en JavaScript).
+function assertM3U(text) {
+  const t = String(text || '').trimStart();
+  if (!t.startsWith('#EXTM3U')) throw new Error('Ce fichier n’est pas une playlist M3U.');
+}
 
 // Convertit une date XMLTV « 20260726203000 +0200 » en millisecondes.
 function xmltvTime(s) {
@@ -68,6 +213,9 @@ export function parseM3U(text) {
       const m = line.match(/http-user-agent=(.*)/i);
       if (m) cur.userAgent = m[1].trim();
     } else if (!line.startsWith('#')) {
+      // Seules les vraies adresses de flux deviennent des chaînes (une page
+      // HTML d'erreur ne produit donc aucune fausse chaîne).
+      if (!STREAM_URL_RE.test(line)) continue;
       if (cur) {
         cur.url = line;
         channels.push(cur);
@@ -93,30 +241,63 @@ export function LiveTVProvider({ children }) {
   const [epgSource, setEpgSource] = useState(null);
   const [ready, setReady] = useState(false);
 
-  useEffect(() => {
-    Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(EPG_KEY)])
-      .then(([raw, epgRaw]) => {
-        if (raw) {
-          const data = JSON.parse(raw);
-          if (Array.isArray(data.playlists)) {
-            setPlaylists(data.playlists);
-            setActiveId(data.activeId || data.playlists[0]?.id || null);
-          } else if (data.channels) {
-            // Migration depuis l'ancien format mono-playlist.
-            const id = newId();
-            const pl = { id, name: data.source?.name || 'Playlist', channels: data.channels };
-            setPlaylists([pl]);
-            setActiveId(id);
-          }
-        }
-        if (epgRaw) {
-          const e = JSON.parse(epgRaw);
-          setEpg(e.epg || {});
-          setEpgSource(e.source || null);
-        }
-      })
-      .finally(() => setReady(true));
+  // File d'écriture : les enregistrements s'exécutent l'un après l'autre, dans
+  // l'ordre (deux écritures rapprochées ne peuvent pas se croiser).
+  const writeQueueRef = useRef(Promise.resolve());
+  const enqueueWrite = useCallback((fn) => {
+    const p = writeQueueRef.current.then(fn, fn);
+    writeQueueRef.current = p.catch(() => {});
+    return p;
   }, []);
+
+  const savePlaylists = useCallback(
+    (nextPlaylists, nextActive) =>
+      enqueueWrite(() =>
+        writeJsonFile(PLAYLISTS_FILE, { playlists: nextPlaylists, activeId: nextActive })
+      ).catch((e) => {
+        logWarn('enregistrement des playlists impossible', e);
+        AccessibilityInfo.announceForAccessibility("Les playlists n'ont pas pu être enregistrées");
+      }),
+    [enqueueWrite]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      // Fichiers, ou migration depuis les anciennes clés AsyncStorage.
+      const [data, epgData] = await Promise.all([
+        loadStored(PLAYLISTS_FILE, KEY),
+        loadStored(EPG_FILE, EPG_KEY),
+      ]);
+      if (cancelled) return;
+      if (data) {
+        if (Array.isArray(data.playlists)) {
+          setPlaylists(data.playlists);
+          setActiveId(data.activeId || data.playlists[0]?.id || null);
+        } else if (data.channels) {
+          // Migration depuis l'ancien format mono-playlist (enregistrée aussitôt
+          // au nouveau format, pour ne pas recréer un identifiant à chaque démarrage).
+          const id = newId();
+          const pl = { id, name: data.source?.name || 'Playlist', channels: data.channels };
+          setPlaylists([pl]);
+          setActiveId(id);
+          savePlaylists([pl], id);
+        }
+      }
+      if (epgData) {
+        // Programmes passés retirés à chaque démarrage (fenêtre utile).
+        setEpg(trimEpg(epgData.epg || {}));
+        setEpgSource(epgData.source || null);
+      }
+    })()
+      .catch((e) => logWarn('chargement de la TV en direct impossible', e))
+      .finally(() => {
+        if (!cancelled) setReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [savePlaylists]);
 
   const active = useMemo(
     () => playlists.find((p) => p.id === activeId) || playlists[0] || null,
@@ -124,30 +305,39 @@ export function LiveTVProvider({ children }) {
   );
   const channels = useMemo(() => active?.channels || [], [active]);
 
-  const persist = useCallback((nextPlaylists, nextActive) => {
-    setPlaylists(nextPlaylists);
-    setActiveId(nextActive);
-    AsyncStorage.setItem(KEY, JSON.stringify({ playlists: nextPlaylists, activeId: nextActive }));
-  }, []);
+  const persist = useCallback(
+    (nextPlaylists, nextActive) => {
+      setPlaylists(nextPlaylists);
+      setActiveId(nextActive);
+      savePlaylists(nextPlaylists, nextActive);
+    },
+    [savePlaylists]
+  );
 
   // Importe un M3U → AJOUTE une nouvelle playlist et la rend active.
-  // Mise à jour FONCTIONNELLE obligatoire : l'import depuis le partage iOS
+  // Mise à jour FONCTIONNELLE obligatoire : l'import depuis un fichier
   // (App.js FileOpenHandler, effet à dépendances figées) capture un état figé ;
   // sans ça, la nouvelle playlist écraserait les précédentes au lieu de s'ajouter.
-  const importText = useCallback((text, name) => {
-    const chans = parseM3U(text);
-    if (!chans.length) throw new Error('Aucune chaîne trouvée dans ce fichier M3U.');
-    const id = newId();
-    setPlaylists((prev) => {
-      const pl = { id, name: name || `Playlist ${prev.length + 1}`, channels: chans };
-      const next = [...prev, pl];
-      AsyncStorage.setItem(KEY, JSON.stringify({ playlists: next, activeId: id }));
-      return next;
-    });
-    setActiveId(id);
-    return chans.length;
-  }, []);
+  const importText = useCallback(
+    (text, name) => {
+      assertM3U(text);
+      const chans = parseM3U(text);
+      if (!chans.length) throw new Error('Aucune chaîne valide dans cette playlist.');
+      const id = newId();
+      setPlaylists((prev) => {
+        const pl = { id, name: name || `Playlist ${prev.length + 1}`, channels: chans };
+        const next = [...prev, pl];
+        savePlaylists(next, id);
+        return next;
+      });
+      setActiveId(id);
+      return chans.length;
+    },
+    [savePlaylists]
+  );
 
+  // Fichier local : file:// ou content:// (fichier ouvert depuis une autre app
+  // Android), tous deux lisibles par expo-file-system.
   const importFromUri = useCallback(
     async (uri, name) => {
       const text = await FileSystem.readAsStringAsync(uri);
@@ -156,14 +346,23 @@ export function LiveTVProvider({ children }) {
     [importText]
   );
 
+  // Adresse internet : délai maximal, code HTTP vérifié, puis format M3U.
+  const importFromUrl = useCallback(
+    async (url, name, { signal } = {}) => {
+      const text = await fetchText(String(url).trim(), PLAYLIST_TIMEOUT_MS, signal);
+      return importText(text, name);
+    },
+    [importText]
+  );
+
   const switchPlaylist = useCallback(
     (id) => {
       if (playlists.some((p) => p.id === id)) {
         setActiveId(id);
-        AsyncStorage.setItem(KEY, JSON.stringify({ playlists, activeId: id }));
+        savePlaylists(playlists, id);
       }
     },
-    [playlists]
+    [playlists, savePlaylists]
   );
 
   const removePlaylist = useCallback(
@@ -175,46 +374,66 @@ export function LiveTVProvider({ children }) {
     [playlists, activeId, persist]
   );
 
-  // Importe un guide XMLTV, filtré sur les chaînes de TOUTES les playlists.
+  // Importe un guide XMLTV, filtré sur les chaînes de TOUTES les playlists et
+  // réduit à la fenêtre utile (48 h). Le succès n'est renvoyé qu'APRÈS
+  // l'enregistrement du fichier.
   const importEpg = useCallback(
-    async (url) => {
-      const resp = await fetch(url.trim());
-      const xml = await resp.text();
+    async (url, { signal } = {}) => {
+      const xml = await fetchText(String(url).trim(), EPG_TIMEOUT_MS, signal);
+      // Écran quitté pendant le téléchargement : on n'importe rien.
+      if (signal?.aborted) {
+        const err = new Error('Requête annulée.');
+        err.aborted = true;
+        throw err;
+      }
+      if (!/<tv[\s>]/i.test(xml)) throw new Error('Ce fichier n’est pas un guide XMLTV.');
       const keepIds = new Set(
         playlists.flatMap((p) => p.channels.map((c) => c.tvgId)).filter(Boolean)
       );
-      const map = parseXMLTV(xml, keepIds);
+      const map = trimEpg(parseXMLTV(xml, keepIds));
       const count = Object.keys(map).length;
       if (!count) throw new Error('Aucun programme correspondant à tes chaînes dans ce guide.');
       const src = { count, updatedAt: Date.now() };
+      // Le guide sert tout de suite, même si l'enregistrement échoue…
       setEpg(map);
       setEpgSource(src);
-      AsyncStorage.setItem(EPG_KEY, JSON.stringify({ epg: map, source: src }));
+      try {
+        await enqueueWrite(() => writeJsonFile(EPG_FILE, { epg: map, source: src }));
+      } catch (e) {
+        logWarn('enregistrement du guide impossible', e);
+        // … mais on le dit : il faudra le réimporter au prochain démarrage.
+        throw new Error(
+          'Le guide est chargé mais n’a pas pu être enregistré : il faudra le réimporter au prochain démarrage.'
+        );
+      }
       return count;
     },
-    [playlists]
+    [playlists, enqueueWrite]
   );
 
   // Programme en cours (et suivant), d'après le tvg-id d'une chaîne.
+  // Les programmes sont triés par début (parseXMLTV) : recherche dichotomique
+  // du dernier programme commencé, au lieu de parcourir toute la liste pour
+  // chaque chaîne affichée.
   const programsFor = useCallback((tvgId) => {
     const list = tvgId && epg[tvgId];
     if (!list || !list.length) return { now: null, next: null };
     const t = Date.now();
-    let now = null;
-    let next = null;
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      if (p.start <= t && (!p.stop || t < p.stop)) {
-        now = p;
-        next = list[i + 1] || null;
-        break;
-      }
-      if (p.start > t) {
-        next = p;
-        break;
+    let lo = 0;
+    let hi = list.length - 1;
+    let last = -1; // index du dernier programme dont le début est passé
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].start <= t) {
+        last = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
-    return { now, next };
+    const p = last >= 0 ? list[last] : null;
+    const now = p && (!p.stop || t < p.stop) ? p : null;
+    return { now, next: list[last + 1] || null };
   }, [epg]);
 
   // Prochains programmes d'une chaîne (pour « Programmer un enregistrement »).
@@ -232,8 +451,12 @@ export function LiveTVProvider({ children }) {
     persist([], null);
     setEpg({});
     setEpgSource(null);
-    AsyncStorage.removeItem(EPG_KEY);
-  }, [persist]);
+    enqueueWrite(async () => {
+      await FileSystem.deleteAsync(EPG_FILE, { idempotent: true });
+      await FileSystem.deleteAsync(`${EPG_FILE}.tmp`, { idempotent: true });
+    }).catch((e) => logWarn('suppression du guide impossible', e));
+    AsyncStorage.removeItem(EPG_KEY).catch(() => {}); // ancienne clé, au cas où
+  }, [persist, enqueueWrite]);
 
   // Groupes de la playlist active (triés).
   const groups = useMemo(() => {
@@ -252,6 +475,7 @@ export function LiveTVProvider({ children }) {
       ready,
       importText,
       importFromUri,
+      importFromUrl,
       switchPlaylist,
       removePlaylist,
       importEpg,
@@ -260,6 +484,7 @@ export function LiveTVProvider({ children }) {
       clear,
     }),
     [
+      importFromUrl,
       playlists,
       activeId,
       active,

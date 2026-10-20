@@ -8,7 +8,14 @@ import { colors, spacing, ui } from '../theme';
  * Le message est annoncé à TalkBack dès son apparition (et à chaque changement),
  * UNE seule fois : pas de liveRegion en plus, qui le ferait lire deux fois.
  */
-export default function ErrorView({ message, onRetry, hasLocalContent, onViewDownloads }) {
+export default function ErrorView({
+  message,
+  onRetry,
+  hasLocalContent,
+  onViewDownloads,
+  // Titre selon le service en cause (serveur Jellyfin par défaut).
+  title = 'Connexion au serveur impossible',
+}) {
   useEffect(() => {
     if (message) AccessibilityInfo.announceForAccessibility(`Erreur : ${message}`);
   }, [message]);
@@ -16,7 +23,7 @@ export default function ErrorView({ message, onRetry, hasLocalContent, onViewDow
   return (
     <View style={styles.wrap}>
       <Text style={styles.title} accessibilityRole="header">
-        Connexion au serveur impossible
+        {title}
       </Text>
       <Text style={styles.msg}>{message}</Text>
       {hasLocalContent ? (

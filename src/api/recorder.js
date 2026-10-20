@@ -3,8 +3,8 @@
  * sur le NAS ou le serveur). Toutes les requêtes portent le jeton (en-tête X-Token).
  *
  * Deux adresses possibles : locale (réseau domestique) et distante (via proxy
- * inversé, pour enregistrer en déplacement). On essaie la locale d'abord
- * (rapide), puis la distante en repli.
+ * inversé, pour enregistrer en déplacement). On essaie d'abord celle qui a
+ * répondu la dernière fois (au premier appel : la locale), puis l'autre.
  *
  * Le service enregistre la chaîne (ffmpeg, toutes les pistes audio conservées)
  * au format MP4 — l'enregistrement apparaît ensuite dans l'app. `repeat`
@@ -15,6 +15,32 @@ function endpoints(settings) {
     .map((u) => (u || '').trim().replace(/\/$/, ''))
     .filter(Boolean);
 }
+
+// Dernière adresse (locale OU distante) qui a répondu avec succès. Sert à la
+// lecture des enregistrements (le lecteur ne peut pas « essayer » plusieurs
+// adresses) et à essayer d'abord la bonne adresse : en déplacement, on ne perd
+// plus le délai de l'adresse locale à chaque appel.
+let lastGoodBase = null;
+
+// Adresses dans l'ordre d'essai : la dernière qui a fonctionné d'abord (si elle
+// est toujours configurée), puis les autres dans l'ordre locale → distante.
+function orderedEndpoints(settings) {
+  const bases = endpoints(settings);
+  if (!lastGoodBase || !bases.includes(lastGoodBase)) return bases;
+  return [lastGoodBase, ...bases.filter((b) => b !== lastGoodBase)];
+}
+
+/**
+ * Le service d'enregistrement est-il utilisable ? Au moins une adresse
+ * (locale ou distante) ET le jeton. Vérification commune à tous les écrans.
+ */
+export function isRecorderConfigured(settings) {
+  return endpoints(settings || {}).length > 0 && !!(settings?.recorderToken || '').trim();
+}
+
+// Message unique quand le service n'est pas configuré.
+export const RECORDER_NOT_CONFIGURED_MESSAGE =
+  'Renseigne une adresse et le jeton du service dans Réglages → Enregistrement TV.';
 
 async function callOne(base, token, path, { method = 'GET', body, timeoutMs = 10000 } = {}) {
   const controller = new AbortController();
@@ -35,18 +61,21 @@ async function callOne(base, token, path, { method = 'GET', body, timeoutMs = 10
   }
 }
 
-// Essaie chaque adresse (locale puis distante) jusqu'à ce qu'une réponde.
+// Essaie chaque adresse (la dernière qui a fonctionné d'abord, sinon locale
+// puis distante) jusqu'à ce qu'une réponde ; retient celle qui a répondu.
 async function call(settings, path, opts) {
-  const bases = endpoints(settings);
+  const bases = orderedEndpoints(settings);
   if (!bases.length) throw new Error("Adresse du service d'enregistrement non configurée.");
   let lastErr;
   for (const base of bases) {
     try {
-      // Locale : délai court (pour basculer vite en distant si absente).
-      return await callOne(base, settings.recorderToken, path, {
+      // Premier essai : délai court (pour basculer vite sur l'autre adresse).
+      const result = await callOne(base, settings.recorderToken, path, {
         ...opts,
         timeoutMs: bases.length > 1 && base === bases[0] ? 4000 : 10000,
       });
+      lastGoodBase = base;
+      return result;
     } catch (e) {
       lastErr = e;
       if (e.message && e.message.includes('jeton')) throw e; // inutile de réessayer
@@ -95,9 +124,11 @@ export function extendRecording(settings, id, deltaSec) {
 }
 
 // URL de lecture d'un enregistrement (le jeton passe en paramètre car le lecteur
-// vidéo ne peut pas ajouter d'en-tête). On utilise l'adresse locale en priorité.
+// vidéo ne peut pas ajouter d'en-tête). On utilise l'adresse qui a répondu au
+// dernier appel (la liste des enregistrements est chargée juste avant) : la
+// lecture fonctionne donc aussi hors du domicile, via l'adresse distante.
 export function recordingFileUrl(settings, id) {
-  const base = endpoints(settings)[0];
+  const base = orderedEndpoints(settings)[0];
   if (!base) return null;
   return `${base}/file?id=${encodeURIComponent(id)}&token=${encodeURIComponent(settings.recorderToken || '')}`;
 }

@@ -35,7 +35,7 @@ export default function LiveTVScreen({ navigation }) {
     groups,
     epgSource,
     ready,
-    importText,
+    importFromUrl,
     importEpg,
     switchPlaylist,
     removePlaylist,
@@ -53,9 +53,10 @@ export default function LiveTVScreen({ navigation }) {
   const { titleRef, refFor, markOpened } = useScreenFocus();
 
   // --- Enregistrement ---
+  // Vérification commune (adresse locale ou distante + jeton), partagée avec le lecteur.
   function needRecorder() {
-    if (!settings.recorderToken) {
-      Alert.alert('Service non configuré', 'Renseigne le jeton du service dans Réglages → Enregistrement TV.');
+    if (!recorder.isRecorderConfigured(settings)) {
+      Alert.alert('Service non configuré', recorder.RECORDER_NOT_CONFIGURED_MESSAGE);
       return true;
     }
     return false;
@@ -147,6 +148,17 @@ export default function LiveTVScreen({ navigation }) {
   }
 
   // --- Imports ---
+  // Un import en cours est annulé si l'écran est quitté : pas d'alerte ni
+  // d'annonce sur un écran qui n'est plus affiché.
+  const importAbortRef = useRef(null);
+  useEffect(() => () => importAbortRef.current?.abort(), []);
+  function startImport() {
+    importAbortRef.current?.abort();
+    const controller = new AbortController();
+    importAbortRef.current = controller;
+    return controller.signal;
+  }
+
   async function promptImportPlaylist() {
     const url = await prompt({
       title: 'Importer une playlist',
@@ -154,16 +166,19 @@ export default function LiveTVScreen({ navigation }) {
       keyboardType: 'url',
     });
     if (!url || !url.trim()) return;
+    const signal = startImport();
     try {
       setBusy(true);
-      const text = await (await fetch(url.trim())).text();
-      const n = importText(text, `Playlist ${playlists.length + 1}`);
+      // Délai maximal, code HTTP et format M3U vérifiés par le contexte.
+      const n = await importFromUrl(url, `Playlist ${playlists.length + 1}`, { signal });
+      if (signal.aborted) return;
       setPanel(null);
       AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
     } catch (e) {
+      if (e?.aborted || signal.aborted) return; // écran quitté : rien à dire
       Alert.alert('Import impossible', e.message || 'URL injoignable.');
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
@@ -174,14 +189,17 @@ export default function LiveTVScreen({ navigation }) {
       keyboardType: 'url',
     });
     if (!url || !url.trim()) return;
+    const signal = startImport();
     try {
       setBusy(true);
-      const n = await importEpg(url);
+      const n = await importEpg(url, { signal });
+      if (signal.aborted) return;
       AccessibilityInfo.announceForAccessibility(`Guide importé pour ${n} chaînes`);
     } catch (e) {
+      if (e?.aborted || signal.aborted) return; // écran quitté : rien à dire
       Alert.alert('Guide impossible', e.message || 'URL injoignable.');
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
@@ -238,6 +256,25 @@ export default function LiveTVScreen({ navigation }) {
     );
   }, [channels, group, filter]);
 
+  // Rang de chaque chaîne dans la playlist complète (calculé une fois) : sert
+  // de clé de liste, de clé de focus et d'index pour le lecteur, au lieu d'un
+  // `channels.indexOf` par ligne affichée.
+  const channelIndex = useMemo(() => {
+    const m = new Map();
+    channels.forEach((c, i) => m.set(c, i));
+    return m;
+  }, [channels]);
+
+  // Nombre de chaînes par groupe pour le menu (un seul passage sur la liste).
+  const groupCounts = useMemo(() => {
+    const counts = {};
+    for (const c of channels) {
+      const g = c.group || 'Autres';
+      counts[g] = (counts[g] || 0) + 1;
+    }
+    return counts;
+  }, [channels]);
+
   // Nombre de chaînes annoncé 600 ms après la DERNIÈRE frappe dans le filtre
   // (et non à chaque lettre), seulement si le filtre a réellement changé.
   const shownCount = shown.length;
@@ -270,8 +307,8 @@ export default function LiveTVScreen({ navigation }) {
       <View style={styles.empty}>
         <Text style={styles.emptyText}>
           Importe une playlist IPTV (M3U / M3U8) pour regarder tes chaînes en direct.
-          {'\n\n'}Deux façons : coller une URL ci-dessous, ou depuis l'app Fichiers, ouvrir ton
-          fichier .m3u avec « Partager » puis « JellyAccess ».
+          {'\n\n'}Deux façons : coller une URL ci-dessous, ou, depuis ton gestionnaire de
+          fichiers, ouvrir le fichier .m3u avec JellyAccess.
         </Text>
         <Pressable
           style={styles.primaryBtn}
@@ -299,7 +336,10 @@ export default function LiveTVScreen({ navigation }) {
       style={styles.list}
       contentContainerStyle={styles.content}
       data={shown}
-      keyExtractor={(item, i) => `${item.url}-${i}`}
+      // Clé = rang dans la playlist : stable quand le filtre change (l'index
+      // dans la liste filtrée, lui, se décalait), unique même si deux
+      // chaînes partagent la même adresse.
+      keyExtractor={(item) => `chaine:${channelIndex.get(item)}`}
       initialNumToRender={20}
       windowSize={9}
       removeClippedSubviews
@@ -405,7 +445,7 @@ export default function LiveTVScreen({ navigation }) {
                 <Text style={styles.menuItemText} accessible={false}>Tous les groupes ({channels.length})</Text>
               </Pressable>
               {groups.map((g) => {
-                const n = channels.filter((c) => (c.group || 'Autres') === g).length;
+                const n = groupCounts[g] || 0;
                 return (
                   <Pressable
                     key={g}
@@ -445,7 +485,7 @@ export default function LiveTVScreen({ navigation }) {
           (now ? `. En ce moment : ${now.title || 'programme'}` : '') +
           (next ? `. Ensuite à ${hhmm(next.start)} : ${next.title || 'programme'}` : '');
         const acts = channelActions(item);
-        const index = channels.indexOf(item);
+        const index = channelIndex.get(item);
         return (
           <Pressable
             ref={refFor(`chaine:${index}`)}

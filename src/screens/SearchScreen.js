@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -24,29 +24,53 @@ export default function SearchScreen({ navigation }) {
   // fiche ou du lecteur, TalkBack revient sur le résultat ouvert.
   const { refFor, markOpened } = useScreenFocus();
   const debounce = useRef(null);
+  // Requête en cours : numéro (pour ignorer une réponse dépassée) et annulation.
+  const requestIdRef = useRef(0);
+  const abortRef = useRef(null);
+
+  // Quitter l'écran annule la recherche en cours et le délai en attente.
+  useEffect(
+    () => () => {
+      clearTimeout(debounce.current);
+      abortRef.current?.abort();
+    },
+    []
+  );
 
   function onChange(text) {
     setTerm(text);
     clearTimeout(debounce.current);
     setError(null);
+    // Toute frappe rend caduque la recherche précédente (réponse ignorée et
+    // requête annulée) : une réponse lente ne peut plus écraser la bonne.
+    const req = ++requestIdRef.current;
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (text.trim().length < 2) {
       setResults([]);
+      setLoading(false);
       return;
     }
     debounce.current = setTimeout(async () => {
+      const controller = new AbortController();
+      abortRef.current = controller;
       setLoading(true);
       AccessibilityInfo.announceForAccessibility('Recherche en cours');
       try {
-        const r = await api.search(auth.server, auth.token, auth.userId, text.trim());
+        const r = await api.search(auth.server, auth.token, auth.userId, text.trim(), {
+          signal: controller.signal,
+        });
+        if (req !== requestIdRef.current) return; // réponse dépassée
         setResults(r);
         AccessibilityInfo.announceForAccessibility(
           r.length === 0 ? 'Aucun résultat' : `${r.length} résultat${r.length > 1 ? 's' : ''}`
         );
       } catch (e) {
+        if (e?.aborted || req !== requestIdRef.current) return; // annulée : rien à dire
         setResults([]);
         setError(e.message || 'Recherche impossible.');
       } finally {
-        setLoading(false);
+        if (req === requestIdRef.current) setLoading(false);
       }
     }, 400);
   }

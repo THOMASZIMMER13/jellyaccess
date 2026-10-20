@@ -97,7 +97,7 @@ export default function RecordingsScreen({ navigation }) {
 
   function playRecording(job) {
     const u = recorder.recordingFileUrl(settings, job.id);
-    if (!u) return Alert.alert('Service non configuré', 'Renseigne l’adresse et le jeton dans Réglages → Enregistrement TV.');
+    if (!u) return Alert.alert('Service non configuré', recorder.RECORDER_NOT_CONFIGURED_MESSAGE);
     markOpened(job.id);
     navigation.navigate('RecordingPlayer', { url: u, name: job.name });
   }
@@ -217,7 +217,13 @@ export default function RecordingsScreen({ navigation }) {
   }
 
   if (error) {
-    return <ErrorView message={error} onRetry={onRefresh} />;
+    return (
+      <ErrorView
+        title="Service d'enregistrement injoignable"
+        message={error}
+        onRetry={onRefresh}
+      />
+    );
   }
 
   // Deux sections : en cours & programmés d'abord, puis le reste.

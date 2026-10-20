@@ -89,11 +89,10 @@ export default function LivePlayerScreen({ route, navigation }) {
 
   // Enregistrement de la chaîne en cours sur le NAS, pour une durée au choix.
   async function doRecord(minutes) {
-    if (!settings.recorderUrl || !settings.recorderToken) {
-      Alert.alert(
-        'Service non configuré',
-        "Renseigne l'adresse et le jeton du service d'enregistrement dans Réglages."
-      );
+    // Vérification commune (adresse locale OU distante + jeton) : une
+    // configuration avec seulement l'adresse distante est acceptée.
+    if (!recorder.isRecorderConfigured(settings)) {
+      Alert.alert('Service non configuré', recorder.RECORDER_NOT_CONFIGURED_MESSAGE);
       return;
     }
     try {
@@ -103,10 +102,11 @@ export default function LivePlayerScreen({ route, navigation }) {
         durationSec: minutes * 60,
         userAgent: channel.userAgent,
       });
-      AccessibilityInfo.announceForAccessibility(
-        `Enregistrement de ${channel.name} lancé pour ${minutes} minutes`
+      // L'alerte est lue par TalkBack : pas d'annonce en plus (doublon).
+      Alert.alert(
+        'Enregistrement lancé',
+        `${channel.name} : enregistrement de ${minutes} minutes lancé, il apparaîtra dans ta bibliothèque Films.`
       );
-      Alert.alert('Enregistrement lancé', `${channel.name} · ${minutes} min → ta bibliothèque Films.`);
     } catch (e) {
       Alert.alert('Enregistrement impossible', e.message || 'Service injoignable.');
     }

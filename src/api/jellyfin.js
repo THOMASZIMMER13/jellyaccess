@@ -38,10 +38,13 @@ function authHeader(token) {
 
 // `noAuthHook` : ne pas prévenir le gestionnaire de session sur un 401 (sert à
 // la vérification de session elle-même, pour éviter une boucle).
+// `signal` (facultatif) : annulation demandée par l'écran (démontage, nouvelle
+// recherche…). Une requête ainsi annulée lève une erreur `aborted: true`, que
+// les écrans ignorent (aucun message d'erreur affiché).
 async function request(
   server,
   path,
-  { method = 'GET', token, body, timeoutMs = 20000, noAuthHook = false } = {}
+  { method = 'GET', token, body, timeoutMs = 20000, noAuthHook = false, signal } = {}
 ) {
   const url = `${server.replace(/\/$/, '')}${path}`;
   const headers = {
@@ -52,6 +55,12 @@ async function request(
   // Timeout manuel : sans ça, une adresse injoignable fait tourner l'app indéfiniment.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Annulation venant de l'écran, combinée avec le délai maximal.
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort);
+  }
   let res;
   try {
     res = await fetch(url, {
@@ -62,6 +71,12 @@ async function request(
     });
   } catch (e) {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    if (signal?.aborted) {
+      const err = new Error('Requête annulée.');
+      err.aborted = true;
+      throw err;
+    }
     if (e.name === 'AbortError') {
       throw new Error(
         `Délai dépassé (${Math.round(timeoutMs / 1000)} s). Le serveur met trop de temps à répondre.`
@@ -86,7 +101,19 @@ async function request(
     }
     throw new Error(`Serveur a répondu ${res.status} ${res.statusText || ''}.`.trim());
   }
-  const text = await res.text();
+  let text;
+  try {
+    text = await res.text();
+  } catch (e) {
+    if (signal?.aborted) {
+      const err = new Error('Requête annulée.');
+      err.aborted = true;
+      throw err;
+    }
+    throw e;
+  } finally {
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
   return text ? JSON.parse(text) : null;
 }
 
@@ -114,8 +141,10 @@ export async function verifySession(server, token) {
   }
 }
 
-export function getViews(server, token, userId) {
-  return request(server, `/Users/${userId}/Views`, { token }).then((r) => r.Items || []);
+// `opts.signal` (facultatif) sur les appels de l'accueil et de la recherche :
+// annulation quand l'écran est quitté ou qu'une recherche plus récente part.
+export function getViews(server, token, userId, { signal } = {}) {
+  return request(server, `/Users/${userId}/Views`, { token, signal }).then((r) => r.Items || []);
 }
 
 // Met la bibliothèque « Audiodescriptions » en tête : c'est la priorité n°1 du
@@ -143,50 +172,70 @@ export function getItems(server, token, userId, params = {}, opts = {}) {
   return getItemsPage(server, token, userId, params, opts).then((r) => r.items);
 }
 
-export function getResume(server, token, userId) {
+export function getResume(server, token, userId, { signal } = {}) {
   const q = new URLSearchParams({
     Limit: 20,
     MediaTypes: 'Video',
     Fields: 'PrimaryImageAspectRatio',
   }).toString();
-  return request(server, `/Users/${userId}/Items/Resume?${q}`, { token }).then((r) => r.Items || []);
+  return request(server, `/Users/${userId}/Items/Resume?${q}`, { token, signal }).then(
+    (r) => r.Items || []
+  );
 }
 
 // Playlists de l'utilisateur (dossiers navigables).
-export function getPlaylists(server, token, userId) {
-  return getItems(server, token, userId, {
-    IncludeItemTypes: 'Playlist',
-    Recursive: 'true',
-    SortBy: 'SortName',
-    SortOrder: 'Ascending',
-    Fields: 'PrimaryImageAspectRatio',
-    Limit: 100,
-  });
+export function getPlaylists(server, token, userId, { signal } = {}) {
+  return getItems(
+    server,
+    token,
+    userId,
+    {
+      IncludeItemTypes: 'Playlist',
+      Recursive: 'true',
+      SortBy: 'SortName',
+      SortOrder: 'Ascending',
+      Fields: 'PrimaryImageAspectRatio',
+      Limit: 100,
+    },
+    { signal }
+  );
 }
 
 // Collections (BoxSet) — regroupements de films/séries.
-export function getCollections(server, token, userId) {
-  return getItems(server, token, userId, {
-    IncludeItemTypes: 'BoxSet',
-    Recursive: 'true',
-    SortBy: 'SortName',
-    SortOrder: 'Ascending',
-    Fields: 'PrimaryImageAspectRatio',
-    Limit: 100,
-  });
+export function getCollections(server, token, userId, { signal } = {}) {
+  return getItems(
+    server,
+    token,
+    userId,
+    {
+      IncludeItemTypes: 'BoxSet',
+      Recursive: 'true',
+      SortBy: 'SortName',
+      SortOrder: 'Ascending',
+      Fields: 'PrimaryImageAspectRatio',
+      Limit: 100,
+    },
+    { signal }
+  );
 }
 
 // Éléments marqués comme favoris.
-export function getFavorites(server, token, userId) {
-  return getItems(server, token, userId, {
-    Filters: 'IsFavorite',
-    Recursive: 'true',
-    IncludeItemTypes: 'Movie,Series,Episode',
-    SortBy: 'SortName',
-    SortOrder: 'Ascending',
-    Fields: 'PrimaryImageAspectRatio',
-    Limit: 100,
-  });
+export function getFavorites(server, token, userId, { signal } = {}) {
+  return getItems(
+    server,
+    token,
+    userId,
+    {
+      Filters: 'IsFavorite',
+      Recursive: 'true',
+      IncludeItemTypes: 'Movie,Series,Episode',
+      SortBy: 'SortName',
+      SortOrder: 'Ascending',
+      Fields: 'PrimaryImageAspectRatio',
+      Limit: 100,
+    },
+    { signal }
+  );
 }
 
 export function getSeasons(server, token, userId, seriesId) {
@@ -306,14 +355,20 @@ export async function setPlaybackPosition(server, token, userId, itemId, positio
   });
 }
 
-export function search(server, token, userId, term) {
-  return getItems(server, token, userId, {
-    searchTerm: term,
-    Recursive: 'true',
-    IncludeItemTypes: 'Movie,Series,Episode',
-    Limit: 50,
-    Fields: 'Overview',
-  });
+export function search(server, token, userId, term, { signal } = {}) {
+  return getItems(
+    server,
+    token,
+    userId,
+    {
+      searchTerm: term,
+      Recursive: 'true',
+      IncludeItemTypes: 'Movie,Series,Episode',
+      Limit: 50,
+      Fields: 'Overview',
+    },
+    { signal }
+  );
 }
 
 export function imageUrl(server, itemId, tag, type = 'Primary') {
