@@ -11,7 +11,7 @@
  * libellé explicite, et tous les écrans sont pensés pour un lecteur d'écran.
  */
 import React, { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo, AppState } from 'react-native';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -40,6 +40,7 @@ import LivePlayerScreen from './src/screens/LivePlayerScreen';
 import RecordingsScreen from './src/screens/RecordingsScreen';
 import RecordingPlayerScreen from './src/screens/RecordingPlayerScreen';
 import * as api from './src/api/jellyfin';
+import { flushPendingProgress } from './src/utils/localProgress';
 import { colors, isLight } from './src/theme';
 
 const Tab = createBottomTabNavigator();
@@ -57,12 +58,18 @@ function FileOpenHandler() {
         const n = await importFromUri(url, name);
         AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
         if (navigationRef.isReady()) navigationRef.navigate('TV en direct');
-      } catch (e) {}
+      } catch (e) {
+        AccessibilityInfo.announceForAccessibility(
+          `Import impossible : ${e?.message || 'fichier illisible'}`
+        );
+      }
     }
     Linking.getInitialURL().then(handle);
     const sub = Linking.addEventListener('url', (e) => handle(e.url));
     return () => sub.remove();
-  }, []);
+    // importFromUri est stable (useCallback sans dépendance variable) : l'effet
+    // ne s'exécute qu'une fois, le fichier initial n'est pas réimporté.
+  }, [importFromUri]);
   return null;
 }
 
@@ -186,14 +193,25 @@ function Tabs() {
 
 // Aiguille entre l'écran de connexion et l'application, selon l'état de session.
 function Root() {
-  const { showLogin, loading, handleExpiredSession } = useAuth();
+  const { auth, showLogin, loading, handleExpiredSession } = useAuth();
 
-  // Un 401 sur une requête authentifiée signifie que le jeton n'est plus
-  // valable : on déconnecte proprement au lieu d'échouer en silence.
+  // Un 401 sur une requête authentifiée : AuthContext vérifie le jeton, puis
+  // marque le compte « expiré » si besoin (écran de connexion pré-rempli).
   useEffect(() => {
-    api.setUnauthorizedHandler(() => handleExpiredSession());
+    api.setUnauthorizedHandler((token) => handleExpiredSession(token));
     return () => api.setUnauthorizedHandler(null);
   }, [handleExpiredSession]);
+
+  // Positions de lecture prises hors ligne : renvoyées au serveur au démarrage
+  // et à chaque retour de l'app au premier plan (si le serveur répond).
+  useEffect(() => {
+    if (!auth) return;
+    flushPendingProgress(auth);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') flushPendingProgress(auth);
+    });
+    return () => sub.remove();
+  }, [auth]);
 
   if (loading) {
     return (

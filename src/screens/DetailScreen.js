@@ -13,6 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
+import ErrorView from '../components/ErrorView';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import { colors, spacing, formatDuration, ui } from '../theme';
@@ -50,41 +51,49 @@ export default function DetailScreen({ route, navigation }) {
   const [episodesBySeason, setEpisodesBySeason] = useState({}); // { [seasonId]: Episode[] }
   const [loadingSeasons, setLoadingSeasons] = useState({}); // { [seasonId]: true }
   const [loading, setLoading] = useState(true);
+  // Erreur de chargement (serveur injoignable…) : affichée avec « Réessayer »
+  // au lieu d'un spinner qui tournerait indéfiniment.
+  const [error, setError] = useState(null);
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: title || 'Détail' });
   }, [navigation, title]);
 
-  useFocusEffect(
-    useCallback(() => {
-      let alive = true;
-      setLoading(true);
-      (async () => {
-        const it = await api.getItem(auth.server, auth.token, auth.userId, itemId);
+  // Chargement de la fiche. Renvoie la fonction d'annulation (utilisée par
+  // useFocusEffect) ; rappelée telle quelle par le bouton « Réessayer ».
+  const load = useCallback(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      const it = await api.getItem(auth.server, auth.token, auth.userId, itemId);
+      if (!alive) return;
+      setItem(it);
+      // Un dossier ou une collection n'a pas de saisons : on renvoie vers
+      // l'écran de liste, qui prend son nom comme en-tête.
+      if (it.IsFolder && it.Type !== 'Series') {
+        navigation.replace('LibraryItems', { parentId: it.Id, title: it.Name });
+        return;
+      }
+      if (it.Type === 'Series') {
+        const s = await api.getSeasons(auth.server, auth.token, auth.userId, itemId);
         if (!alive) return;
-        setItem(it);
-        // Un dossier ou une collection n'a pas de saisons : on renvoie vers
-        // l'écran de liste, qui prend son nom comme en-tête.
-        if (it.IsFolder && it.Type !== 'Series') {
-          navigation.replace('LibraryItems', { parentId: it.Id, title: it.Name });
-          return;
-        }
-        if (it.Type === 'Series') {
-          const s = await api.getSeasons(auth.server, auth.token, auth.userId, itemId);
-          if (!alive) return;
-          setSeasons(s);
-          // Les saisons démarrent repliées ; on charge les épisodes à l'ouverture.
-          setOpenSeasons({});
-          setEpisodesBySeason({});
-        }
-      })()
-        .catch(() => {})
-        .finally(() => alive && setLoading(false));
-      return () => {
-        alive = false;
-      };
-    }, [auth, itemId])
-  );
+        setSeasons(s);
+        // Les saisons démarrent repliées ; on charge les épisodes à l'ouverture.
+        setOpenSeasons({});
+        setEpisodesBySeason({});
+      }
+    })()
+      .catch((e) => {
+        if (alive) setError(e?.message || 'Chargement de la fiche impossible.');
+      })
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [auth, itemId, navigation]);
+
+  useFocusEffect(load);
 
   // Marquer vu / non vu et favori — l'état est mis à jour localement tout de suite
   // pour que VoiceOver annonce le résultat sans attendre le serveur.
@@ -94,7 +103,7 @@ export default function DetailScreen({ route, navigation }) {
     AccessibilityInfo.announceForAccessibility(next ? 'Marqué comme vu' : 'Marqué comme non vu');
     try {
       await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, next);
-    } catch (e) {
+    } catch {
       setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: !next } }));
       AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
     }
@@ -106,7 +115,7 @@ export default function DetailScreen({ route, navigation }) {
     AccessibilityInfo.announceForAccessibility(next ? 'Ajouté aux favoris' : 'Retiré des favoris');
     try {
       await api.setFavorite(auth.server, auth.token, auth.userId, item.Id, next);
-    } catch (e) {
+    } catch {
       setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, IsFavorite: !next } }));
       AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
     }
@@ -188,7 +197,7 @@ export default function DetailScreen({ route, navigation }) {
       } else {
         await api.setFavorite(auth.server, auth.token, auth.userId, ep.Id, next);
       }
-    } catch (e) {
+    } catch {
       patch(!next);
       AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
     }
@@ -214,7 +223,7 @@ export default function DetailScreen({ route, navigation }) {
       const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, season.Id);
       setEpisodesBySeason((m) => ({ ...m, [season.Id]: eps }));
       AccessibilityInfo.announceForAccessibility(`${season.Name} déplié, ${eps.length} épisodes`);
-    } catch (e) {
+    } catch {
       AccessibilityInfo.announceForAccessibility('Échec du chargement des épisodes');
     } finally {
       setLoadingSeasons((l) => ({ ...l, [season.Id]: false }));
@@ -246,7 +255,7 @@ export default function DetailScreen({ route, navigation }) {
       try {
         eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, season.Id);
         setEpisodesBySeason((m) => ({ ...m, [season.Id]: eps }));
-      } catch (e) {
+      } catch {
         AccessibilityInfo.announceForAccessibility('Échec du chargement de la saison');
         return;
       }
@@ -263,7 +272,7 @@ export default function DetailScreen({ route, navigation }) {
         const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, s.Id);
         const r = await downloadMany(eps);
         total += r.total;
-      } catch (e) {
+      } catch {
         AccessibilityInfo.announceForAccessibility(`${s.Name} n'a pas pu être lue`);
       }
     }
@@ -301,6 +310,11 @@ export default function DetailScreen({ route, navigation }) {
         actions={epActions}
       />
     );
+  }
+
+  // Erreur : message annoncé (ErrorView) + « Réessayer », jamais de spinner infini.
+  if (error && !loading) {
+    return <ErrorView message={error} onRetry={load} />;
   }
 
   if (loading || !item) {

@@ -22,6 +22,12 @@ import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
 import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import { shortTime as formatTime, configureBackgroundPlayback } from '../utils/mediaUtils';
+import {
+  getLocalProgress,
+  saveLocalProgress,
+  pickResumeTicks,
+  flushPendingProgress,
+} from '../utils/localProgress';
 import { tapFeedback } from '../utils/haptics';
 import { colors, spacing, ui } from '../theme';
 
@@ -44,9 +50,25 @@ function buildMetadata(it) {
   };
 }
 
+// Hors ligne : épisode TÉLÉCHARGÉ qui suit `current` dans la même saison
+// (même série, même saison, numéro immédiatement supérieur parmi les fichiers
+// présents). Repli quand le serveur ne peut pas donner la liste des épisodes.
+function findNextDownloaded(downloads, current) {
+  if (!current || current.Type !== 'Episode' || current.IndexNumber == null) return null;
+  let best = null;
+  for (const d of Object.values(downloads || {})) {
+    const it = d?.item;
+    if (d?.status !== 'done' || !it || it.Type !== 'Episode' || it.Id === current.Id) continue;
+    if (it.SeriesName !== current.SeriesName || it.SeasonName !== current.SeasonName) continue;
+    if (it.IndexNumber == null || it.IndexNumber <= current.IndexNumber) continue;
+    if (!best || it.IndexNumber < best.IndexNumber) best = it;
+  }
+  return best;
+}
+
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
+  const { downloads, localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
   const { settings, update } = useSettings();
   useKeepAwake();
 
@@ -57,7 +79,7 @@ export default function PlayerScreen({ route, navigation }) {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const dlRef = useRef(null);
-  dlRef.current = { isDownloaded, localUriFor, removeDownload, downloadItem };
+  dlRef.current = { downloads, isDownloaded, localUriFor, removeDownload, downloadItem };
 
   // Lecture immersive : paysage forcé LE TEMPS DE LA LECTURE uniquement, et
   // masquage de la barre d'onglets. En quittant, on RELÂCHE l'orientation
@@ -162,6 +184,21 @@ export default function PlayerScreen({ route, navigation }) {
     bufferedPosition: 0,
   });
 
+  // Dernière position connue de l'élément chargé : sert de repli quand le
+  // lecteur natif n'est plus interrogeable (écran en cours de fermeture).
+  const lastPosRef = useRef({ itemId: null, sec: 0 });
+  if (currentTime > 0) lastPosRef.current = { itemId: loadedItemIdRef.current, sec: currentTime };
+  const readPositionSec = useCallback(
+    (itemId) => {
+      try {
+        const t = player.currentTime;
+        if (typeof t === 'number' && t > 0 && loadedItemIdRef.current === itemId) return t;
+      } catch {}
+      return lastPosRef.current.itemId === itemId ? lastPosRef.current.sec : 0;
+    },
+    [player]
+  );
+
   // Applique les réglages au média chargé puis lance la lecture.
   const startPlayback = useCallback(
     (startSec) => {
@@ -248,12 +285,31 @@ export default function PlayerScreen({ route, navigation }) {
 
     (async () => {
       let it = pre ? pre.item : null;
+      // Hors ligne = le serveur n'a pas répondu ; on lit le fichier téléchargé
+      // avec le résumé enregistré à son téléchargement.
+      let offline = false;
       if (!it) {
-        it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId);
+        const d = dlRef.current;
+        if (d.isDownloaded(currentItemId)) {
+          // Fichier présent : le serveur n'a que 3 s pour répondre (position la
+          // plus récente, chapitres) ; sinon on démarre sans lui.
+          try {
+            it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId, {
+              timeoutMs: 3000,
+            });
+          } catch {
+            offline = true;
+            it = d.downloads[currentItemId]?.item || { Id: currentItemId, Name: 'Téléchargement' };
+          }
+        } else {
+          // Pas de fichier local : sans serveur, rien à lire. Une erreur ici
+          // remonte au .catch final (message + annonce, jamais de spinner infini).
+          it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId);
+        }
         if (!alive) return;
         setItem(it);
         setChapters(it.Chapters || []);
-        setTrickplay(api.makeTrickplay(auth.server, auth.token, it));
+        setTrickplay(offline ? null : api.makeTrickplay(auth.server, auth.token, it));
         let prepared;
         try {
           prepared = await prepareSource(it);
@@ -264,29 +320,56 @@ export default function PlayerScreen({ route, navigation }) {
           AccessibilityInfo.announceForAccessibility('Erreur : ' + (e.message || 'lecture impossible'));
           return;
         }
+        // Reprise : la position la plus récente entre le serveur et le téléphone.
+        const local = await getLocalProgress(currentItemId);
         if (!alive) return;
+        const resumeTicks = pickResumeTicks(offline ? null : it.UserData, local);
         playSessionRef.current = prepared.playSessionId;
         playMethodRef.current = prepared.playMethod;
-        setStartSeconds(prepared.startSeconds);
+        setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
         setSource(prepared.source);
-        if (prepared.adIndex != null) {
-          AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
+        if (offline) {
+          AccessibilityInfo.announceForAccessibility('Lecture hors ligne');
+        } else {
+          // Le serveur répond : on lui renvoie les positions prises hors ligne.
+          flushPendingProgress(authRef.current);
+          if (prepared.adIndex != null) {
+            AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
+          }
         }
       }
-      // Marqueurs intro / générique (si le serveur les fournit).
-      api.getMediaSegments(auth.server, auth.token, currentItemId).then((segs) => {
-        if (alive) setSegments(segs);
-      });
-      // Cherche l'épisode suivant pour l'enchaînement automatique.
-      if (it.Type === 'Episode' && it.SeriesId && it.SeasonId) {
-        try {
-          const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, it.SeriesId, it.SeasonId);
-          if (!alive) return;
-          const idx = eps.findIndex((e) => e.Id === it.Id);
-          if (idx >= 0 && idx < eps.length - 1) setNextEpisode(eps[idx + 1]);
-        } catch {}
+      if (!offline) {
+        // Marqueurs intro / générique (si le serveur les fournit).
+        api.getMediaSegments(auth.server, auth.token, currentItemId).then((segs) => {
+          if (alive) setSegments(segs);
+        });
       }
-    })().catch(() => {});
+      // Épisode suivant pour l'enchaînement automatique : liste du serveur si
+      // possible, sinon l'épisode téléchargé suivant de la même saison.
+      if (it.Type === 'Episode') {
+        let next = null;
+        if (!offline && it.SeriesId && it.SeasonId) {
+          try {
+            const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, it.SeriesId, it.SeasonId);
+            const idx = eps.findIndex((e) => e.Id === it.Id);
+            next = idx >= 0 && idx < eps.length - 1 ? eps[idx + 1] : null;
+          } catch {
+            next = findNextDownloaded(dlRef.current.downloads, it);
+          }
+        } else {
+          next = findNextDownloaded(dlRef.current.downloads, it);
+        }
+        if (alive && next) setNextEpisode(next);
+      }
+    })().catch((e) => {
+      // Échec du chargement (élément non téléchargé et serveur injoignable…) :
+      // on le dit, on ne laisse plus « Préparation de la lecture » tourner à vide.
+      if (!alive) return;
+      advancingRef.current = false;
+      const msg = e?.message || 'élément introuvable';
+      setLoadError(`Impossible de charger cet épisode : ${msg}`);
+      AccessibilityInfo.announceForAccessibility(`Erreur de chargement : ${msg}`);
+    });
     return () => {
       alive = false;
     };
@@ -360,6 +443,9 @@ export default function PlayerScreen({ route, navigation }) {
       try {
         const it = await api.getItem(a.server, a.token, a.userId, nextEpisode.Id);
         const prepared = await prepareSource(it);
+        // Même règle de reprise que le chargement normal (serveur ou téléphone).
+        const local = await getLocalProgress(it.Id);
+        prepared.startSeconds = pickResumeTicks(it.UserData, local) / api.TICKS_PER_SECOND;
         if (alive) prefetchRef.current = { itemId: it.Id, item: it, ...prepared };
       } catch {}
     })();
@@ -484,29 +570,27 @@ export default function PlayerScreen({ route, navigation }) {
     progressReportRef.current = setInterval(() => {
       // Le lecteur joue déjà un autre épisode : ne pas mélanger les positions.
       if (loadedItemIdRef.current !== itemId) return;
+      const ticks = Math.floor(readPositionSec(itemId) * api.TICKS_PER_SECOND);
+      if (ticks <= 0) return;
+      let paused = false;
       try {
-        const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
-        api.reportProgress(
-          a.server,
-          a.token,
-          itemId,
-          ticks,
-          !player.playing,
-          session,
-          playMethodRef.current
-        );
+        paused = !player.playing;
       } catch {}
+      api
+        .reportProgress(a.server, a.token, itemId, ticks, paused, session, playMethodRef.current)
+        // Toujours une copie locale ; « à envoyer » si le serveur ne l'a pas reçue.
+        .then((ok) => saveLocalProgress(itemId, ticks, { pending: !ok, auth: a }));
     }, 15000);
     return () => {
       clearInterval(progressReportRef.current);
       // Déjà signalé par advanceTo avec la bonne position (avant le changement de média).
       if (stopReportedRef.current === itemId) return;
-      try {
-        const ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
-        api.reportStopped(a.server, a.token, itemId, ticks, session);
-      } catch {}
+      const ticks = Math.floor(readPositionSec(itemId) * api.TICKS_PER_SECOND);
+      api.reportStopped(a.server, a.token, itemId, ticks, session).then((ok) => {
+        if (ticks > 0) saveLocalProgress(itemId, ticks, { pending: !ok, auth: a });
+      });
     };
-  }, [ready, item, player]);
+  }, [ready, item, player, readPositionSec]);
 
   // Timer de sommeil.
   useEffect(() => {
@@ -556,12 +640,12 @@ export default function PlayerScreen({ route, navigation }) {
       if (leaving) {
         // Arrêt signalé MAINTENANT, tant que le lecteur contient encore cet épisode.
         const a = authRef.current;
-        let ticks = 0;
-        try {
-          ticks = Math.floor((player.currentTime || 0) * api.TICKS_PER_SECOND);
-        } catch {}
-        api.reportStopped(a.server, a.token, leaving.Id, ticks, playSessionRef.current);
-        stopReportedRef.current = leaving.Id;
+        const leavingId = leaving.Id;
+        const ticks = Math.floor(readPositionSec(leavingId) * api.TICKS_PER_SECOND);
+        api.reportStopped(a.server, a.token, leavingId, ticks, playSessionRef.current).then((ok) => {
+          if (ticks > 0) saveLocalProgress(leavingId, ticks, { pending: !ok, auth: a });
+        });
+        stopReportedRef.current = leavingId;
       }
 
       let pre =
@@ -595,7 +679,7 @@ export default function PlayerScreen({ route, navigation }) {
       }
       setCurrentItemId(nextEp.Id);
     },
-    [player, startPlayback]
+    [player, startPlayback, readPositionSec]
   );
 
   // Fin d'un épisode : suppression auto éventuelle puis enchaînement. Traitée
@@ -607,6 +691,9 @@ export default function PlayerScreen({ route, navigation }) {
     if (loadedItemIdRef.current !== curId) return;
     if (endedItemIdRef.current === curId) return;
     endedItemIdRef.current = curId;
+    // Terminé : « vu » noté sur le téléphone, transmis au serveur dès qu'il
+    // répond (indispensable hors ligne ; sans effet nuisible en ligne).
+    saveLocalProgress(curId, 0, { played: true, pending: true, auth: authRef.current });
     const s = settingsRef.current;
     const d = dlRef.current;
     if (s.autoDeleteWatched && d.isDownloaded(curId)) {

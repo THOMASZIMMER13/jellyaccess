@@ -16,11 +16,15 @@ let unauthorizedHandler = null;
 export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = fn;
 }
-function notifyUnauthorized() {
+// Le gestionnaire reçoit le jeton de la requête refusée : une requête partie
+// avec un ancien jeton (après un changement de compte) peut ainsi être ignorée.
+function notifyUnauthorized(token) {
   if (unauthorizedHandler) {
     try {
-      unauthorizedHandler();
-    } catch {}
+      unauthorizedHandler(token);
+    } catch (e) {
+      console.warn('[jellyfin] gestionnaire de session en erreur', e?.message);
+    }
   }
 }
 
@@ -31,7 +35,13 @@ function authHeader(token) {
   return h;
 }
 
-async function request(server, path, { method = 'GET', token, body, timeoutMs = 20000 } = {}) {
+// `noAuthHook` : ne pas prévenir le gestionnaire de session sur un 401 (sert à
+// la vérification de session elle-même, pour éviter une boucle).
+async function request(
+  server,
+  path,
+  { method = 'GET', token, body, timeoutMs = 20000, noAuthHook = false } = {}
+) {
   const url = `${server.replace(/\/$/, '')}${path}`;
   const headers = {
     'Content-Type': 'application/json',
@@ -68,7 +78,7 @@ async function request(server, path, { method = 'GET', token, body, timeoutMs = 
       if (token) {
         const err = new Error('Session expirée : reconnecte-toi.');
         err.sessionExpired = true;
-        notifyUnauthorized();
+        if (!noAuthHook) notifyUnauthorized(token);
         throw err;
       }
       throw new Error('Identifiant ou mot de passe incorrect (401).');
@@ -86,6 +96,21 @@ export async function authenticate(server, username, password) {
     body: { Username: username, Pw: password },
   });
   return { token: data.AccessToken, userId: data.User.Id, userName: data.User.Name };
+}
+
+// Vérifie qu'un jeton est toujours accepté (avant de déclarer une session
+// expirée sur la foi d'un seul 401). Renvoie :
+//  - 'valid'       : le jeton fonctionne (401 ponctuel, on ne fait rien) ;
+//  - 'expired'     : 401 confirmé, le jeton est révoqué ;
+//  - 'unreachable' : serveur injoignable ou autre erreur — dans le doute, on
+//                    ne déconnecte pas.
+export async function verifySession(server, token) {
+  try {
+    await request(server, '/Users/Me', { token, timeoutMs: 8000, noAuthHook: true });
+    return 'valid';
+  } catch (e) {
+    return e.sessionExpired ? 'expired' : 'unreachable';
+  }
 }
 
 export function getViews(server, token, userId) {
@@ -173,10 +198,11 @@ export function getEpisodes(server, token, userId, seriesId, seasonId) {
   return request(server, `/Shows/${seriesId}/Episodes?${q}`, { token }).then((r) => r.Items || []);
 }
 
-export function getItem(server, token, userId, itemId) {
+// `opts.timeoutMs` : délai maximal (ex. 3 s quand un fichier local peut servir de repli).
+export function getItem(server, token, userId, itemId, opts = {}) {
   // Chapters : chapitres ; Trickplay : vignettes d'aperçu de la barre.
   const q = new URLSearchParams({ Fields: 'Chapters,MediaStreams,Overview,Trickplay' }).toString();
-  return request(server, `/Users/${userId}/Items/${itemId}?${q}`, { token });
+  return request(server, `/Users/${userId}/Items/${itemId}?${q}`, { token, ...opts });
 }
 
 // Prépare le calcul des vignettes d'aperçu (trickplay) pour un élément.
@@ -249,6 +275,29 @@ export async function removeFromResume(server, token, userId, itemId) {
     });
     return;
   } catch {}
+  await request(server, `/Users/${userId}/Items/${itemId}/UserData`, {
+    token,
+    method: 'POST',
+    body,
+  });
+}
+
+// Enregistre une position de reprise sans lecture en cours (envoi différé des
+// positions prises hors ligne). Ne touche pas à l'état « vu ». Deux routes selon
+// la version de Jellyfin, comme removeFromResume.
+export async function setPlaybackPosition(server, token, userId, itemId, positionTicks, lastPlayedMs) {
+  const body = { PlaybackPositionTicks: Math.max(0, Math.floor(positionTicks || 0)) };
+  if (lastPlayedMs) body.LastPlayedDate = new Date(lastPlayedMs).toISOString();
+  try {
+    await request(server, `/UserItems/${itemId}/UserData?userId=${userId}`, {
+      token,
+      method: 'POST',
+      body,
+    });
+    return;
+  } catch (e) {
+    if (e.sessionExpired) throw e;
+  }
   await request(server, `/Users/${userId}/Items/${itemId}/UserData`, {
     token,
     method: 'POST',
@@ -433,7 +482,9 @@ export function reportProgress(
       PlayMethod: playMethod,
       PlaySessionId: playSessionId,
     },
-  }).catch(() => {});
+  })
+    .then(() => true)
+    .catch(() => false); // false = non reçu (hors ligne) : la position est gardée en local
 }
 
 export function reportStopped(server, token, itemId, positionTicks, playSessionId) {
@@ -441,7 +492,9 @@ export function reportStopped(server, token, itemId, positionTicks, playSessionI
     method: 'POST',
     token,
     body: { ItemId: itemId, PositionTicks: positionTicks, PlaySessionId: playSessionId },
-  }).catch(() => {});
+  })
+    .then(() => true)
+    .catch(() => false);
 }
 
 // --- Synchronisation des réglages entre appareils ---
@@ -453,7 +506,17 @@ const PREFS_ID = 'jellyaccess';
 // Réglages sensibles ou propres à l'appareil/réseau : ne JAMAIS les envoyer au
 // serveur Jellyfin (le jeton de l'enregistreur y serait stocké en clair, et les
 // adresses locales n'ont aucun sens sur un autre appareil).
-const NON_SYNCED_KEYS = ['recorderToken', 'recorderUrl', 'recorderUrlRemote'];
+// S'y ajoutent les réglages propres à CE téléphone (stockage, réseau) et le
+// choix même de synchroniser, qui se fait appareil par appareil.
+const NON_SYNCED_KEYS = [
+  'recorderToken',
+  'recorderUrl',
+  'recorderUrlRemote',
+  'autoDeleteWatched',
+  'autoDownloadNext',
+  'maxBitrate',
+  'syncSettings',
+];
 
 function stripNonSynced(obj) {
   if (!obj) return obj;
