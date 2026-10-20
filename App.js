@@ -11,7 +11,7 @@
  * libellé explicite, et tous les écrans sont pensés pour un lecteur d'écran.
  */
 import React, { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo, AppState } from 'react-native';
+import { View, Text, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo, AppState } from 'react-native';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -226,6 +226,10 @@ function Root() {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
+        {/* Sans ce texte, TalkBack ne trouve rien à lire au démarrage. */}
+        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+          Démarrage de JellyAccess…
+        </Text>
       </View>
     );
   }
@@ -258,4 +262,5 @@ export default function App() {
 
 const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
+  loadingText: { color: colors.textDim, marginTop: 12, fontSize: 15 },
 });

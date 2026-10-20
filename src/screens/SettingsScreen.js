@@ -183,8 +183,25 @@ export default function SettingsScreen() {
       onEndEditing: () => {
         editingRef.current = null;
         commitDraft();
+        if (field === 'recorderUrlRemote') warnIfInsecure();
       },
     };
+  }
+
+  // L'avertissement « http:// » apparaît sans annonce pendant la frappe ; il
+  // est annoncé UNE fois en fin de saisie, et plus pour la même adresse.
+  const warnedUrlRef = useRef(null);
+  function warnIfInsecure() {
+    const url = (draftRef.current.recorderUrlRemote || '').trim();
+    if (!isInsecureRemote(url)) {
+      warnedUrlRef.current = null;
+      return;
+    }
+    if (warnedUrlRef.current === url) return;
+    warnedUrlRef.current = url;
+    AccessibilityInfo.announceForAccessibility(
+      'Attention : adresse distante en http, le jeton du service circulera en clair sur Internet.'
+    );
   }
 
   async function testRecorder() {
@@ -441,10 +458,8 @@ export default function SettingsScreen() {
           <Text style={styles.testBtnText} accessible={false}>Tester la connexion</Text>
         </Pressable>
         {testResult ? (
-          <Text
-            style={[styles.testResult, testResult.startsWith('✓') && styles.testOk]}
-            accessibilityLiveRegion="polite"
-          >
+          // Résultat annoncé par testRecorder : pas de liveRegion (doublon).
+          <Text style={[styles.testResult, testResult.startsWith('✓') && styles.testOk]}>
             {testResult}
           </Text>
         ) : null}

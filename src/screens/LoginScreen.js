@@ -149,7 +149,6 @@ export default function LoginScreen() {
         autoCorrect={false}
         keyboardType="url"
         accessibilityLabel="Adresse du serveur"
-        accessibilityLabelledBy="lbl-server"
         placeholder="https://..."
         placeholderTextColor={colors.textDim}
       />
@@ -183,9 +182,8 @@ export default function LoginScreen() {
       />
 
       {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="assertive">
-          {error}
-        </Text>
+        // Annoncé par onSubmit : pas de liveRegion, sinon lu deux fois.
+        <Text style={styles.error}>{error}</Text>
       ) : null}
 
       <Pressable

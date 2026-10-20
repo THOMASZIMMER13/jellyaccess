@@ -214,7 +214,8 @@ export default function LibraryItemsScreen({ route, navigation }) {
       onEndReachedThreshold={0.6}
       initialNumToRender={12}
       windowSize={7}
-      removeClippedSubviews
+      // Pas de removeClippedSubviews : il détache les cartes hors écran, ce qui
+      // peut bloquer le balayage TalkBack en fin de partie visible.
       ListHeaderComponent={
         <View>
           <TextInput

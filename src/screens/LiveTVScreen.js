@@ -342,7 +342,8 @@ export default function LiveTVScreen({ navigation }) {
       keyExtractor={(item) => `chaine:${channelIndex.get(item)}`}
       initialNumToRender={20}
       windowSize={9}
-      removeClippedSubviews
+      // Pas de removeClippedSubviews : il détache les lignes hors écran, ce qui
+      // peut bloquer le balayage TalkBack en fin de partie visible.
       ListHeaderComponent={
         <View>
           {/* Nom de la playlist = menu (changer / importer / supprimer). */}
@@ -472,7 +473,9 @@ export default function LiveTVScreen({ navigation }) {
             accessibilityLabel="Filtrer les chaînes par nom"
             autoCorrect={false}
           />
-          <Text style={styles.count}>
+          {/* En-tête de la liste : repère pour la navigation par en-têtes de
+              TalkBack (l'écran n'en avait aucun). */}
+          <Text style={styles.count} accessibilityRole="header">
             {shown.length} chaîne{shown.length > 1 ? 's' : ''}{group ? ` dans ${group}` : ''}
           </Text>
         </View>

@@ -68,7 +68,9 @@ export default function SearchScreen({ navigation }) {
       } catch (e) {
         if (e?.aborted || req !== requestIdRef.current) return; // annulée : rien à dire
         setResults([]);
-        setError(e.message || 'Recherche impossible.');
+        const msg = e.message || 'Recherche impossible.';
+        setError(msg);
+        AccessibilityInfo.announceForAccessibility(`Échec de la recherche : ${msg}`);
       } finally {
         if (req === requestIdRef.current) setLoading(false);
       }
@@ -102,9 +104,8 @@ export default function SearchScreen({ navigation }) {
       {loading ? (
         <View style={styles.loading}>
           <ActivityIndicator color={colors.accent} />
-          <Text style={styles.loadingText} accessibilityLiveRegion="polite">
-            Recherche en cours…
-          </Text>
+          {/* « Recherche en cours » est annoncé par onChange : pas de liveRegion. */}
+          <Text style={styles.loadingText}>Recherche en cours…</Text>
         </View>
       ) : null}
       <FlatList
@@ -114,11 +115,19 @@ export default function SearchScreen({ navigation }) {
         renderItem={({ item }) => (
           <MediaCard ref={refFor(item.Id)} item={item} onPress={() => openItem(item)} />
         )}
+        // En-tête des résultats : visible, et repère pour la navigation par
+        // en-têtes de TalkBack (le nombre n'était qu'annoncé).
+        ListHeaderComponent={
+          results.length ? (
+            <Text style={styles.resultsHeader} accessibilityRole="header">
+              {results.length} résultat{results.length > 1 ? 's' : ''}
+            </Text>
+          ) : null
+        }
         ListEmptyComponent={
           error ? (
-            <Text style={styles.error} accessibilityLiveRegion="assertive">
-              {error}
-            </Text>
+            // Annoncée dans onChange : pas de liveRegion (doublon).
+            <Text style={styles.error}>{error}</Text>
           ) : !loading && term.trim().length >= 2 ? (
             <Text style={styles.empty}>Aucun résultat.</Text>
           ) : null
@@ -144,6 +153,13 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
   loading: { alignItems: 'center', marginTop: spacing.lg },
   loadingText: { color: colors.textDim, marginTop: spacing.sm, fontSize: 15 },
+  resultsHeader: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '700',
+    marginTop: spacing.sm,
+    marginBottom: spacing.sm,
+  },
   empty: { color: colors.textDim, textAlign: 'center', marginTop: spacing.xl, fontSize: 16 },
   error: {
     color: colors.danger,

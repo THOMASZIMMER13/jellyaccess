@@ -164,9 +164,8 @@ export default function LivePlayerScreen({ route, navigation }) {
       <Text style={styles.sub}>{channel.group || 'TV en direct'} · En direct</Text>
 
       {loadError ? (
-        <Text style={styles.errorText} accessibilityLiveRegion="assertive">
-          {loadError}
-        </Text>
+        // Erreur annoncée quand elle survient : pas de liveRegion (doublon).
+        <Text style={styles.errorText}>{loadError}</Text>
       ) : status !== 'readyToPlay' ? (
         <View style={styles.loadingRow}>
           <ActivityIndicator color={colors.accent} />

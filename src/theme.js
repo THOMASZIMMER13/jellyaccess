@@ -2,19 +2,22 @@
  * Thème et utilitaires de formatage.
  *
  * Deux palettes (sombre / clair) au contraste vérifié (≥ 4,5:1). Le thème suit
- * le réglage système d'iOS, résolu une fois à l'import — les styles étant figés
+ * le réglage système d'Android, résolu une fois à l'import — les styles étant figés
  * par StyleSheet.create, le changement s'applique au prochain lancement.
  */
 import { Appearance } from 'react-native';
 
 // Deux palettes. Le choix se fait une fois au démarrage, d'après le réglage
-// d'iOS : les styles sont créés à l'import des modules, donc un changement de
+// d'Android : les styles sont créés à l'import des modules, donc un changement de
 // thème en cours d'utilisation ne s'applique qu'au prochain lancement.
 const dark = {
   bg: '#0d0f14',
   surface: '#1a1d26',
   surfaceAlt: '#232734',
-  border: '#2c3040',
+  // Contours des champs, cartes, boutons secondaires et fond d'interrupteur
+  // éteint : 3,6:1 sur le fond, 3,1:1 sur les cartes (WCAG 1.4.11 : 3:1 pour
+  // un composant). L'ancien #2c3040 (1,3:1) était quasi invisible.
+  border: '#636a80',
   text: '#f5f6fa',
   textDim: '#a0a6b8',
   accent: '#6ea8fe',
@@ -33,7 +36,9 @@ const light = {
   bg: '#ffffff',
   surface: '#f2f4f8',
   surfaceAlt: '#e4e8f0',
-  border: '#c9cfdb',
+  // Contours : 3,6:1 sur le fond, 3,2:1 sur les cartes (WCAG 1.4.11).
+  // L'ancien #c9cfdb (1,6:1) était quasi invisible.
+  border: '#80889a',
   text: '#12151c',
   textDim: '#555d6e',
   accent: '#1f5fd0',

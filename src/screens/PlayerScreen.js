@@ -1341,9 +1341,8 @@ export default function PlayerScreen({ route, navigation }) {
   if (loadError) {
     return (
       <View style={styles.center}>
-        <Text style={styles.errorText} accessibilityLiveRegion="assertive">
-          {loadError}
-        </Text>
+        {/* Erreur déjà annoncée là où elle est posée : pas de liveRegion (doublon). */}
+        <Text style={styles.errorText}>{loadError}</Text>
         <Pressable
           style={({ pressed }) => [styles.errorBtn, pressed && ui.pressed]}
           onPress={() => {
