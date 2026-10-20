@@ -36,6 +36,7 @@ export default function PlayerControls({
   hasChapters,
   onChapterPrev,
   onChapterNext,
+  playRef, // focus TalkBack posé sur Lire / Pause à l'affichage des commandes
 }) {
   const withTap = (fn) => () => {
     tapFeedback();
@@ -86,6 +87,7 @@ export default function PlayerControls({
         </Pressable>
 
         <Pressable
+          ref={playRef}
           style={({ pressed }) => [styles.playCircle, pressed && styles.pressed]}
           onPress={withTap(onTogglePlay)}
           android_ripple={RIPPLE_DARK}

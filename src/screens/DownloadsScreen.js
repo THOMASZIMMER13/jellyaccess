@@ -1,16 +1,41 @@
 import React from 'react';
 import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-native';
-import { useDownloads } from '../context/DownloadContext';
+import { useDownloads, useAllDownloadProgress } from '../context/DownloadContext';
 import MediaCard from '../components/MediaCard';
 import FolderCard from '../components/FolderCard';
 import ProgressBar from '../components/ProgressBar';
+import { useScreenFocus } from '../hooks/useA11yFocus';
 import { colors, spacing, formatBytes, ui } from '../theme';
 
+// Nom complet d'une tâche en cours : « Série — Épisode 3, Titre » pour un
+// épisode, le titre seul pour un film. Chaîne vide si l'élément est inconnu
+// (y compris l'élément de repli sans Type d'une tâche sans métadonnées).
+function displayName(item) {
+  if (!item?.Name || !item.Type) return '';
+  if (item.Type === 'Episode' && item.SeriesName) {
+    const ep = item.IndexNumber != null ? `Épisode ${item.IndexNumber}, ` : '';
+    return `${item.SeriesName} — ${ep}${item.Name}`;
+  }
+  return item.Name;
+}
+
 export default function DownloadsScreen({ navigation }) {
-  const { downloads, active, paused, pauseDownload, resumeDownload, cancelDownload, removeDownload, totalBytes } =
-    useDownloads();
+  const {
+    downloads,
+    activeIds,
+    activeItems,
+    paused,
+    pauseDownload,
+    resumeDownload,
+    cancelDownload,
+    removeDownload,
+    totalBytes,
+  } = useDownloads();
+  // Seul écran qui suit TOUTES les progressions (bridées à 1 fois par seconde).
+  const progress = useAllDownloadProgress();
+  // Focus TalkBack : ligne « Stockage utilisé » à l'ouverture, carte ouverte au retour.
+  const { titleRef, refFor, markOpened } = useScreenFocus();
   const done = Object.values(downloads).filter((d) => d.status === 'done');
-  const activeIds = Object.keys(active || {});
   const pausedList = Object.values(paused || {});
 
   // Films à part ; séries regroupées en DOSSIERS (une entrée par série ayant au
@@ -72,6 +97,7 @@ export default function DownloadsScreen({ navigation }) {
       ListHeaderComponent={
         <View>
           <Text
+            ref={titleRef}
             style={styles.storage}
             accessibilityLabel={`Stockage utilisé : ${formatBytes(totalBytes)}, ${done.length} éléments`}
           >
@@ -83,13 +109,19 @@ export default function DownloadsScreen({ navigation }) {
                 Téléchargements en cours ({activeIds.length})
               </Text>
               {activeIds.map((id) => {
-                const p = active[id];
+                const p = progress[id] ?? -1;
                 const pctText = p >= 0 ? `${Math.round(p * 100)} %` : 'En cours…';
+                const name = displayName(activeItems[id]);
                 return (
                   <View key={id} style={styles.activeItem}>
+                    {name ? (
+                      <Text style={styles.activeName} numberOfLines={2} accessible={false}>
+                        {name}
+                      </Text>
+                    ) : null}
                     <Text
                       style={styles.activePct}
-                      accessibilityLabel={`Téléchargement : ${
+                      accessibilityLabel={`${name || 'Téléchargement'} : ${
                         p >= 0 ? `${Math.round(p * 100)} pour cent` : 'en cours'
                       }`}
                     >
@@ -104,7 +136,7 @@ export default function DownloadsScreen({ navigation }) {
                         onPress={() => pauseDownload(id)}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Mettre en pause ce téléchargement"
+                        accessibilityLabel={`Mettre en pause ${name || 'ce téléchargement'}`}
                       >
                         <Text style={styles.smallBtnText} accessible={false}>
                           Pause
@@ -117,7 +149,7 @@ export default function DownloadsScreen({ navigation }) {
                         onPress={() => cancelDownload(id)}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Annuler ce téléchargement"
+                        accessibilityLabel={`Annuler ${name || 'ce téléchargement'}`}
                       >
                         <Text style={styles.cancelText} accessible={false}>
                           Annuler
@@ -184,18 +216,26 @@ export default function DownloadsScreen({ navigation }) {
       renderItem={({ item, section }) =>
         section.kind === 'series' ? (
           <FolderCard
+            ref={refFor(`serie:${item.name}`)}
             title={item.name}
             subtitle={`${item.count} épisode${item.count > 1 ? 's' : ''}${
               item.seasons.size > 1 ? `, ${item.seasons.size} saisons` : ''
             }`}
-            onPress={() => navigation.navigate('DownloadFolder', { series: item.name })}
+            onPress={() => {
+              markOpened(`serie:${item.name}`);
+              navigation.navigate('DownloadFolder', { series: item.name });
+            }}
             actions={[{ name: 'Supprimer toute la série', onPress: () => confirmRemoveSeries(item.name) }]}
           />
         ) : (
           <MediaCard
+            ref={refFor(item.item.Id)}
             item={item.item}
             subtitleOverride={formatBytes(item.sizeBytes)}
-            onPress={() => navigation.navigate('Player', { itemId: item.item.Id })}
+            onPress={() => {
+              markOpened(item.item.Id);
+              navigation.navigate('Player', { itemId: item.item.Id });
+            }}
             actions={[{ name: 'Supprimer le téléchargement', onPress: () => confirmRemove(item) }]}
           />
         )
@@ -226,6 +266,7 @@ const styles = StyleSheet.create({
   },
   activeTitle: { color: colors.text, fontSize: 15, fontWeight: '700', marginBottom: spacing.sm },
   activeItem: { marginBottom: spacing.md },
+  activeName: { color: colors.text, fontSize: 15, fontWeight: '600', marginBottom: 2 },
   activePct: { color: colors.accent, fontSize: 16, fontWeight: '700' },
   cancelText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
   rowBtns: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap', marginTop: spacing.xs },

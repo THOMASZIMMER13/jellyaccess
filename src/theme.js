@@ -70,11 +70,12 @@ export const ui = {
   pressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
 };
 
-// App Android : les actions d'une carte s'ouvrent via le « menu des actions »
-// de TalkBack (appui long = double-tap maintenu). Vocabulaire 100 % TalkBack,
-// sans référence au rotor VoiceOver (spécifique iOS).
+// App Android : les actions secondaires d'un élément s'ouvrent par un APPUI
+// LONG, que TalkBack déclenche par « toucher deux fois et maintenir ». Les
+// actions personnalisées du menu TalkBack ne sont pas utilisées : elles
+// répondent « Action incompatible » (bug React Native #47268).
 export const actionsMenu = 'le menu des actions';
-export const actionsHint = 'par appui long';
+export const moreActionsHint = "Toucher deux fois et maintenir pour plus d'actions";
 
 export function formatDuration(ticks) {
   if (!ticks) return '';

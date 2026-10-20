@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -15,9 +15,10 @@ import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
 import { useActionMenu } from '../context/ActionMenuContext';
 import ErrorView from '../components/ErrorView';
+import { useScreenFocus } from '../hooks/useA11yFocus';
 import * as recorder from '../api/recorder';
 import { tapFeedback } from '../utils/haptics';
-import { colors, spacing, actionsHint, ui } from '../theme';
+import { colors, spacing, moreActionsHint, ui } from '../theme';
 
 const STATUS_LABEL = {
   pending: 'Programmé',
@@ -44,22 +45,41 @@ export default function RecordingsScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const r = await recorder.listRecordings(settings);
-      const list = (r?.jobs || []).sort((a, b) => (b.start || 0) - (a.start || 0));
-      setJobs(list);
-    } catch (e) {
-      setError(e.message || 'Service injoignable.');
-    }
-  }, [settings]);
+  // Focus TalkBack : en-tête de la première section à l'ouverture,
+  // enregistrement lu au retour du lecteur.
+  const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
+  const loadedRef = useRef(false);
 
+  // `silent` : retour sur l'écran — la liste reste montée et un échec garde
+  // les enregistrements déjà affichés.
+  const load = useCallback(
+    async ({ silent = false } = {}) => {
+      try {
+        const r = await recorder.listRecordings(settings);
+        const list = (r?.jobs || []).sort((a, b) => (b.start || 0) - (a.start || 0));
+        setJobs(list);
+        setError(null);
+      } catch (e) {
+        if (!silent) setError(e.message || 'Service injoignable.');
+      }
+    },
+    [settings]
+  );
+
+  // Spinner au premier affichage seulement, ensuite rafraîchissement silencieux.
   useFocusEffect(
     useCallback(() => {
+      if (loadedRef.current) {
+        load({ silent: true });
+        return;
+      }
       setLoading(true);
-      load().finally(() => setLoading(false));
-    }, [load])
+      load().finally(() => {
+        loadedRef.current = true;
+        setLoading(false);
+        focusTitle();
+      });
+    }, [load, focusTitle])
   );
 
   async function onRefresh() {
@@ -70,7 +90,7 @@ export default function RecordingsScreen({ navigation }) {
 
   function goSchedule() {
     AccessibilityInfo.announceForAccessibility(
-      `Choisis une chaîne, puis « Programmer un enregistrement » ${actionsHint}`
+      'Choisis une chaîne, touche-la deux fois et maintiens, puis « Programmer un enregistrement »'
     );
     navigation.navigate('LiveTVMain');
   }
@@ -78,6 +98,7 @@ export default function RecordingsScreen({ navigation }) {
   function playRecording(job) {
     const u = recorder.recordingFileUrl(settings, job.id);
     if (!u) return Alert.alert('Service non configuré', 'Renseigne l’adresse et le jeton dans Réglages → Enregistrement TV.');
+    markOpened(job.id);
     navigation.navigate('RecordingPlayer', { url: u, name: job.name });
   }
 
@@ -226,14 +247,20 @@ export default function RecordingsScreen({ navigation }) {
           accessible={true}
           accessibilityRole="button"
           accessibilityLabel="Programmer un enregistrement"
-          accessibilityHint={`Ouvre la liste des chaînes ; choisis-en une puis Programmer ${actionsHint}`}
+          accessibilityHint="Ouvre la liste des chaînes ; choisis-en une, touche-la deux fois et maintiens, puis Programmer"
         >
           <Text style={styles.scheduleText} accessible={false}>＋ Programmer un enregistrement</Text>
         </Pressable>
       }
       renderSectionHeader={({ section }) =>
         section.data.length ? (
-          <Text style={styles.sectionHeader} accessibilityRole="header">{section.title}</Text>
+          <Text
+            ref={section === sections[0] ? titleRef : undefined}
+            style={styles.sectionHeader}
+            accessibilityRole="header"
+          >
+            {section.title}
+          </Text>
         ) : (
           <Text style={styles.dim}>Aucun enregistrement pour l’instant.</Text>
         )
@@ -245,10 +272,11 @@ export default function RecordingsScreen({ navigation }) {
         const onPress = item.status === 'done' ? () => playRecording(item) : undefined;
         const hint =
           item.status === 'done'
-            ? `Toucher deux fois pour lire. Autres actions ${actionsHint}.`
-            : `Actions ${actionsHint}.`;
+            ? `Toucher deux fois pour lire. ${moreActionsHint}`
+            : 'Toucher deux fois et maintenir pour les actions';
         return (
           <Pressable
+            ref={refFor(item.id)}
             style={({ pressed }) => [styles.card, pressed && ui.pressed]}
             onPress={onPress}
             onLongPress={() => showActionMenu(item.name, acts)}
@@ -257,11 +285,6 @@ export default function RecordingsScreen({ navigation }) {
             accessibilityRole="button"
             accessibilityLabel={`${item.name}. ${st}. ${when(item.start)}${repeat}, ${Math.round((item.duration || 0) / 60)} minutes`}
             accessibilityHint={hint}
-            accessibilityActions={acts.map((a) => ({ name: a.name, label: a.name }))}
-            onAccessibilityAction={(e) => {
-              const f = acts.find((a) => a.name === e.nativeEvent.actionName);
-              if (f) f.onPress();
-            }}
           >
             <Text style={styles.name} numberOfLines={2} accessible={false}>{item.name}</Text>
             <Text style={styles.meta} accessible={false}>

@@ -15,6 +15,7 @@ import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
 import { useItemActions } from '../hooks/useItemActions';
+import { useScreenFocus } from '../hooks/useA11yFocus';
 import { selectionFeedback } from '../utils/haptics';
 import { colors, spacing, ui } from '../theme';
 
@@ -56,13 +57,14 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const [sortKey, setSortKey] = useState('name');
   const loadingRef = useRef(false);
   const sort = SORTS.find((s) => s.key === sortKey) || SORTS[0];
-  // Après un favori ou un « vu », on recharge pour que les statuts annoncés
-  // restent justes. L'état de téléchargement est suivi en direct (badge).
-  const { actionsFor, hintFor, downloadBadgeFor } = useItemActions(() => setReloadKey((k) => k + 1));
+  const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const requestRef = useRef(0); // ignore les réponses d'une requête dépassée
+  const loadedForRef = useRef(null); // dossier + tri déjà affichés
 
   useLayoutEffect(() => {
     // Le nom du dossier parcouru sert d'en-tête, quel qu'il soit.
@@ -73,14 +75,14 @@ export default function LibraryItemsScreen({ route, navigation }) {
   // pistes audio ici obligerait le serveur à analyser chaque fichier, ce qui
   // faisait dépasser le délai sur les grandes bibliothèques.
   const fetchPage = useCallback(
-    async (startIndex) => {
+    async (startIndex, limit = PAGE_SIZE) => {
       const params = {
         ParentId: parentId,
         SortBy: sort.SortBy,
         SortOrder: sort.SortOrder,
         Fields: 'PrimaryImageAspectRatio',
         StartIndex: startIndex,
-        Limit: PAGE_SIZE,
+        Limit: limit,
       };
       if (sort.Filters) params.Filters = sort.Filters;
       return api.getItemsPage(auth.server, auth.token, auth.userId, params);
@@ -88,26 +90,53 @@ export default function LibraryItemsScreen({ route, navigation }) {
     [auth, parentId, sort]
   );
 
+  const loadKey = `${parentId}|${sort.key}`;
+
+  // Chargement complet (spinner) à l'ouverture, au changement de tri et sur
+  // « Réessayer ». `silent` (retour sur l'écran, après un favori ou un « vu ») :
+  // on recharge TOUTE la plage déjà affichée d'un coup, sans démonter la liste
+  // — défilement et focus TalkBack conservés ; un échec garde l'affichage.
+  const load = useCallback(
+    async ({ silent = false } = {}) => {
+      const req = ++requestRef.current;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const limit = silent ? Math.max(PAGE_SIZE, itemsRef.current.length) : PAGE_SIZE;
+        const r = await fetchPage(0, limit);
+        if (req !== requestRef.current) return;
+        setItems(r.items);
+        setTotal(r.total);
+        setError(null);
+        loadedForRef.current = loadKey;
+      } catch (e) {
+        if (req !== requestRef.current) return;
+        if (!silent) setError(e.message || 'Serveur injoignable.');
+      } finally {
+        if (!silent && req === requestRef.current) {
+          setLoading(false);
+          focusTitle();
+        }
+      }
+    },
+    [fetchPage, loadKey, focusTitle]
+  );
+
+  const reloadSilently = useCallback(() => load({ silent: true }), [load]);
+  // Après un favori ou un « vu », on recharge pour que les statuts annoncés
+  // restent justes. L'état de téléchargement est suivi en direct (badge).
+  const { actionsFor, hintFor } = useItemActions(reloadSilently);
+
   useFocusEffect(
     useCallback(() => {
-      let alive = true;
-      setLoading(true);
-      setError(null);
-      fetchPage(0)
-        .then((r) => {
-          if (!alive) return;
-          setItems(r.items);
-          setTotal(r.total);
-        })
-        .catch((e) => alive && setError(e.message || 'Serveur injoignable.'))
-        .finally(() => alive && setLoading(false));
+      load({ silent: loadedForRef.current === loadKey });
+      // Quitter l'écran rend caduque la requête en cours.
       return () => {
-        alive = false;
+        requestRef.current += 1;
       };
-      // reloadKey n'est pas lu ici : c'est un DÉCLENCHEUR volontaire (changé par
-      // les actions vu/favori) qui relance le chargement.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fetchPage, reloadKey])
+    }, [load, loadKey])
   );
 
   async function loadMore() {
@@ -127,6 +156,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
   }
 
   function openItem(item) {
+    markOpened(item.Id);
     if (item.Type === 'Movie' || item.Type === 'Episode') {
       navigation.navigate('Player', { itemId: item.Id });
     } else if (item.Type === 'Series') {
@@ -156,7 +186,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
   }
 
   if (error) {
-    return <ErrorView message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
+    return <ErrorView message={error} onRetry={() => load()} />;
   }
 
   return (
@@ -210,7 +240,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
               </Pressable>
             ))}
           </View>
-          <Text style={styles.count} accessibilityLiveRegion="polite">
+          <Text ref={titleRef} style={styles.count} accessibilityLiveRegion="polite">
             {filtered.length} élément{filtered.length > 1 ? 's' : ''}
             {total > items.length ? ` sur ${total}` : ''}
           </Text>
@@ -227,10 +257,11 @@ export default function LibraryItemsScreen({ route, navigation }) {
       }
       renderItem={({ item }) => (
         <MediaCard
+          ref={refFor(item.Id)}
           item={item}
           onPress={() => openItem(item)}
           hint={hintFor(item)}
-          badge={downloadBadgeFor(item)}
+          trackDownload
           actions={actionsFor(item)}
         />
       )}

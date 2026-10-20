@@ -11,6 +11,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
+import { useScreenFocus } from '../hooks/useA11yFocus';
 import { colors, spacing } from '../theme';
 
 export default function SearchScreen({ navigation }) {
@@ -19,6 +20,9 @@ export default function SearchScreen({ navigation }) {
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  // Pas de titre à focaliser (le champ a `autoFocus`), mais au retour d'une
+  // fiche ou du lecteur, TalkBack revient sur le résultat ouvert.
+  const { refFor, markOpened } = useScreenFocus();
   const debounce = useRef(null);
 
   function onChange(text) {
@@ -48,6 +52,7 @@ export default function SearchScreen({ navigation }) {
   }
 
   function openItem(item) {
+    markOpened(item.Id);
     if (item.Type === 'Movie' || item.Type === 'Episode') {
       navigation.navigate('Player', { itemId: item.Id });
     } else {
@@ -75,7 +80,9 @@ export default function SearchScreen({ navigation }) {
         contentContainerStyle={styles.content}
         data={results}
         keyExtractor={(item) => item.Id}
-        renderItem={({ item }) => <MediaCard item={item} onPress={() => openItem(item)} />}
+        renderItem={({ item }) => (
+          <MediaCard ref={refFor(item.Id)} item={item} onPress={() => openItem(item)} />
+        )}
         ListEmptyComponent={
           error ? (
             <Text style={styles.error} accessibilityLiveRegion="assertive">

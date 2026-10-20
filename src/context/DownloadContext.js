@@ -4,11 +4,29 @@
  * Moteur : @kesha-antonov/react-native-background-downloader. Les transferts se
  * font dans un service système (Android DownloadManager / iOS NSURLSession) :
  * ils CONTINUENT quand l'app passe en arrière-plan ou est fermée, et sont
- * ré-attachés au redémarrage (getExistingDownloadTasks). La progression remonte
- * en direct dans l'état `active` (consommé par l'UI). La liste des éléments
+ * ré-attachés au redémarrage (getExistingDownloadTasks). La liste des éléments
  * terminés est persistée dans AsyncStorage.
+ *
+ * DEUX canaux, pour que la progression ne fasse pas re-rendre toute l'app :
+ *  - `useDownloads()` : contexte principal STABLE (liste, pauses, actions,
+ *    `activeIds` et `activeItems` — l'élément de chaque tâche en cours, pour la
+ *    nommer). Il ne change qu'au début / à la fin d'une tâche.
+ *  - `DownloadProgressContext` : un petit magasin à abonnement pour la
+ *    progression en temps réel, bridée (≥ 1 % et au plus 1 fois par seconde
+ *    par tâche). On s'y abonne avec `useItemProgress(id)` (un seul élément :
+ *    seul le composant qui l'affiche se re-rend) ou `useAllDownloadProgress()`
+ *    (onglet Téléchargements).
  */
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AccessibilityInfo } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -23,10 +41,44 @@ import * as api from '../api/jellyfin';
 import { useAuth } from './AuthContext';
 
 const DownloadContext = createContext(null);
+const DownloadProgressContext = createContext(null);
 const KEY = 'jellyaccess.downloads';
+
+// Bridage de la progression publiée vers l'interface.
+const MIN_STEP = 0.01; // 1 %
+const MIN_INTERVAL_MS = 1000; // au plus une fois par seconde par tâche
 
 function logWarn(what, e) {
   console.warn(`[downloads] ${what}`, e?.message);
+}
+
+// Magasin de progression : { [itemId]: 0..1, ou -1 si la taille est inconnue }.
+// Mises à jour immuables (nouvel objet à chaque changement) pour que
+// useSyncExternalStore détecte les changements par simple comparaison.
+function createProgressStore() {
+  let values = {};
+  const listeners = new Set();
+  const notify = () => listeners.forEach((l) => l());
+  return {
+    get: (id) => values[id],
+    getAll: () => values,
+    set(id, v) {
+      if (values[id] === v) return;
+      values = { ...values, [id]: v };
+      notify();
+    },
+    remove(id) {
+      if (!(id in values)) return;
+      const next = { ...values };
+      delete next[id];
+      values = next;
+      notify();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
 }
 
 // Dossier système où la lib écrit les fichiers (chemin « nu », sans file://).
@@ -58,14 +110,27 @@ function slimItem(item) {
   };
 }
 
+// Élément associé à une tâche native (métadonnées enregistrées à sa création).
+function itemFromTask(task) {
+  return task.metadata?.item || task.metadata || { Id: task.id, Name: 'Téléchargement' };
+}
+
 export function DownloadProvider({ children }) {
   const { auth } = useAuth();
   // downloads : { [itemId]: { item, localUri, sizeBytes, status } }
   const [downloads, setDownloads] = useState({});
-  const [active, setActive] = useState({}); // { [itemId]: progress 0..1, -1 = indéterminé }
+  // Identifiants en cours de téléchargement (change au début / à la fin seulement).
+  const [activeIds, setActiveIds] = useState([]);
+  // Élément (réduit) de chaque tâche en cours : sert à NOMMER la tâche dans
+  // l'onglet Téléchargements. Même rythme que activeIds (début / fin).
+  const [activeItems, setActiveItems] = useState({}); // { [itemId]: item }
   const [paused, setPaused] = useState({}); // { [itemId]: item } (en mémoire)
   const activeRef = useRef(new Set()); // garde synchrone contre les doublons
   const tasksRef = useRef(new Map()); // itemId -> task (pause / reprise / annulation)
+  const storeRef = useRef(null);
+  if (!storeRef.current) storeRef.current = createProgressStore();
+  const store = storeRef.current;
+  const lastPubRef = useRef(new Map()); // itemId -> { v, at } (bridage)
 
   // Mise à jour FONCTIONNELLE obligatoire : pendant un téléchargement de saison,
   // les finalisations s'enchaînent ; fusionner à partir d'une copie figée
@@ -80,15 +145,42 @@ export function DownloadProvider({ children }) {
     });
   }, []);
 
-  const clearActive = useCallback((itemId) => {
-    activeRef.current.delete(itemId);
-    tasksRef.current.delete(itemId);
-    setActive((a) => {
-      const c = { ...a };
-      delete c[itemId];
-      return c;
-    });
-  }, []);
+  // Affiche une tâche comme « en cours » (progression initiale publiée tout de suite).
+  const markActive = useCallback(
+    (itemId, initial, item) => {
+      setActiveIds((ids) => (ids.includes(itemId) ? ids : [...ids, itemId]));
+      if (item) setActiveItems((m) => (m[itemId] === item ? m : { ...m, [itemId]: item }));
+      lastPubRef.current.set(itemId, { v: initial, at: Date.now() });
+      store.set(itemId, initial);
+    },
+    [store]
+  );
+
+  // Retire une tâche de l'affichage « en cours » (pause : la tâche existe encore).
+  const unmarkActive = useCallback(
+    (itemId) => {
+      setActiveIds((ids) => (ids.includes(itemId) ? ids.filter((i) => i !== itemId) : ids));
+      setActiveItems((m) => {
+        if (!(itemId in m)) return m;
+        const next = { ...m };
+        delete next[itemId];
+        return next;
+      });
+      lastPubRef.current.delete(itemId);
+      store.remove(itemId);
+    },
+    [store]
+  );
+
+  // Tâche terminée, échouée ou annulée : plus rien à suivre.
+  const clearActive = useCallback(
+    (itemId) => {
+      activeRef.current.delete(itemId);
+      tasksRef.current.delete(itemId);
+      unmarkActive(itemId);
+    },
+    [unmarkActive]
+  );
 
   // Enregistre un élément terminé.
   const finalizeDone = useCallback(
@@ -113,12 +205,24 @@ export function DownloadProvider({ children }) {
   const wireTask = useCallback(
     (task, fallbackItem) => {
       const id = task.id;
-      const item = fallbackItem || task.metadata?.item || task.metadata || { Id: id, Name: 'Téléchargement' };
+      const item = fallbackItem || itemFromTask(task);
       tasksRef.current.set(id, task);
       activeRef.current.add(id);
       task
         .progress(({ bytesDownloaded, bytesTotal }) => {
-          setActive((a) => ({ ...a, [id]: bytesTotal > 0 ? bytesDownloaded / bytesTotal : -1 }));
+          // Bridage : on ne publie qu'un changement d'au moins 1 %, au plus une
+          // fois par seconde ; « taille inconnue » n'est publié qu'une fois.
+          const v = bytesTotal > 0 ? bytesDownloaded / bytesTotal : -1;
+          const last = lastPubRef.current.get(id);
+          const now = Date.now();
+          if (last) {
+            if (v < 0 && last.v < 0) return;
+            if (v >= 0 && last.v >= 0 && (Math.abs(v - last.v) < MIN_STEP || now - last.at < MIN_INTERVAL_MS)) {
+              return;
+            }
+          }
+          lastPubRef.current.set(id, { v, at: now });
+          store.set(id, v);
         })
         .done(({ location }) => {
           finalizeDone(id, item, location);
@@ -135,7 +239,7 @@ export function DownloadProvider({ children }) {
           AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name || ''}`.trim());
         });
     },
-    [finalizeDone, clearActive]
+    [finalizeDone, clearActive, store]
   );
 
   useEffect(() => {
@@ -164,15 +268,17 @@ export function DownloadProvider({ children }) {
       try {
         const existing = await getExistingDownloadTasks();
         existing.forEach((task) => {
-          setActive((a) => ({ ...a, [task.id]: 0 }));
-          wireTask(task);
+          // L'élément vient des métadonnées enregistrées avec la tâche.
+          const item = itemFromTask(task);
+          markActive(task.id, 0, item);
+          wireTask(task, item);
         });
       } catch (e) {
         logWarn('ré-attachement des tâches impossible', e);
         AccessibilityInfo.announceForAccessibility('Impossible de retrouver les téléchargements en cours');
       }
     })();
-  }, [wireTask]);
+  }, [wireTask, markActive]);
 
   const downloadItem = useCallback(
     async (item) => {
@@ -194,41 +300,41 @@ export function DownloadProvider({ children }) {
       }
       const url = api.downloadUrl(auth.server, auth.token, item.Id, container);
 
-      setActive((a) => ({ ...a, [item.Id]: 0 }));
+      const slim = slimItem(item);
+      markActive(item.Id, 0, slim);
       const task = createDownloadTask({
         id: item.Id,
         url,
         destination: destForId(item.Id),
-        metadata: { item: slimItem(item) },
+        metadata: { item: slim },
       });
-      wireTask(task, slimItem(item));
+      wireTask(task, slim);
       task.start();
     },
-    [auth, downloads, wireTask]
+    [auth, downloads, wireTask, markActive]
   );
 
-  const pauseDownload = useCallback(async (itemId) => {
-    const task = tasksRef.current.get(itemId);
-    if (!task) return;
-    const item = task.metadata?.item || { Id: itemId, Name: '' };
-    try {
-      await task.pause();
-    } catch (e) {
-      // Échec : la tâche continue ; on ne prétend pas l'avoir mise en pause.
-      logWarn('mise en pause impossible', e);
-      AccessibilityInfo.announceForAccessibility(
-        `Impossible de mettre en pause ${item.Name || 'ce téléchargement'}`
-      );
-      return;
-    }
-    setPaused((p) => ({ ...p, [itemId]: item }));
-    setActive((a) => {
-      const c = { ...a };
-      delete c[itemId];
-      return c;
-    });
-    AccessibilityInfo.announceForAccessibility(`${item.Name || 'Téléchargement'} mis en pause`);
-  }, []);
+  const pauseDownload = useCallback(
+    async (itemId) => {
+      const task = tasksRef.current.get(itemId);
+      if (!task) return;
+      const item = task.metadata?.item || { Id: itemId, Name: '' };
+      try {
+        await task.pause();
+      } catch (e) {
+        // Échec : la tâche continue ; on ne prétend pas l'avoir mise en pause.
+        logWarn('mise en pause impossible', e);
+        AccessibilityInfo.announceForAccessibility(
+          `Impossible de mettre en pause ${item.Name || 'ce téléchargement'}`
+        );
+        return;
+      }
+      setPaused((p) => ({ ...p, [itemId]: item }));
+      unmarkActive(itemId);
+      AccessibilityInfo.announceForAccessibility(`${item.Name || 'Téléchargement'} mis en pause`);
+    },
+    [unmarkActive]
+  );
 
   const resumeDownload = useCallback(
     async (itemId) => {
@@ -240,17 +346,13 @@ export function DownloadProvider({ children }) {
       });
       const task = tasksRef.current.get(itemId);
       if (task) {
-        setActive((a) => ({ ...a, [itemId]: -1 }));
+        markActive(itemId, -1, item || itemFromTask(task));
         try {
           await task.resume();
         } catch (e) {
           // Échec : la tâche revient dans « En pause », et on le dit.
           logWarn('reprise impossible', e);
-          setActive((a) => {
-            const c = { ...a };
-            delete c[itemId];
-            return c;
-          });
+          unmarkActive(itemId);
           if (item) setPaused((p) => ({ ...p, [itemId]: item }));
           AccessibilityInfo.announceForAccessibility(
             `Impossible de reprendre ${item?.Name || 'ce téléchargement'}`
@@ -264,7 +366,7 @@ export function DownloadProvider({ children }) {
         downloadItem(item);
       }
     },
-    [paused, downloadItem]
+    [paused, downloadItem, markActive, unmarkActive]
   );
 
   const cancelDownload = useCallback(
@@ -336,6 +438,8 @@ export function DownloadProvider({ children }) {
 
   const isDownloaded = useCallback((itemId) => downloads[itemId]?.status === 'done', [downloads]);
 
+  const isActive = useCallback((itemId) => activeIds.includes(itemId), [activeIds]);
+
   const localUriFor = useCallback((itemId) => downloads[itemId]?.localUri || null, [downloads]);
 
   const totalBytes = useMemo(
@@ -346,7 +450,8 @@ export function DownloadProvider({ children }) {
   const value = useMemo(
     () => ({
       downloads,
-      active,
+      activeIds,
+      activeItems,
       paused,
       downloadItem,
       downloadMany,
@@ -355,12 +460,14 @@ export function DownloadProvider({ children }) {
       cancelDownload,
       removeDownload,
       isDownloaded,
+      isActive,
       localUriFor,
       totalBytes,
     }),
     [
       downloads,
-      active,
+      activeIds,
+      activeItems,
       paused,
       downloadItem,
       downloadMany,
@@ -369,12 +476,34 @@ export function DownloadProvider({ children }) {
       cancelDownload,
       removeDownload,
       isDownloaded,
+      isActive,
       localUriFor,
       totalBytes,
     ]
   );
 
-  return <DownloadContext.Provider value={value}>{children}</DownloadContext.Provider>;
+  return (
+    <DownloadContext.Provider value={value}>
+      <DownloadProgressContext.Provider value={store}>{children}</DownloadProgressContext.Provider>
+    </DownloadContext.Provider>
+  );
 }
 
 export const useDownloads = () => useContext(DownloadContext);
+
+/**
+ * Progression d'UN élément (0..1, -1 si taille inconnue, undefined s'il n'est
+ * pas en cours). Seul le composant appelant se re-rend, et seulement quand la
+ * valeur de CET élément change. `itemId` nul = aucun abonnement utile.
+ */
+export function useItemProgress(itemId) {
+  const store = useContext(DownloadProgressContext);
+  const getSnapshot = useCallback(() => (itemId ? store.get(itemId) : undefined), [store, itemId]);
+  return useSyncExternalStore(store.subscribe, getSnapshot);
+}
+
+/** Toutes les progressions en cours ({ [itemId]: valeur }) — onglet Téléchargements. */
+export function useAllDownloadProgress() {
+  const store = useContext(DownloadProgressContext);
+  return useSyncExternalStore(store.subscribe, store.getAll);
+}

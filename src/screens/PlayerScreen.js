@@ -21,6 +21,7 @@ import * as api from '../api/jellyfin';
 import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
 import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
+import { focusElement } from '../hooks/useA11yFocus';
 import { shortTime as formatTime, configureBackgroundPlayback } from '../utils/mediaUtils';
 import {
   getLocalProgress,
@@ -124,6 +125,8 @@ export default function PlayerScreen({ route, navigation }) {
   // Lecture immersive : la vidéo occupe tout l'écran et les commandes sont
   // masquées ; un toucher sur l'écran les affiche (puis les masque).
   const [controlsVisible, setControlsVisible] = useState(false);
+  const videoLayerRef = useRef(null); // couche plein écran « Vidéo : … »
+  const playBtnRef = useRef(null); // bouton Lire / Pause du panneau
   // Le minuteur ne vaut que pour cette lecture : s'il était enregistré dans les
   // réglages, il couperait toutes les lectures suivantes sans prévenir.
   const [sleepMinutes, setSleepMinutes] = useState(0);
@@ -741,17 +744,14 @@ export default function PlayerScreen({ route, navigation }) {
     }
   }
 
+  // Plus d'annonce « Commandes affichées / masquées » : c'est le déplacement du
+  // focus (effet plus bas) qui signale le changement, en lisant l'élément atteint.
   function toggleControls() {
-    setControlsVisible((v) => {
-      const next = !v;
-      AccessibilityInfo.announceForAccessibility(next ? 'Commandes affichées' : 'Commandes masquées');
-      return next;
-    });
+    setControlsVisible((v) => !v);
   }
 
   function hideControls() {
     setControlsVisible(false);
-    AccessibilityInfo.announceForAccessibility('Commandes masquées');
   }
 
   // Saut RELATIF depuis la position réelle du lecteur (fiable même si l'événement
@@ -817,6 +817,27 @@ export default function PlayerScreen({ route, navigation }) {
     );
   }
 
+  // Pendant un chargement, le VideoView reste MONTÉ (le lecteur garde sa
+  // surface) : l'indicateur de chargement s'affiche par-dessus.
+  const loading = !source || !item;
+
+  // Focus TalkBack du lecteur :
+  //  - fin du chargement, ou commandes masquées → couche vidéo (« Vidéo : titre ») ;
+  //  - commandes affichées → bouton Lire / Pause.
+  // Deux tentatives : la couche vidéo ne redevient accessible qu'après le
+  // rendu qui retire le panneau, et TalkBack applique le focus en différé.
+  // (Hook placé AVANT le retour anticipé de l'écran d'erreur.)
+  useEffect(() => {
+    if (loading || loadError) return undefined;
+    const target = () => (controlsVisible ? playBtnRef.current : videoLayerRef.current);
+    const t1 = setTimeout(() => focusElement(target()), 150);
+    const t2 = setTimeout(() => focusElement(target()), 500);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [loading, loadError, controlsVisible]);
+
   if (loadError) {
     return (
       <View style={styles.center}>
@@ -841,9 +862,6 @@ export default function PlayerScreen({ route, navigation }) {
     );
   }
 
-  // Pendant un chargement, le VideoView reste MONTÉ (le lecteur garde sa
-  // surface) : l'indicateur de chargement s'affiche par-dessus.
-  const loading = !source || !item;
   const duration = player?.duration || 0;
   const pos = currentTime || 0;
 
@@ -875,6 +893,7 @@ export default function PlayerScreen({ route, navigation }) {
               du lecteur d'écran quand les commandes sont visibles, pour ne pas gêner
               la navigation TalkBack dans le panneau. */}
           <Pressable
+            ref={videoLayerRef}
             style={StyleSheet.absoluteFill}
             onPress={toggleControls}
             accessible={!controlsVisible}
@@ -944,6 +963,7 @@ export default function PlayerScreen({ route, navigation }) {
                   hasChapters={chapters.length > 1}
                   onChapterPrev={() => chapterStep(-1)}
                   onChapterNext={() => chapterStep(1)}
+                  playRef={playBtnRef}
                 />
 
                 <PlayerOptionsPanel

@@ -15,8 +15,9 @@ import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
 import { useActionMenu } from '../context/ActionMenuContext';
 import { tapFeedback } from '../utils/haptics';
+import { useScreenFocus } from '../hooks/useA11yFocus';
 import * as recorder from '../api/recorder';
-import { colors, spacing, actionsHint, ui } from '../theme';
+import { colors, spacing, moreActionsHint, ui } from '../theme';
 
 const REC_DURATIONS = [30, 60, 90, 120, 180];
 
@@ -48,6 +49,8 @@ export default function LiveTVScreen({ navigation }) {
   const [group, setGroup] = useState(null); // groupe choisi (null = tous)
   const [panel, setPanel] = useState(null); // 'playlists' | 'groups' | null
   const [busy, setBusy] = useState(false);
+  // Focus TalkBack : bouton de la playlist à l'ouverture, chaîne ouverte au retour.
+  const { titleRef, refFor, markOpened } = useScreenFocus();
 
   // --- Enregistrement ---
   function needRecorder() {
@@ -279,6 +282,7 @@ export default function LiveTVScreen({ navigation }) {
         <View>
           {/* Nom de la playlist = menu (changer / importer / supprimer). */}
           <Pressable
+            ref={titleRef}
             style={({ pressed }) => [styles.playlistBtn, pressed && ui.pressed]}
             onPress={() => {
               tapFeedback();
@@ -289,15 +293,11 @@ export default function LiveTVScreen({ navigation }) {
             hitSlop={ui.hitSlop}
             accessible={true}
             accessibilityRole="button"
-            accessibilityLabel={`Playlist ${active?.name || ''}, ${channels.length} chaînes. ${
-              playlists.length > 1 ? 'Toucher pour changer de playlist.' : ''
-            }Autres actions ${actionsHint}.`}
+            accessibilityLabel={`Playlist ${active?.name || ''}, ${channels.length} chaînes`}
+            accessibilityHint={
+              (playlists.length > 1 ? 'Toucher deux fois pour changer de playlist. ' : '') + moreActionsHint
+            }
             accessibilityState={{ expanded: panel === 'playlists' }}
-            accessibilityActions={playlistActions.map((a) => ({ name: a.name, label: a.name }))}
-            onAccessibilityAction={(e) => {
-              const f = playlistActions.find((a) => a.name === e.nativeEvent.actionName);
-              if (f) f.onPress();
-            }}
           >
             <Text style={styles.playlistName} accessible={false}>{active?.name}</Text>
             <Text style={styles.playlistSub} accessible={false}>
@@ -334,8 +334,12 @@ export default function LiveTVScreen({ navigation }) {
           {/* Boutons principaux. */}
           <View style={styles.actions}>
             <Pressable
+              ref={refFor('recordings')}
               style={styles.actionBtn}
-              onPress={() => navigation.navigate('Recordings')}
+              onPress={() => {
+                markOpened('recordings');
+                navigation.navigate('Recordings');
+              }}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel="Enregistrement, voir et programmer mes enregistrements"
@@ -416,21 +420,21 @@ export default function LiveTVScreen({ navigation }) {
           (now ? `. En ce moment : ${now.title || 'programme'}` : '') +
           (next ? `. Ensuite à ${hhmm(next.start)} : ${next.title || 'programme'}` : '');
         const acts = channelActions(item);
+        const index = channels.indexOf(item);
         return (
           <Pressable
+            ref={refFor(`chaine:${index}`)}
             style={({ pressed }) => [styles.channel, pressed && ui.pressed]}
-            onPress={() => navigation.navigate('LivePlayer', { index: channels.indexOf(item) })}
+            onPress={() => {
+              markOpened(`chaine:${index}`);
+              navigation.navigate('LivePlayer', { index });
+            }}
             onLongPress={() => showActionMenu(item.name, acts)}
             android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={a11y}
-            accessibilityHint={`Toucher deux fois pour regarder. Enregistrement ${actionsHint}.`}
-            accessibilityActions={acts.map((a) => ({ name: a.name, label: a.name }))}
-            onAccessibilityAction={(e) => {
-              const f = acts.find((a) => a.name === e.nativeEvent.actionName);
-              if (f) f.onPress();
-            }}
+            accessibilityHint="Toucher deux fois pour regarder. Toucher deux fois et maintenir pour enregistrer ou plus d'actions"
           >
             <Text style={styles.channelName} numberOfLines={2} accessible={false}>{item.name}</Text>
             {now ? (

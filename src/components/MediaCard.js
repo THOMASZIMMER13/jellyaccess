@@ -1,24 +1,49 @@
 import React, { useRef, useState } from 'react';
 import { View, Text, Pressable, Image, StyleSheet } from 'react-native';
-import { colors, spacing, formatDuration, actionsHint, ui } from '../theme';
+import { colors, spacing, formatDuration, moreActionsHint, ui } from '../theme';
 import { imageUrl } from '../api/jellyfin';
 import { useAuth } from '../context/AuthContext';
 import { useActionMenu } from '../context/ActionMenuContext';
+import { useDownloads, useItemProgress } from '../context/DownloadContext';
 
-// Une ligne d'élément (film, série, épisode) — grande zone tactile, label VoiceOver riche.
+// Une ligne d'élément (film, série, épisode) — grande zone tactile, libellé TalkBack riche.
 /**
- * `actions` : actions secondaires proposées dans le rotor VoiceOver
- * (`[{ name, onPress }]`). Elles évitent d'ajouter des boutons visibles
- * après chaque carte, ce qui alourdirait la navigation au balayage.
- *
- * ⚠️ Le `name` doit être rédigé EN FRANÇAIS : sur la nouvelle architecture
- * iOS, VoiceOver annonce le `name` et ignore le `label`
- * (bug React Native facebook/react-native#53496). On renseigne les deux à
- * l'identique pour rester correct le jour où le bug sera corrigé.
+ * `actions` : actions secondaires (`[{ name, onPress }]`), ouvertes dans le
+ * menu d'actions par appui long (TalkBack : toucher deux fois et maintenir).
+ * Elles évitent d'ajouter des boutons visibles après chaque carte, ce qui
+ * alourdirait la navigation au balayage. Pas d'`accessibilityActions` : sur
+ * Android, TalkBack y répond « Action incompatible » (bug RN #47268).
  */
-export default function MediaCard({ item, onPress, subtitleOverride, badge, actions, hint }) {
+/**
+ * `trackDownload` : la carte affiche ET annonce elle-même l'état de
+ * téléchargement de l'élément (« ✓ Téléchargé », « Téléchargement 42 % »).
+ * Elle s'abonne à SA seule progression : pendant un téléchargement, seule cette
+ * carte se met à jour, pas l'écran entier. Un `badge` explicite reste prioritaire.
+ */
+// `ref` (React 19 : simple prop) : transmis au bouton de la carte, pour que
+// l'écran puisse y replacer le focus TalkBack au retour (useScreenFocus).
+export default function MediaCard({
+  ref,
+  item,
+  onPress,
+  subtitleOverride,
+  badge: badgeProp,
+  actions,
+  hint,
+  trackDownload,
+}) {
   const { auth } = useAuth();
   const showActionMenu = useActionMenu();
+  const { isDownloaded } = useDownloads();
+  const tracked = !!trackDownload && (item.Type === 'Movie' || item.Type === 'Episode');
+  const progress = useItemProgress(tracked ? item.Id : null);
+  let badge = badgeProp;
+  if (!badge && tracked) {
+    if (isDownloaded(item.Id)) badge = '✓ Téléchargé';
+    else if (progress !== undefined) {
+      badge = progress >= 0 ? `Téléchargement ${Math.round(progress * 100)} %` : 'Téléchargement en cours';
+    }
+  }
   const [imgFailed, setImgFailed] = useState(false);
   // Actions les plus récentes : le menu d'appui long les relit en direct, donc
   // un menu ouvert suit l'état (ex. téléchargement qui se termine).
@@ -78,6 +103,7 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
 
   return (
     <Pressable
+      ref={ref}
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       onPress={onPress}
       onLongPress={
@@ -88,15 +114,9 @@ export default function MediaCard({ item, onPress, subtitleOverride, badge, acti
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}
       accessibilityHint={
-        (hint || 'Toucher deux fois pour ouvrir') +
-        (actions?.length ? `. Autres actions ${actionsHint}` : '')
+        (hint || 'Toucher deux fois pour ouvrir') + (actions?.length ? `. ${moreActionsHint}` : '')
       }
       accessibilityState={{ selected: favorite }}
-      accessibilityActions={actions?.map((a) => ({ name: a.name, label: a.name }))}
-      onAccessibilityAction={(e) => {
-        const found = actions?.find((a) => a.name === e.nativeEvent.actionName);
-        if (found) found.onPress();
-      }}
     >
       <View style={styles.thumbWrap} accessible={false}>
         {/* Le placeholder reste dessous : il tient lieu d'image le temps du

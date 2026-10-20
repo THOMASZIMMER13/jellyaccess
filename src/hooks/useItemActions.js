@@ -9,9 +9,10 @@ import * as api from '../api/jellyfin';
  * appui long). Centralisé ici pour que l'accueil, les bibliothèques et les
  * listes d'épisodes offrent exactement les mêmes possibilités.
  *
- * L'état de téléchargement (téléchargé / en cours / absent) est lu en direct
- * dans DownloadContext : les actions et le badge suivent ses changements sans
- * rechargement manuel de l'écran.
+ * L'état de téléchargement (téléchargé / en cours / absent) vient du contexte
+ * principal des téléchargements, qui ne change qu'au début ou à la fin d'une
+ * tâche : l'écran qui utilise ce hook ne se re-rend PAS à chaque progression.
+ * Le badge « Téléchargement N % » est affiché par MediaCard (`trackDownload`).
  *
  * ⚠️ Les `name` sont en français : VoiceOver annonce le `name` et ignore le
  * `label` sur la nouvelle architecture iOS (react-native#53496).
@@ -21,13 +22,10 @@ import * as api from '../api/jellyfin';
  */
 export function useItemActions(onChanged) {
   const { auth } = useAuth();
-  const { downloadItem, isDownloaded, removeDownload, cancelDownload, active } = useDownloads();
+  const { downloadItem, isDownloaded, isActive, removeDownload, cancelDownload } = useDownloads();
   const navigation = useNavigation();
 
   const isPlayable = (item) => item.Type === 'Movie' || item.Type === 'Episode';
-
-  // Téléchargement en cours (progression connue ou indéterminée).
-  const isDownloading = (item) => active?.[item.Id] !== undefined;
 
   function hintFor(item) {
     return isPlayable(item) ? 'Toucher deux fois pour lancer la lecture' : undefined;
@@ -37,20 +35,6 @@ export function useItemActions(onChanged) {
     if (item.Type === 'Movie') return `${verb} le film`;
     if (item.Type === 'Episode') return `${verb} l'épisode`;
     return `${verb} cet élément`;
-  }
-
-  /**
-   * Badge d'état de téléchargement pour MediaCard (affiché ET ajouté au libellé
-   * lu par le lecteur d'écran). undefined si l'élément n'est pas concerné.
-   */
-  function downloadBadgeFor(item) {
-    if (!isPlayable(item)) return undefined;
-    if (isDownloaded(item.Id)) return '✓ Téléchargé';
-    if (isDownloading(item)) {
-      const p = active[item.Id];
-      return p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours';
-    }
-    return undefined;
   }
 
   async function toggleFavorite(item) {
@@ -122,7 +106,7 @@ export function useItemActions(onChanged) {
           name: labelFor(item, 'Supprimer') + ' téléchargé',
           onPress: () => confirmDeleteDownload(item),
         });
-      } else if (isDownloading(item)) {
+      } else if (isActive(item.Id)) {
         acts.push({
           name: 'Annuler le téléchargement',
           onPress: () => stopDownload(item),
@@ -162,5 +146,7 @@ export function useItemActions(onChanged) {
     return acts;
   }
 
-  return { actionsFor, hintFor, downloadBadgeFor };
+  // `startDownload` est aussi exposé pour les boutons hors menu (fiche détail) :
+  // même annonce de lancement, même annonce d'échec.
+  return { actionsFor, hintFor, startDownload };
 }

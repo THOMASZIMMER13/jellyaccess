@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -16,6 +16,7 @@ import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
 import { useItemActions } from '../hooks/useItemActions';
+import { useScreenFocus } from '../hooks/useA11yFocus';
 import { colors, spacing } from '../theme';
 
 export default function HomeScreen({ navigation }) {
@@ -26,19 +27,26 @@ export default function HomeScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
-  const load = useCallback(async () => {
+  const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
+  const loadedRef = useRef(false); // l'accueil a déjà été affiché une fois
+
+  // `silent` : rafraîchissement en arrière-plan (retour sur l'écran, après un
+  // favori…). La liste reste montée, avec son défilement et le focus TalkBack ;
+  // un échec laisse simplement les données déjà affichées.
+  const load = useCallback(async ({ silent = false } = {}) => {
     if (!auth) return;
-    setError(null);
     // Une seule requête sert de sonde : si elle échoue, le serveur est
     // injoignable et on le dit, au lieu d'afficher un écran vide.
     let views;
     try {
       views = await api.getViews(auth.server, auth.token, auth.userId);
     } catch (e) {
+      if (silent) return;
       setError(e.message || 'Serveur injoignable.');
       setSections([]);
       return;
     }
+    setError(null);
     const [resume, favorites, collections, playlists] = await Promise.all([
       api.getResume(auth.server, auth.token, auth.userId).catch(() => []),
       api.getFavorites(auth.server, auth.token, auth.userId).catch(() => []),
@@ -57,13 +65,24 @@ export default function HomeScreen({ navigation }) {
   // Après un favori ou un « vu », on recharge l'accueil pour que les statuts
   // annoncés restent justes. L'état de téléchargement, lui, est local et suivi
   // en direct (badge + actions), sans rechargement.
-  const { actionsFor, hintFor, downloadBadgeFor } = useItemActions(load);
+  const reloadSilently = useCallback(() => load({ silent: true }), [load]);
+  const { actionsFor, hintFor } = useItemActions(reloadSilently);
 
+  // Spinner plein écran au premier affichage seulement ; ensuite, chaque retour
+  // sur l'accueil rafraîchit en silence, sans démonter la liste.
   useFocusEffect(
     useCallback(() => {
+      if (loadedRef.current) {
+        reloadSilently();
+        return;
+      }
       setLoading(true);
-      load().finally(() => setLoading(false));
-    }, [load])
+      load().finally(() => {
+        loadedRef.current = true;
+        setLoading(false);
+        focusTitle();
+      });
+    }, [load, reloadSilently, focusTitle])
   );
 
   async function onRefresh() {
@@ -98,7 +117,7 @@ export default function HomeScreen({ navigation }) {
               await api.removeFromResume(auth.server, auth.token, auth.userId, item.Id);
             } catch {
               AccessibilityInfo.announceForAccessibility('Le serveur a refusé, la liste est rétablie');
-              load();
+              reloadSilently();
             }
           },
         },
@@ -118,7 +137,12 @@ export default function HomeScreen({ navigation }) {
     return actionsFor(item, extra);
   }
 
+  // Un même titre peut figurer dans deux sections (Reprendre et Favoris) :
+  // la clé de focus inclut la section.
+  const cardKey = (item, kind) => `${kind}:${item.Id}`;
+
   function openItem(item, kind) {
+    markOpened(cardKey(item, kind));
     if (kind === 'library' || kind === 'folder') {
       // Bibliothèque, collection ou playlist : on parcourt son contenu.
       navigation.navigate('LibraryItems', { parentId: item.Id, title: item.Name });
@@ -162,20 +186,21 @@ export default function HomeScreen({ navigation }) {
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
       }
       renderSectionHeader={({ section }) => (
-        <Text style={styles.sectionHeader} accessibilityRole="header">
+        <Text
+          ref={section === sections[0] ? titleRef : undefined}
+          style={styles.sectionHeader}
+          accessibilityRole="header"
+        >
           {section.title}
         </Text>
       )}
       renderItem={({ item, section }) => (
         <MediaCard
+          ref={refFor(cardKey(item, section.kind))}
           item={item}
           onPress={() => openItem(item, section.kind)}
           hint={hintFor(item)}
-          badge={
-            section.kind === 'library' || section.kind === 'folder'
-              ? undefined
-              : downloadBadgeFor(item)
-          }
+          trackDownload={section.kind !== 'library' && section.kind !== 'folder'}
           actions={sectionActions(item, section.kind)}
         />
       )}
