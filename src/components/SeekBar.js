@@ -29,9 +29,10 @@ function TrickPreview({ trickplay, posSec }) {
 }
 
 /**
- * Barre de progression pilotable au doigt ET au rotor VoiceOver.
- * VoiceOver l'annonce comme « réglable » : balayer vers le haut / bas
- * déplace la lecture par pas de `step` secondes.
+ * Barre de progression pilotable au doigt ET avec TalkBack.
+ * TalkBack l'annonce comme curseur réglable : balayer vers le haut / bas
+ * (ou les touches de volume en mode réglage) déplace la lecture par pas de
+ * `step` secondes, via les actions standard increment / decrement.
  */
 export default function SeekBar({ position, duration, onSeek, onAdjust, step = 10, trickplay }) {
   const [width, setWidth] = useState(0);

@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
-import { shortTime } from '../../utils/mediaUtils';
+import { shortTime, trackName } from '../../utils/mediaUtils';
 import { selectionFeedback } from '../../utils/haptics';
 import { TICKS_PER_SECOND } from '../../api/jellyfin';
 import { colors, spacing, ui } from '../../theme';
@@ -106,11 +106,11 @@ export default function PlayerOptionsPanel({
           />
           {panel === 'audio' ? (
             <View style={styles.speedRow}>
-              {audioTracks.map((t) => (
+              {audioTracks.map((t, i) => (
                 <Chip
                   key={t.id}
-                  label={t.label || t.language || 'Piste'}
-                  a11y={`Piste audio ${t.label || t.language}`}
+                  label={trackName(t, i)}
+                  a11y={`Piste audio ${trackName(t, i)}`}
                   selected={currentAudioId === t.id}
                   onPress={() => onPickAudio(t)}
                 />
@@ -136,11 +136,11 @@ export default function PlayerOptionsPanel({
                 selected={currentSubId == null}
                 onPress={() => onPickSubtitle(null)}
               />
-              {subtitleTracks.map((t) => (
+              {subtitleTracks.map((t, i) => (
                 <Chip
                   key={t.id}
-                  label={t.label || t.language || 'Sous-titre'}
-                  a11y={`Sous-titres ${t.label || t.language}`}
+                  label={trackName(t, i)}
+                  a11y={`Sous-titres ${trackName(t, i)}`}
                   selected={currentSubId === t.id}
                   onPress={() => onPickSubtitle(t)}
                 />
@@ -197,7 +197,7 @@ export default function PlayerOptionsPanel({
           {SLEEP_OPTIONS.map((m) => (
             <Chip
               key={m}
-              label={m === 0 ? 'Off' : `${m}min`}
+              label={m === 0 ? 'Désactivé' : `${m} min`}
               a11y={m === 0 ? 'Minuteur désactivé' : `Minuteur ${m} minutes`}
               selected={sleepMinutes === m}
               onPress={() => onStartSleep(m)}

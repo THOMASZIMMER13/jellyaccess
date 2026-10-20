@@ -5,7 +5,7 @@ import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 
 /**
- * Actions communes proposées pour un élément média (menu d'actions TalkBack /
+ * Actions communes proposées pour un élément média (menu d'actions ouvert par
  * appui long). Centralisé ici pour que l'accueil, les bibliothèques et les
  * listes d'épisodes offrent exactement les mêmes possibilités.
  *
@@ -14,8 +14,7 @@ import * as api from '../api/jellyfin';
  * tâche : l'écran qui utilise ce hook ne se re-rend PAS à chaque progression.
  * Le badge « Téléchargement N % » est affiché par MediaCard (`trackDownload`).
  *
- * ⚠️ Les `name` sont en français : VoiceOver annonce le `name` et ignore le
- * `label` sur la nouvelle architecture iOS (react-native#53496).
+ * Les `name` sont les libellés lus par TalkBack dans le menu d'actions.
  *
  * @param onChanged rappelé après une modification CÔTÉ SERVEUR (vu, favori…),
  *   pour rafraîchir la liste.

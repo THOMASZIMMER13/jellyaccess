@@ -38,10 +38,19 @@ export default function MediaCard({
   const tracked = !!trackDownload && (item.Type === 'Movie' || item.Type === 'Episode');
   const progress = useItemProgress(tracked ? item.Id : null);
   let badge = badgeProp;
+  // Version LUE du badge : pourcentage par paliers de 10 %, pour que TalkBack
+  // ne relise pas la carte focalisée à chaque point gagné. L'affichage reste exact.
+  let badgeA11y = badgeProp;
   if (!badge && tracked) {
-    if (isDownloaded(item.Id)) badge = '✓ Téléchargé';
-    else if (progress !== undefined) {
+    if (isDownloaded(item.Id)) {
+      badge = '✓ Téléchargé';
+      badgeA11y = 'téléchargé';
+    } else if (progress !== undefined) {
       badge = progress >= 0 ? `Téléchargement ${Math.round(progress * 100)} %` : 'Téléchargement en cours';
+      badgeA11y =
+        progress >= 0
+          ? `téléchargement ${Math.floor(progress * 10) * 10} pour cent`
+          : 'téléchargement en cours';
     }
   }
   const [imgFailed, setImgFailed] = useState(false);
@@ -88,7 +97,7 @@ export default function MediaCard({
   if (played) parts.push('vu');
   else if (inProgress) parts.push(`commencé, ${Math.round(pct)} pour cent`);
   if (favorite) parts.push('favori');
-  if (badge) parts.push(badge);
+  if (badgeA11y) parts.push(badgeA11y);
   const a11yLabel = parts.join(', ');
 
   const visualSubtitle =

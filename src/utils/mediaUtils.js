@@ -35,13 +35,51 @@ export function seasonNumber(name) {
 }
 
 // Réglages communs aux 3 lecteurs : audio en arrière-plan (écran verrouillé),
-// diffusion externe (AirPlay iOS) et contrôles système / magic tap VoiceOver.
-// À appeler une fois le lecteur créé.
+// diffusion externe et contrôles système (notification de lecture et écran
+// verrouillé, utilisables avec TalkBack). À appeler une fois le lecteur créé.
 export function configureBackgroundPlayback(player) {
   if (!player) return;
   try {
     player.staysActiveInBackground = true;
     player.allowsExternalPlayback = true;
     player.showNowPlayingNotification = true;
-  } catch (e) {}
+  } catch {
+    // Propriété absente sur cette version du lecteur : la lecture reste possible.
+  }
+}
+
+// Langues des pistes audio / sous-titres : codes ISO 639 (2 ou 3 lettres) →
+// nom lu par TalkBack. Table volontairement courte ; un code inconnu est lu tel quel.
+const LANGUAGE_NAMES = {
+  fre: 'français',
+  fra: 'français',
+  fr: 'français',
+  eng: 'anglais',
+  en: 'anglais',
+  ger: 'allemand',
+  deu: 'allemand',
+  de: 'allemand',
+  spa: 'espagnol',
+  es: 'espagnol',
+  ita: 'italien',
+  it: 'italien',
+  por: 'portugais',
+  pt: 'portugais',
+  jpn: 'japonais',
+  ja: 'japonais',
+  dut: 'néerlandais',
+  nld: 'néerlandais',
+  nl: 'néerlandais',
+};
+
+/**
+ * Nom d'une piste (audio ou sous-titres) pour l'affichage et TalkBack :
+ * son libellé, sinon sa langue traduite, sinon le code brut, sinon « Piste N »
+ * (`index` à partir de 0). Jamais « undefined ».
+ */
+export function trackName(track, index) {
+  if (track?.label) return track.label;
+  const code = track?.language ? String(track.language).trim() : '';
+  if (code) return LANGUAGE_NAMES[code.toLowerCase()] || code;
+  return `Piste ${(index ?? 0) + 1}`;
 }

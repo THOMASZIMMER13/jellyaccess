@@ -5,7 +5,8 @@ import { colors, spacing, ui } from '../theme';
 
 /**
  * Affiche une erreur réseau au lieu d'un écran vide et muet.
- * Le message est annoncé à VoiceOver dès son apparition.
+ * Le message est annoncé à TalkBack dès son apparition (et à chaque changement),
+ * UNE seule fois : pas de liveRegion en plus, qui le ferait lire deux fois.
  */
 export default function ErrorView({ message, onRetry, hasLocalContent, onViewDownloads }) {
   useEffect(() => {
@@ -17,9 +18,7 @@ export default function ErrorView({ message, onRetry, hasLocalContent, onViewDow
       <Text style={styles.title} accessibilityRole="header">
         Connexion au serveur impossible
       </Text>
-      <Text style={styles.msg} accessibilityLiveRegion="polite">
-        {message}
-      </Text>
+      <Text style={styles.msg}>{message}</Text>
       {hasLocalContent ? (
         <Text style={styles.hint}>
           Tes téléchargements restent disponibles hors ligne.

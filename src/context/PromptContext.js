@@ -1,10 +1,9 @@
 /**
- * Dialogue de saisie de texte accessible et cross-platform.
+ * Dialogue de saisie de texte accessible.
  *
- * Remplace `Alert.prompt`, qui n'existe QUE sur iOS : sur Android il renverrait
- * undefined et la fonction serait inutilisable. Ici un Modal maison fonctionne
- * à l'identique sur iOS et Android, et reste pilotable au clavier / lecteur
- * d'écran (VoiceOver et TalkBack).
+ * Remplace `Alert.prompt`, qui n'existe pas sur Android (il renverrait
+ * undefined et la fonction serait inutilisable). Ici un Modal maison reste
+ * pilotable au clavier et avec TalkBack.
  *
  * Usage :
  *   const prompt = usePrompt();

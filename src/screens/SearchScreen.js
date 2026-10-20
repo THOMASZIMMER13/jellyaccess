@@ -75,7 +75,14 @@ export default function SearchScreen({ navigation }) {
           returnKeyType="search"
         />
       </View>
-      {loading ? <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.lg }} /> : null}
+      {loading ? (
+        <View style={styles.loading}>
+          <ActivityIndicator color={colors.accent} />
+          <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+            Recherche en cours…
+          </Text>
+        </View>
+      ) : null}
       <FlatList
         contentContainerStyle={styles.content}
         data={results}
@@ -111,6 +118,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  loading: { alignItems: 'center', marginTop: spacing.lg },
+  loadingText: { color: colors.textDim, marginTop: spacing.sm, fontSize: 15 },
   empty: { color: colors.textDim, textAlign: 'center', marginTop: spacing.xl, fontSize: 16 },
   error: {
     color: colors.danger,

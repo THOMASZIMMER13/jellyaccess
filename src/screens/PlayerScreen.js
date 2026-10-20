@@ -22,7 +22,7 @@ import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
 import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import { focusElement } from '../hooks/useA11yFocus';
-import { shortTime as formatTime, configureBackgroundPlayback } from '../utils/mediaUtils';
+import { shortTime as formatTime, configureBackgroundPlayback, trackName } from '../utils/mediaUtils';
 import {
   getLocalProgress,
   saveLocalProgress,
@@ -33,12 +33,30 @@ import { tapFeedback } from '../utils/haptics';
 import { colors, spacing, ui } from '../theme';
 
 // Libellés des segments Media Segments (constants : hors du composant).
+// LABELS = texte du bouton ; NAMES = nom du segment, avec l'accord du participe
+// pour l'annonce après le saut (« Introduction passée », « Générique passé »).
 const SEGMENT_LABELS = {
   Intro: "Passer l'introduction",
   Outro: 'Passer le générique',
   Recap: 'Passer le résumé',
   Preview: "Passer l'aperçu",
 };
+const SEGMENT_NAMES = {
+  Intro: { name: 'Introduction', skipped: 'Introduction passée' },
+  Outro: { name: 'Générique', skipped: 'Générique passé' },
+  Recap: { name: 'Résumé', skipped: 'Résumé passé' },
+  Preview: { name: 'Aperçu', skipped: 'Aperçu passé' },
+};
+const SEGMENT_FALLBACK = { name: 'Segment', skipped: 'Segment passé' };
+
+// La piste audiodescription peut être choisie deux fois pour le même épisode :
+// par le serveur au chargement, puis retrouvée par le téléphone quand le média
+// est prêt. On ne l'annonce qu'UNE fois par épisode (`ref` = dernier épisode annoncé).
+function announceAudioDescriptionOnce(ref, itemId) {
+  if (ref.current === itemId) return;
+  ref.current = itemId;
+  AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
+}
 
 // Métadonnées affichées et annoncées sur l'écran verrouillé / la notification.
 function buildMetadata(it) {
@@ -136,6 +154,7 @@ export default function PlayerScreen({ route, navigation }) {
   // Méthode de lecture réelle déclarée à Jellyfin (DirectPlay / DirectStream / Transcode).
   const playMethodRef = useRef('DirectPlay');
   const announcedSegmentRef = useRef(null);
+  const adAnnouncedRef = useRef(null); // épisode dont l'audiodescription a été annoncée
   // Garde : une seule bascule vers le fichier local par épisode.
   const switchedToLocalRef = useRef(false);
   const itemRef = useRef(null);
@@ -271,9 +290,7 @@ export default function PlayerScreen({ route, navigation }) {
       setTrickplay(api.makeTrickplay(auth.server, auth.token, pre.item));
       setStartSeconds(pre.startSeconds);
       setSource(pre.source);
-      if (pre.adIndex != null) {
-        AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
-      }
+      if (pre.adIndex != null) announceAudioDescriptionOnce(adAnnouncedRef, currentItemId);
       // Le média a pu devenir prêt avant ce rendu : fin du changement d'épisode.
       if (player.status === 'readyToPlay') advancingRef.current = false;
     } else {
@@ -336,9 +353,7 @@ export default function PlayerScreen({ route, navigation }) {
         } else {
           // Le serveur répond : on lui renvoie les positions prises hors ligne.
           flushPendingProgress(authRef.current);
-          if (prepared.adIndex != null) {
-            AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
-          }
+          if (prepared.adIndex != null) announceAudioDescriptionOnce(adAnnouncedRef, currentItemId);
         }
       }
       if (!offline) {
@@ -429,7 +444,7 @@ export default function PlayerScreen({ route, navigation }) {
         if (ad) {
           player.audioTrack = ad;
           setCurrentAudioId(ad.id);
-          AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
+          announceAudioDescriptionOnce(adAnnouncedRef, currentItemIdRef.current);
         }
       }
     } catch {}
@@ -520,7 +535,9 @@ export default function PlayerScreen({ route, navigation }) {
       player.audioTrack = track;
       setCurrentAudioId(track.id);
       setPanel(null);
-      AccessibilityInfo.announceForAccessibility(`Piste audio : ${track.label || track.language}`);
+      AccessibilityInfo.announceForAccessibility(
+        `Piste audio : ${trackName(track, audioTracks.indexOf(track))}`
+      );
     } catch {}
   }
 
@@ -530,7 +547,9 @@ export default function PlayerScreen({ route, navigation }) {
       setCurrentSubId(track?.id ?? null);
       setPanel(null);
       AccessibilityInfo.announceForAccessibility(
-        track ? `Sous-titres : ${track.label || track.language}` : 'Sous-titres désactivés'
+        track
+          ? `Sous-titres : ${trackName(track, subtitleTracks.indexOf(track))}`
+          : 'Sous-titres désactivés'
       );
     } catch {}
   }
@@ -783,7 +802,7 @@ export default function PlayerScreen({ route, navigation }) {
     const end = (activeSegment.EndTicks || 0) / api.TICKS_PER_SECOND;
     seekTo(end);
     AccessibilityInfo.announceForAccessibility(
-      `${SEGMENT_LABELS[activeSegment.Type] || 'Segment'} passé`
+      (SEGMENT_NAMES[activeSegment.Type] || SEGMENT_FALLBACK).skipped
     );
   }
 
@@ -796,9 +815,9 @@ export default function PlayerScreen({ route, navigation }) {
     const key = `${activeSegment.Type}-${activeSegment.StartTicks}`;
     if (announcedSegmentRef.current !== key) {
       announcedSegmentRef.current = key;
-      AccessibilityInfo.announceForAccessibility(
-        `${SEGMENT_LABELS[activeSegment.Type] || 'Segment'} disponible`
-      );
+      const seg = SEGMENT_NAMES[activeSegment.Type] || SEGMENT_FALLBACK;
+      const label = SEGMENT_LABELS[activeSegment.Type] || 'Passer ce segment';
+      AccessibilityInfo.announceForAccessibility(`${seg.name} en cours, bouton ${label} disponible`);
     }
   }, [activeSegment]);
 

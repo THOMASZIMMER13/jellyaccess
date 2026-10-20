@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -70,7 +70,7 @@ export default function LiveTVScreen({ navigation }) {
         userAgent: channel.userAgent,
         ...opts,
       });
-      AccessibilityInfo.announceForAccessibility(msg);
+      // L'alerte est lue par TalkBack : pas d'annonce en plus (doublon).
       Alert.alert('Enregistrement', msg);
     } catch (e) {
       Alert.alert('Enregistrement impossible', e.message || 'Service injoignable.');
@@ -238,10 +238,28 @@ export default function LiveTVScreen({ navigation }) {
     );
   }, [channels, group, filter]);
 
+  // Nombre de chaînes annoncé 600 ms après la DERNIÈRE frappe dans le filtre
+  // (et non à chaque lettre), seulement si le filtre a réellement changé.
+  const shownCount = shown.length;
+  const lastFilterRef = useRef(filter);
+  useEffect(() => {
+    if (lastFilterRef.current === filter) return undefined;
+    const t = setTimeout(() => {
+      lastFilterRef.current = filter;
+      AccessibilityInfo.announceForAccessibility(
+        `${shownCount} chaîne${shownCount > 1 ? 's' : ''}${group ? ` dans ${group}` : ''}`
+      );
+    }, 600);
+    return () => clearTimeout(t);
+  }, [filter, shownCount, group]);
+
   if (!ready) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
+        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+          Chargement des chaînes…
+        </Text>
       </View>
     );
   }
@@ -264,7 +282,14 @@ export default function LiveTVScreen({ navigation }) {
         >
           <Text style={styles.primaryBtnText} accessible={false}>Importer une playlist (URL M3U)</Text>
         </Pressable>
-        {busy ? <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.lg }} /> : null}
+        {busy ? (
+          <View style={styles.busy}>
+            <ActivityIndicator color={colors.accent} />
+            <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+              Import en cours…
+            </Text>
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -407,7 +432,7 @@ export default function LiveTVScreen({ navigation }) {
             accessibilityLabel="Filtrer les chaînes par nom"
             autoCorrect={false}
           />
-          <Text style={styles.count} accessibilityLiveRegion="polite">
+          <Text style={styles.count}>
             {shown.length} chaîne{shown.length > 1 ? 's' : ''}{group ? ` dans ${group}` : ''}
           </Text>
         </View>
@@ -458,6 +483,8 @@ const styles = StyleSheet.create({
   list: { backgroundColor: colors.bg },
   content: { padding: spacing.lg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
+  loadingText: { color: colors.textDim, marginTop: spacing.sm, fontSize: 15 },
+  busy: { alignItems: 'center', marginTop: spacing.lg },
   empty: { flex: 1, backgroundColor: colors.bg, padding: spacing.xl, justifyContent: 'center' },
   emptyText: { color: colors.textDim, fontSize: 16, lineHeight: 23, marginBottom: spacing.xl },
   primaryBtn: {

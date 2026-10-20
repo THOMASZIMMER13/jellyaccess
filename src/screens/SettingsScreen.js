@@ -45,9 +45,20 @@ function Row({ label, hint, children }) {
   );
 }
 
+// Interrupteur : UN SEUL arrêt TalkBack (« libellé, interrupteur, activé, aide »).
+// Les textes visibles sont masqués au lecteur d'écran ; l'aide est reliée au
+// Switch par accessibilityHint.
 function Toggle({ label, hint, value, onValueChange, a11y }) {
   return (
-    <Row label={label} hint={hint}>
+    <View style={styles.row}>
+      <View
+        style={styles.rowText}
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Text style={styles.rowLabel}>{label}</Text>
+        {hint ? <Text style={styles.rowHint}>{hint}</Text> : null}
+      </View>
       <Switch
         value={value}
         onValueChange={(v) => {
@@ -55,9 +66,10 @@ function Toggle({ label, hint, value, onValueChange, a11y }) {
           onValueChange(v);
         }}
         accessibilityLabel={a11y || label}
+        accessibilityHint={hint}
         trackColor={{ true: colors.accent, false: colors.border }}
       />
-    </Row>
+    </View>
   );
 }
 
@@ -122,34 +134,47 @@ export default function SettingsScreen() {
       <Section title="Comptes" k="comptes" open={open} onToggle={toggle}>
         {accounts.map((a) => {
           const activeAcc = a.userId === auth?.userId;
+          // Deux boutons FRÈRES dans la ligne (et non « Retirer » imbriqué dans
+          // le bouton du compte, que TalkBack ne pouvait pas atteindre).
           return (
-            <Pressable
-              key={a.userId}
-              style={[styles.accountRow, activeAcc && styles.accountRowActive]}
-              onPress={() => !activeAcc && switchAccount(a.userId)}
-              accessible={true}
-              accessibilityRole="button"
-              accessibilityLabel={
-                activeAcc
-                  ? `${a.userName}, compte actif, sur ${a.server}`
-                  : `Basculer vers ${a.userName} sur ${a.server}${
-                      a.expired ? ', session expirée, mot de passe à ressaisir' : ''
-                    }`
-              }
-              accessibilityState={{ selected: activeAcc }}
-            >
-              <View style={styles.rowText}>
+            <View key={a.userId} style={[styles.accountRow, activeAcc && styles.accountRowActive]}>
+              <Pressable
+                style={styles.accountMain}
+                onPress={() => {
+                  if (activeAcc) return;
+                  switchAccount(a.userId);
+                  // Compte expiré : l'écran de connexion annonce déjà la session expirée.
+                  if (!a.expired) AccessibilityInfo.announceForAccessibility(`Compte ${a.userName} actif`);
+                }}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  activeAcc
+                    ? `${a.userName}, compte actif, sur ${a.server}`
+                    : `Basculer vers ${a.userName} sur ${a.server}${
+                        a.expired ? ', session expirée, mot de passe à ressaisir' : ''
+                      }`
+                }
+                accessibilityState={{ selected: activeAcc }}
+              >
                 <Text style={styles.rowLabel} accessible={false}>
                   {a.userName} {activeAcc ? '· actif' : a.expired ? '· session expirée' : ''}
                 </Text>
                 <Text style={styles.rowHint} accessible={false}>{a.server}</Text>
-              </View>
+              </Pressable>
               {accounts.length > 1 ? (
                 <Pressable
                   onPress={() =>
                     Alert.alert('Retirer ce compte', `Retirer « ${a.userName} » ?`, [
                       { text: 'Annuler', style: 'cancel' },
-                      { text: 'Retirer', style: 'destructive', onPress: () => removeAccount(a.userId) },
+                      {
+                        text: 'Retirer',
+                        style: 'destructive',
+                        onPress: () => {
+                          removeAccount(a.userId);
+                          AccessibilityInfo.announceForAccessibility(`Compte ${a.userName} retiré`);
+                        },
+                      },
                     ])
                   }
                   accessible={true}
@@ -160,7 +185,7 @@ export default function SettingsScreen() {
                   <Text style={styles.removeAccText} accessible={false}>Retirer</Text>
                 </Pressable>
               ) : null}
-            </Pressable>
+            </View>
           );
         })}
         <Pressable
@@ -190,7 +215,9 @@ export default function SettingsScreen() {
           style={({ pressed }) => [styles.logout, pressed && ui.pressed]}
           onPress={() => {
             tapFeedback();
+            const name = auth?.userName;
             logout();
+            AccessibilityInfo.announceForAccessibility(name ? `Déconnecté de ${name}` : 'Déconnecté');
           }}
           android_ripple={ui.ripple}
           hitSlop={ui.hitSlop}
@@ -391,6 +418,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   accountRowActive: { borderColor: colors.accent },
+  accountMain: { flex: 1, marginRight: spacing.md, minHeight: 48, justifyContent: 'center' },
   removeAcc: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center' },
   removeAccText: { color: colors.danger, fontSize: 14, fontWeight: '600' },
   addAcc: { padding: spacing.md, minHeight: 48, justifyContent: 'center' },

@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -174,6 +174,21 @@ export default function LibraryItemsScreen({ route, navigation }) {
     ? items.filter((i) => i.Name?.toLowerCase().includes(filter.toLowerCase()))
     : items;
 
+  // Nombre de résultats annoncé 600 ms après la DERNIÈRE frappe dans le filtre
+  // (et non à chaque lettre), seulement si le filtre a réellement changé.
+  const filteredCount = filtered.length;
+  const lastFilterRef = useRef(filter);
+  useEffect(() => {
+    if (lastFilterRef.current === filter) return undefined;
+    const t = setTimeout(() => {
+      lastFilterRef.current = filter;
+      AccessibilityInfo.announceForAccessibility(
+        `${filteredCount} élément${filteredCount > 1 ? 's' : ''}`
+      );
+    }, 600);
+    return () => clearTimeout(t);
+  }, [filter, filteredCount]);
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -240,7 +255,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
               </Pressable>
             ))}
           </View>
-          <Text ref={titleRef} style={styles.count} accessibilityLiveRegion="polite">
+          <Text ref={titleRef} style={styles.count}>
             {filtered.length} élément{filtered.length > 1 ? 's' : ''}
             {total > items.length ? ` sur ${total}` : ''}
           </Text>

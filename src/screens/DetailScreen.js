@@ -19,7 +19,7 @@ import { useItemActions } from '../hooks/useItemActions';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import { colors, spacing, formatDuration, ui } from '../theme';
 
-function DownloadButton({ label, onPress, small }) {
+function DownloadButton({ label, a11y, onPress, small }) {
   return (
     <Pressable
       style={({ pressed }) => [styles.dlBtn, small && styles.dlBtnSmall, pressed && ui.pressed]}
@@ -31,7 +31,7 @@ function DownloadButton({ label, onPress, small }) {
       hitSlop={ui.hitSlop}
       accessible={true}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={a11y || label}
     >
       <Text style={[styles.dlBtnText, small && styles.dlBtnTextSmall]} accessible={false}>{label}</Text>
     </Pressable>
@@ -43,11 +43,17 @@ function DownloadButton({ label, onPress, small }) {
 function MovieDownloadButton({ itemId, downloaded, onDownload }) {
   const p = useItemProgress(itemId);
   let label = 'Télécharger ce film';
+  let a11y;
   if (downloaded) label = 'Déjà téléchargé';
-  else if (p !== undefined) label = p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours…';
+  else if (p !== undefined) {
+    label = p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours…';
+    // Lu par paliers de 10 % : le bouton focalisé n'est pas relu à chaque point.
+    a11y = p >= 0 ? `Téléchargement ${Math.floor(p * 10) * 10} pour cent` : 'Téléchargement en cours';
+  }
   return (
     <DownloadButton
       label={label}
+      a11y={a11y}
       onPress={() => {
         if (!downloaded && p === undefined) onDownload();
       }}
@@ -194,7 +200,7 @@ export default function DetailScreen({ route, navigation }) {
   useFocusEffect(useCallback(() => load({ silent: loadedRef.current }), [load]));
 
   // Marquer vu / non vu et favori — l'état est mis à jour localement tout de suite
-  // pour que VoiceOver annonce le résultat sans attendre le serveur.
+  // pour que TalkBack annonce le résultat sans attendre le serveur.
   async function toggleWatched() {
     const next = !item.UserData?.Played;
     setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: next } }));
@@ -367,6 +373,9 @@ export default function DetailScreen({ route, navigation }) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} size="large" />
+        <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+          Chargement de la fiche…
+        </Text>
       </View>
     );
   }
@@ -446,7 +455,12 @@ export default function DetailScreen({ route, navigation }) {
               <View style={styles.seasonBody}>
                 <DownloadButton label="Télécharger la saison" onPress={() => downloadSeason(s)} small />
                 {loadingEps ? (
-                  <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.md }} />
+                  <View style={styles.epsLoading}>
+                    <ActivityIndicator color={colors.accent} />
+                    <Text style={styles.loadingText} accessibilityLiveRegion="polite">
+                      Chargement des épisodes…
+                    </Text>
+                  </View>
                 ) : (
                   eps.map(renderEpisode)
                 )}
@@ -463,6 +477,8 @@ const styles = StyleSheet.create({
   screen: { backgroundColor: colors.bg },
   content: { padding: spacing.lg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
+  loadingText: { color: colors.textDim, marginTop: spacing.sm, fontSize: 15 },
+  epsLoading: { alignItems: 'center', marginVertical: spacing.md },
   title: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: spacing.xs },
   meta: { color: colors.textDim, fontSize: 15, marginBottom: spacing.md },
   overview: { color: colors.textDim, fontSize: 15, lineHeight: 22, marginBottom: spacing.lg },
