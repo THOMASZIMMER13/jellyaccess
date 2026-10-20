@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,12 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import { useScreenFocus } from '../hooks/useA11yFocus';
+import { useItemActions } from '../hooks/useItemActions';
 import { colors, spacing } from '../theme';
 
 export default function SearchScreen({ navigation }) {
@@ -37,45 +39,83 @@ export default function SearchScreen({ navigation }) {
     []
   );
 
+  // Dernier terme effectivement cherché avec succès (rafraîchissement au retour).
+  const searchedRef = useRef('');
+
+  // Lance une recherche. Toute nouvelle recherche rend caduque la précédente
+  // (réponse ignorée et requête annulée) : une réponse lente ne peut plus
+  // écraser la bonne.
+  // `silent` (retour sur l'écran, après une action) : pas de spinner ni
+  // d'annonce, la liste reste montée (focus et défilement gardés), et un échec
+  // garde les résultats déjà affichés.
+  async function runSearch(text, { silent = false } = {}) {
+    const req = ++requestIdRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    if (!silent) {
+      setLoading(true);
+      AccessibilityInfo.announceForAccessibility('Recherche en cours');
+    }
+    try {
+      const r = await api.search(auth.server, auth.token, auth.userId, text, {
+        signal: controller.signal,
+      });
+      if (req !== requestIdRef.current) return; // réponse dépassée
+      setResults(r);
+      setError(null);
+      searchedRef.current = text;
+      if (!silent) {
+        AccessibilityInfo.announceForAccessibility(
+          r.length === 0 ? 'Aucun résultat' : `${r.length} résultat${r.length > 1 ? 's' : ''}`
+        );
+      }
+    } catch (e) {
+      if (e?.aborted || req !== requestIdRef.current) return; // annulée : rien à dire
+      if (silent) return; // on garde ce qui est affiché
+      setResults([]);
+      const msg = e.message || 'Recherche impossible.';
+      setError(msg);
+      AccessibilityInfo.announceForAccessibility(`Échec de la recherche : ${msg}`);
+    } finally {
+      if (req === requestIdRef.current) setLoading(false);
+    }
+  }
+
   function onChange(text) {
     setTerm(text);
     clearTimeout(debounce.current);
     setError(null);
-    // Toute frappe rend caduque la recherche précédente (réponse ignorée et
-    // requête annulée) : une réponse lente ne peut plus écraser la bonne.
-    const req = ++requestIdRef.current;
+    // Frappe : la recherche précédente est caduque dès maintenant.
+    ++requestIdRef.current;
     abortRef.current?.abort();
     abortRef.current = null;
     if (text.trim().length < 2) {
       setResults([]);
       setLoading(false);
+      searchedRef.current = '';
       return;
     }
-    debounce.current = setTimeout(async () => {
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setLoading(true);
-      AccessibilityInfo.announceForAccessibility('Recherche en cours');
-      try {
-        const r = await api.search(auth.server, auth.token, auth.userId, text.trim(), {
-          signal: controller.signal,
-        });
-        if (req !== requestIdRef.current) return; // réponse dépassée
-        setResults(r);
-        AccessibilityInfo.announceForAccessibility(
-          r.length === 0 ? 'Aucun résultat' : `${r.length} résultat${r.length > 1 ? 's' : ''}`
-        );
-      } catch (e) {
-        if (e?.aborted || req !== requestIdRef.current) return; // annulée : rien à dire
-        setResults([]);
-        const msg = e.message || 'Recherche impossible.';
-        setError(msg);
-        AccessibilityInfo.announceForAccessibility(`Échec de la recherche : ${msg}`);
-      } finally {
-        if (req === requestIdRef.current) setLoading(false);
-      }
-    }, 400);
+    debounce.current = setTimeout(() => runSearch(text.trim()), 400);
   }
+
+  // Résultats à jour (vu, favori, progression) sans démonter la liste.
+  const refreshSilently = () => {
+    if (searchedRef.current) runSearch(searchedRef.current, { silent: true });
+  };
+  const refreshRef = useRef(refreshSilently);
+  refreshRef.current = refreshSilently;
+
+  // Retour sur l'écran (depuis une fiche, le lecteur, un autre onglet).
+  useFocusEffect(
+    useCallback(() => {
+      refreshRef.current();
+    }, [])
+  );
+
+  // Mêmes actions qu'à l'accueil (appui long) ; après une action côté serveur,
+  // les résultats sont rafraîchis en silence.
+  const { actionsFor, hintFor } = useItemActions(refreshSilently);
 
   function openItem(item) {
     markOpened(item.Id);
@@ -104,7 +144,7 @@ export default function SearchScreen({ navigation }) {
       {loading ? (
         <View style={styles.loading}>
           <ActivityIndicator color={colors.accent} />
-          {/* « Recherche en cours » est annoncé par onChange : pas de liveRegion. */}
+          {/* « Recherche en cours » est annoncé par runSearch : pas de liveRegion. */}
           <Text style={styles.loadingText}>Recherche en cours…</Text>
         </View>
       ) : null}
@@ -113,7 +153,16 @@ export default function SearchScreen({ navigation }) {
         data={results}
         keyExtractor={(item) => item.Id}
         renderItem={({ item }) => (
-          <MediaCard ref={refFor(item.Id)} item={item} onPress={() => openItem(item)} />
+          // Comme à l'accueil : état de téléchargement en direct, actions par
+          // appui long, aide adaptée.
+          <MediaCard
+            ref={refFor(item.Id)}
+            item={item}
+            onPress={() => openItem(item)}
+            hint={hintFor(item)}
+            trackDownload
+            actions={actionsFor(item)}
+          />
         )}
         // En-tête des résultats : visible, et repère pour la navigation par
         // en-têtes de TalkBack (le nombre n'était qu'annoncé).
@@ -126,7 +175,7 @@ export default function SearchScreen({ navigation }) {
         }
         ListEmptyComponent={
           error ? (
-            // Annoncée dans onChange : pas de liveRegion (doublon).
+            // Annoncée dans runSearch : pas de liveRegion (doublon).
             <Text style={styles.error}>{error}</Text>
           ) : !loading && term.trim().length >= 2 ? (
             <Text style={styles.empty}>Aucun résultat.</Text>

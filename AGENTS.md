@@ -12,9 +12,12 @@ Points spécifiques SDK 54 :
 
 # Version de l'app
 
-- La version vient d'**`app.json`** (`expo.version`, et `android.versionCode` pour Android).
+- La version vient d'**`app.json`** (`expo.version`).
   `src/api/jellyfin.js` la lit directement (version déclarée au serveur Jellyfin) : ne pas
   la recopier ailleurs. `package.json` garde la même valeur, à changer en même temps.
+- Le numéro de build Android (`android.versionCode`) est fixé par **`app.config.js`** :
+  numéro d'exécution GitHub Actions (`GITHUB_RUN_NUMBER`) en CI, valeur d'`app.json`
+  (1) en local. Ne pas le figer à la main dans `app.json`.
 
 # Patchs `patch-package` (dossier `patches/`)
 

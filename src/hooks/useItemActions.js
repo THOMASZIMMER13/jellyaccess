@@ -3,6 +3,12 @@ import { useNavigation } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
+import {
+  effectiveStatus,
+  peekLocalProgress,
+  forgetLocalProgress,
+  saveLocalProgress,
+} from '../utils/localProgress';
 
 /**
  * Actions communes proposées pour un élément média (menu d'actions ouvert par
@@ -49,17 +55,42 @@ export function useItemActions(onChanged) {
     }
   }
 
+  // « Vu » effectif : serveur + position gardée sur le téléphone (même règle
+  // que les cartes, pour que l'action proposée corresponde à ce qui est lu).
+  const playedNow = (item) =>
+    effectiveStatus(item?.UserData, item?.RunTimeTicks, peekLocalProgress(item?.Id)).played;
+
   async function togglePlayed(item) {
-    const next = !item.UserData?.Played;
+    const next = !playedNow(item);
     AccessibilityInfo.announceForAccessibility(
       next ? `${item.Name} marqué comme vu` : `${item.Name} marqué comme non vu`
     );
     try {
       await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, next);
+      // Choix explicite accepté : une ancienne position locale ne le contredit plus.
+      await forgetLocalProgress(item.Id);
       onChanged?.();
-    } catch {
-      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+    } catch (e) {
+      if (!e?.offline) {
+        AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+        return;
+      }
+      // Hors ligne : gardé sur le téléphone, envoyé au serveur au retour du
+      // réseau (flushPendingProgress). Le statut affiché change tout de suite.
+      await saveLocalProgress(item.Id, 0, { played: next, unplayed: !next, pending: true, auth });
+      AccessibilityInfo.announceForAccessibility(
+        'Hors ligne : enregistré sur le téléphone, envoyé au serveur au retour du réseau'
+      );
+      onChanged?.();
     }
+  }
+
+  /** Action « Marquer comme vu / non vu » seule (onglet Téléchargements). */
+  function playedActionFor(item) {
+    return {
+      name: playedNow(item) ? 'Marquer comme non vu' : 'Marquer comme vu',
+      onPress: () => togglePlayed(item),
+    };
   }
 
   function confirmDeleteDownload(item) {
@@ -82,6 +113,7 @@ export function useItemActions(onChanged) {
   async function startDownload(item) {
     try {
       const r = await downloadItem(item);
+      if (r === 'nospace') return; // manque de place : déjà annoncé (tailles comprises)
       AccessibilityInfo.announceForAccessibility(
         r === 'skipped'
           ? `${item.Name} est déjà téléchargé ou en cours`
@@ -130,10 +162,7 @@ export function useItemActions(onChanged) {
       onPress: () => toggleFavorite(item),
     });
 
-    acts.push({
-      name: item.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
-      onPress: () => togglePlayed(item),
-    });
+    acts.push(playedActionFor(item));
 
     // Remonter à la fiche : la série pour un épisode, le film lui-même sinon.
     if (item.Type === 'Episode' && item.SeriesId) {
@@ -154,5 +183,5 @@ export function useItemActions(onChanged) {
 
   // `startDownload` est aussi exposé pour les boutons hors menu (fiche détail) :
   // même annonce de lancement, même annonce d'échec.
-  return { actionsFor, hintFor, startDownload, downloadActionFor };
+  return { actionsFor, hintFor, startDownload, downloadActionFor, playedActionFor };
 }

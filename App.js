@@ -3,14 +3,14 @@
  *
  * Rôle de ce fichier :
  *  - Fournit les contextes globaux (authentification, réglages, téléchargements).
- *  - Définit la navigation : 5 onglets en bas, chacun étant une pile qui mène
- *    vers les écrans Détail et Lecteur.
+ *  - Définit la navigation : 6 onglets en bas (Réglages compris), les autres
+ *    étant des piles qui mènent vers les écrans Détail et Lecteur.
  *  - Bascule entre l'écran de connexion et l'application selon l'état de session.
  *
- * L'accessibilité VoiceOver est le critère n°1 du projet : chaque onglet a un
+ * L'accessibilité TalkBack est le critère n°1 du projet : chaque onglet a un
  * libellé explicite, et tous les écrans sont pensés pour un lecteur d'écran.
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo, AppState } from 'react-native';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -73,7 +73,9 @@ function FileOpenHandler() {
         );
       }
     }
-    Linking.getInitialURL().then(handle);
+    Linking.getInitialURL()
+      .then(handle)
+      .catch((e) => console.warn('[App] adresse de lancement illisible', e?.message));
     const sub = Linking.addEventListener('url', (e) => handle(e.url));
     return () => sub.remove();
     // importFromUri est stable (useCallback sans dépendance variable) : l'effet
@@ -170,31 +172,33 @@ function Tabs() {
         tabBarInactiveTintColor: colors.textDim,
       }}
     >
-      <Tab.Screen name="Accueil" component={HomeStack} options={{ tabBarAccessibilityLabel: 'Accueil, onglet' }} />
+      {/* Libellés sans « , onglet » : sur Android, le rôle natif `tab` des
+          onglets le fait déjà dire à TalkBack. */}
+      <Tab.Screen name="Accueil" component={HomeStack} options={{ tabBarAccessibilityLabel: 'Accueil' }} />
       <Tab.Screen
         name="Bibliothèque"
         component={LibraryStack}
-        options={{ tabBarAccessibilityLabel: 'Bibliothèque, onglet' }}
+        options={{ tabBarAccessibilityLabel: 'Bibliothèque' }}
       />
       <Tab.Screen
         name="Recherche"
         component={SearchStack}
-        options={{ tabBarAccessibilityLabel: 'Recherche, onglet' }}
+        options={{ tabBarAccessibilityLabel: 'Recherche' }}
       />
       <Tab.Screen
         name="Téléchargements"
         component={DownloadsStack}
-        options={{ tabBarAccessibilityLabel: 'Téléchargements, onglet' }}
+        options={{ tabBarAccessibilityLabel: 'Téléchargements' }}
       />
       <Tab.Screen
         name="TV en direct"
         component={LiveTVStack}
-        options={{ tabBarAccessibilityLabel: 'TV en direct, onglet' }}
+        options={{ tabBarAccessibilityLabel: 'TV en direct' }}
       />
       <Tab.Screen
         name="Réglages"
         component={SettingsScreen}
-        options={{ tabBarAccessibilityLabel: 'Réglages, onglet' }}
+        options={{ tabBarAccessibilityLabel: 'Réglages' }}
       />
     </Tab.Navigator>
   );
@@ -210,6 +214,26 @@ function Root() {
     api.setUnauthorizedHandler((token) => handleExpiredSession(token));
     return () => api.setUnauthorizedHandler(null);
   }, [handleExpiredSession]);
+
+  // Changement de compte pendant que les onglets sont affichés : chaque pile
+  // repart de son écran racine (aucune fiche, liste ou recherche de l'ancien
+  // compte ne reste ouverte, ni n'agit avec le nouveau jeton). Les écrans sont
+  // remontés avec les données du nouveau compte ; on reste sur l'onglet en
+  // cours (Réglages, en général, où le changement vient d'être annoncé).
+  const accountKey = auth ? `${auth.server}|${auth.userId}` : null;
+  const prevAccountRef = useRef(accountKey);
+  useEffect(() => {
+    const prev = prevAccountRef.current;
+    prevAccountRef.current = accountKey;
+    if (!prev || !accountKey || prev === accountKey || showLogin) return;
+    if (!navigationRef.isReady()) return;
+    const state = navigationRef.getRootState();
+    if (!state?.routeNames?.length) return;
+    navigationRef.reset({
+      index: state.index ?? 0,
+      routes: state.routeNames.map((name) => ({ name })),
+    });
+  }, [accountKey, showLogin]);
 
   // Positions de lecture prises hors ligne : renvoyées au serveur au démarrage
   // et à chaque retour de l'app au premier plan (si le serveur répond).

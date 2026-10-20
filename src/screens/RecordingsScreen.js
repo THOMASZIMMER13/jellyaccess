@@ -29,6 +29,25 @@ const STATUS_LABEL = {
   interrupted: 'Interrompu',
 };
 
+const POLL_MS = 30000;
+
+// Annonce les changements d'état entre deux lectures de la liste (une phrase
+// par enregistrement concerné, regroupées en une seule annonce).
+function announceChanges(before, after) {
+  const prev = new Map(before.map((j) => [j.id, j.status]));
+  const msgs = [];
+  for (const j of after) {
+    const was = prev.get(j.id);
+    if (!was || was === j.status) continue;
+    const name = j.name || 'Enregistrement';
+    if (j.status === 'done') msgs.push(`${name} : enregistrement terminé`);
+    else if (j.status === 'failed') msgs.push(`${name} : échec de l'enregistrement`);
+    else if (j.status === 'interrupted') msgs.push(`${name} : enregistrement interrompu`);
+    else if (j.status === 'recording' && was === 'pending') msgs.push(`${name} : enregistrement démarré`);
+  }
+  if (msgs.length) AccessibilityInfo.announceForAccessibility(msgs.join('. '));
+}
+
 function when(epoch) {
   const d = new Date(epoch * 1000);
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')} à ${String(
@@ -50,20 +69,41 @@ export default function RecordingsScreen({ navigation }) {
   const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
   const loadedRef = useRef(false);
 
-  // `silent` : retour sur l'écran — la liste reste montée et un échec garde
-  // les enregistrements déjà affichés.
+  // Dernière liste connue : sert à annoncer ce qui a changé depuis (fin, échec,
+  // démarrage d'un enregistrement programmé) lors d'un rafraîchissement.
+  const jobsRef = useRef(null);
+
+  // `silent` : retour sur l'écran ou rafraîchissement périodique — la liste
+  // reste montée, un échec garde les enregistrements déjà affichés, et les
+  // changements d'état sont annoncés. Après une action de l'utilisateur
+  // (arrêt, suppression…), l'action est déjà annoncée : rien de plus.
   const load = useCallback(
     async ({ silent = false } = {}) => {
       try {
         const r = await recorder.listRecordings(settings);
         const list = (r?.jobs || []).sort((a, b) => (b.start || 0) - (a.start || 0));
+        const before = jobsRef.current;
+        jobsRef.current = list;
         setJobs(list);
         setError(null);
+        if (before && silent) announceChanges(before, list);
       } catch (e) {
         if (!silent) setError(e.message || 'Service injoignable.');
       }
     },
     [settings]
+  );
+
+  // Rafraîchissement silencieux toutes les 30 s, seulement quand l'écran est
+  // affiché ET qu'un enregistrement est en cours ou programmé : la fin d'un
+  // enregistrement se voit (et s'entend) sans quitter l'écran.
+  const hasLiveJobs = jobs.some((j) => j.status === 'recording' || j.status === 'pending');
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasLiveJobs) return undefined;
+      const t = setInterval(() => load({ silent: true }), POLL_MS);
+      return () => clearInterval(t);
+    }, [hasLiveJobs, load])
   );
 
   // Spinner au premier affichage seulement, ensuite rafraîchissement silencieux.

@@ -1,6 +1,8 @@
-import React from 'react';
-import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-native';
+import React, { useCallback } from 'react';
+import { View, Text, SectionList, Pressable, StyleSheet, Alert, AccessibilityInfo } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useDownloads, useAllDownloadProgress } from '../context/DownloadContext';
+import { useItemActions } from '../hooks/useItemActions';
 import MediaCard from '../components/MediaCard';
 import FolderCard from '../components/FolderCard';
 import ProgressBar from '../components/ProgressBar';
@@ -29,13 +31,24 @@ export default function DownloadsScreen({ navigation }) {
     resumeDownload,
     cancelDownload,
     removeDownload,
+    refreshDownloadedUserData,
     totalBytes,
     otherAccountsBytes,
   } = useDownloads();
   // Seul écran qui suit TOUTES les progressions (bridées à 1 fois par seconde).
   const progress = useAllDownloadProgress();
   // Focus TalkBack : ligne « Stockage utilisé » à l'ouverture, carte ouverte au retour.
-  const { titleRef, refFor, markOpened } = useScreenFocus();
+  const { titleRef, refFor, markOpened, focusCard } = useScreenFocus();
+  // « Marquer comme vu / non vu » sur les films (hors ligne : gardé sur le téléphone).
+  const { playedActionFor } = useItemActions(refreshDownloadedUserData);
+
+  // Statut « vu / commencé » relu sur le serveur à chaque arrivée (sans bruit
+  // hors ligne).
+  useFocusEffect(
+    useCallback(() => {
+      refreshDownloadedUserData();
+    }, [refreshDownloadedUserData])
+  );
   const done = Object.values(downloads).filter((d) => d.status === 'done');
   const pausedList = Object.values(paused || {});
 
@@ -60,15 +73,37 @@ export default function DownloadsScreen({ navigation }) {
     sections.push({ title: 'Films', kind: 'movies', data: movies });
   }
 
+  // Ordre des cartes à l'écran (dossiers de séries, puis films) : après une
+  // suppression, le focus TalkBack va sur la carte suivante, sinon la
+  // précédente, sinon le titre — au lieu de retomber au hasard.
+  const cardKeys = [
+    ...seriesList.map((s) => `serie:${s.name}`),
+    ...movies.map((m) => m.item.Id),
+  ];
+  function neighbourOf(key) {
+    const i = cardKeys.indexOf(key);
+    return i < 0 ? null : cardKeys[i + 1] || cardKeys[i - 1] || null;
+  }
+
   function confirmRemove(entry) {
+    const next = neighbourOf(entry.item.Id);
     Alert.alert('Supprimer le téléchargement', `Supprimer « ${entry.item.Name} » du stockage local ?`, [
       { text: 'Annuler', style: 'cancel' },
-      { text: 'Supprimer', style: 'destructive', onPress: () => removeDownload(entry.item.Id) },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          await removeDownload(entry.item.Id);
+          AccessibilityInfo.announceForAccessibility(`${entry.item.Name} supprimé du stockage`);
+          focusCard(next);
+        },
+      },
     ]);
   }
 
   // Supprime d'un coup tous les épisodes téléchargés d'une série.
   function confirmRemoveSeries(seriesName) {
+    const next = neighbourOf(`serie:${seriesName}`);
     const eps = done.filter(
       (d) => d.item.Type === 'Episode' && (d.item.SeriesName || 'Série') === seriesName
     );
@@ -82,7 +117,11 @@ export default function DownloadsScreen({ navigation }) {
         {
           text: 'Supprimer',
           style: 'destructive',
-          onPress: () => eps.forEach((d) => removeDownload(d.item.Id)),
+          onPress: async () => {
+            await Promise.all(eps.map((d) => removeDownload(d.item.Id)));
+            AccessibilityInfo.announceForAccessibility(`${seriesName} supprimée du stockage`);
+            focusCard(next);
+          },
         },
       ]
     );
@@ -129,8 +168,11 @@ export default function DownloadsScreen({ navigation }) {
                     ) : null}
                     <Text
                       style={styles.activePct}
+                      // Version LUE par paliers de 10 % (comme les cartes) :
+                      // TalkBack ne relit pas la ligne focalisée à chaque point.
+                      // Le texte affiché reste au pourcentage exact.
                       accessibilityLabel={`${name || 'Téléchargement'} : ${
-                        p >= 0 ? `${Math.round(p * 100)} pour cent` : 'en cours'
+                        p >= 0 ? `${Math.floor(p * 10) * 10} pour cent` : 'en cours'
                       }`}
                     >
                       {pctText}
@@ -244,7 +286,10 @@ export default function DownloadsScreen({ navigation }) {
               markOpened(item.item.Id);
               navigation.navigate('Player', { itemId: item.item.Id });
             }}
-            actions={[{ name: 'Supprimer le téléchargement', onPress: () => confirmRemove(item) }]}
+            actions={[
+              playedActionFor(item.item),
+              { name: 'Supprimer le téléchargement', onPress: () => confirmRemove(item) },
+            ]}
           />
         )
       }

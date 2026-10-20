@@ -16,6 +16,8 @@ import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
 import { useScreenFocus } from '../hooks/useA11yFocus';
 import { useItemActions } from '../hooks/useItemActions';
+import { useLocalProgressVersion } from '../hooks/useLocalProgress';
+import { effectiveStatus, peekLocalProgress, forgetLocalProgress } from '../utils/localProgress';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import { colors, spacing, formatDuration, ui } from '../theme';
 
@@ -112,6 +114,11 @@ export default function DetailScreen({ route, navigation }) {
   // « Téléchargement de … lancé » et annonce vocale en cas d'échec ; action à
   // 3 états des épisodes (télécharger / annuler / supprimer).
   const { startDownload, downloadActionFor } = useItemActions();
+  // Positions gardées sur le téléphone : la fiche se re-rend quand l'une change,
+  // pour que « vu » (boutons, actions des épisodes) dise la même chose que les cartes.
+  useLocalProgressVersion();
+  const playedNow = (it) =>
+    effectiveStatus(it?.UserData, it?.RunTimeTicks, peekLocalProgress(it?.Id)).played;
   const { itemId, title } = route.params;
   const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
   const loadedRef = useRef(false); // la fiche a déjà été affichée une fois
@@ -203,11 +210,14 @@ export default function DetailScreen({ route, navigation }) {
   // Marquer vu / non vu et favori — l'état est mis à jour localement tout de suite
   // pour que TalkBack annonce le résultat sans attendre le serveur.
   async function toggleWatched() {
-    const next = !item.UserData?.Played;
+    const next = !playedNow(item);
     setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: next } }));
     AccessibilityInfo.announceForAccessibility(next ? 'Marqué comme vu' : 'Marqué comme non vu');
     try {
       await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, next);
+      // Choix explicite accepté par le serveur : une ancienne position locale
+      // ne doit plus le contredire.
+      forgetLocalProgress(item.Id);
     } catch {
       setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: !next } }));
       AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
@@ -230,7 +240,7 @@ export default function DetailScreen({ route, navigation }) {
   // l'écran, annulée si le serveur refuse).
   async function toggleEpisode(ep, field) {
     const isPlayed = field === 'Played';
-    const next = !(isPlayed ? ep.UserData?.Played : ep.UserData?.IsFavorite);
+    const next = !(isPlayed ? playedNow(ep) : ep.UserData?.IsFavorite);
     const patch = (v) =>
       setEpisodesBySeason((prev) => {
         const copy = {};
@@ -256,6 +266,7 @@ export default function DetailScreen({ route, navigation }) {
     try {
       if (isPlayed) {
         await api.setPlayed(auth.server, auth.token, auth.userId, ep.Id, next);
+        forgetLocalProgress(ep.Id); // le choix explicite l'emporte sur la position locale
       } else {
         await api.setFavorite(auth.server, auth.token, auth.userId, ep.Id, next);
       }
@@ -296,7 +307,7 @@ export default function DetailScreen({ route, navigation }) {
   // combien d'épisodes ont RÉELLEMENT été ajoutés à la file (les épisodes déjà
   // téléchargés ou en cours ne sont pas comptés). La progression de chacun est
   // visible dans l'onglet Téléchargements.
-  function announceQueued(label, { started, skipped, failed }) {
+  function announceQueued(label, { started, skipped, failed, nospace }) {
     const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
     let msg;
     if (started === 0 && failed === 0) {
@@ -305,7 +316,12 @@ export default function DetailScreen({ route, navigation }) {
       msg = `${label} : ${plural(started, 'épisode')} ajouté${started > 1 ? 's' : ''} à la file`;
       if (skipped > 0) msg += `, ${skipped} déjà téléchargé${skipped > 1 ? 's' : ''} ou en cours`;
     }
-    if (failed > 0) msg += `, ${plural(failed, 'échec')}`;
+    if (nospace) {
+      // Arrêt sur manque de place : les épisodes restants ne sont pas lancés.
+      msg += `. Espace de stockage insuffisant : ${plural(failed, 'épisode')} non lancé${failed > 1 ? 's' : ''}`;
+    } else if (failed > 0) {
+      msg += `, ${plural(failed, 'échec')}`;
+    }
     AccessibilityInfo.announceForAccessibility(msg);
   }
 
@@ -327,14 +343,16 @@ export default function DetailScreen({ route, navigation }) {
 
   async function downloadSeries() {
     AccessibilityInfo.announceForAccessibility('Préparation du téléchargement de la série entière…');
-    const sum = { started: 0, skipped: 0, failed: 0 };
+    const sum = { started: 0, skipped: 0, failed: 0, nospace: false };
     for (const s of seasons) {
+      if (sum.nospace) break; // plus de place : saisons suivantes non lancées
       try {
         const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, s.Id);
         const r = await downloadMany(eps);
         sum.started += r.started;
         sum.skipped += r.skipped;
         sum.failed += r.failed;
+        sum.nospace = sum.nospace || !!r.nospace;
       } catch {
         AccessibilityInfo.announceForAccessibility(`${s.Name} n'a pas pu être lue`);
       }
@@ -347,7 +365,7 @@ export default function DetailScreen({ route, navigation }) {
   function renderEpisode(ep) {
     const epActions = [
       {
-        name: ep.UserData?.Played ? 'Marquer comme non vu' : 'Marquer comme vu',
+        name: playedNow(ep) ? 'Marquer comme non vu' : 'Marquer comme vu',
         onPress: () => toggleEpisode(ep, 'Played'),
       },
       {
@@ -418,7 +436,7 @@ export default function DetailScreen({ route, navigation }) {
           onDownload={() => startDownload(item)}
         />
         <StatusButtons
-          played={!!item.UserData?.Played}
+          played={playedNow(item)}
           favorite={!!item.UserData?.IsFavorite}
           onToggleWatched={toggleWatched}
           onToggleFavorite={toggleFavorite}

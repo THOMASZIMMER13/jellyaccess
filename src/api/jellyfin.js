@@ -98,14 +98,20 @@ async function request(
       err.aborted = true;
       throw err;
     }
+    // `offline` : le serveur n'a pas été joint (délai ou réseau). L'appelant
+    // peut alors garder l'action sur le téléphone et la renvoyer plus tard.
     if (e.name === 'AbortError') {
-      throw new Error(
+      const err = new Error(
         `Délai dépassé (${Math.round(timeoutMs / 1000)} s). Le serveur met trop de temps à répondre.`
       );
+      err.offline = true;
+      throw err;
     }
-    throw new Error(
+    const err = new Error(
       'Connexion réseau impossible. Vérifie l’adresse du serveur et ta connexion internet.'
     );
+    err.offline = true;
+    throw err;
   }
   clearTimeout(timer);
   if (!res.ok) {

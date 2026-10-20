@@ -23,7 +23,7 @@ const LEGACY_KEY = 'jellyaccess.auth'; // ancien format mono-compte
 const ACCOUNTS_KEY = 'jellyaccess.accounts';
 const ACTIVE_KEY = 'jellyaccess.activeUser';
 
-// Lit les comptes enregistrés. `storageError` signale un trousseau illisible
+// Lit les comptes enregistrés. `storageError` signale un stockage chiffré (SecureStore) illisible
 // (l'utilisateur doit alors se reconnecter, et on le lui dit).
 async function loadAccounts() {
   let storageError = false;
@@ -38,7 +38,7 @@ async function loadAccounts() {
     console.warn('[auth] lecture des comptes impossible', e?.message);
     storageError = true;
   }
-  // Migration depuis l'ancien format mono-compte (clair ou trousseau).
+  // Migration depuis l'ancien format mono-compte (clair ou stockage chiffré).
   try {
     let legacy = await SecureStore.getItemAsync(LEGACY_KEY);
     if (!legacy) legacy = await AsyncStorage.getItem(LEGACY_KEY);

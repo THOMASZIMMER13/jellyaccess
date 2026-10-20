@@ -5,6 +5,7 @@ import { imageUrl } from '../api/jellyfin';
 import { useAuth } from '../context/AuthContext';
 import { useActionMenu } from '../context/ActionMenuContext';
 import { useDownloads, useItemProgress } from '../context/DownloadContext';
+import { useEffectiveStatus } from '../hooks/useLocalProgress';
 
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, libellé TalkBack riche.
 /**
@@ -67,11 +68,14 @@ function MediaCard({
     item.Type === 'Episode' ? 'Épisode' :
     item.Type === 'Season' ? 'Saison' : '';
 
-  const played = !!item.UserData?.Played;
+  // Statut effectif : serveur + position gardée sur le téléphone (lecture hors
+  // ligne, envoi en attente), suivi en direct dans tous les onglets.
+  const status = useEffectiveStatus(item);
+  const played = status.played;
   const favorite = !!item.UserData?.IsFavorite;
   // Progression en cours : utile à entendre pour savoir où on en est.
-  const pct = item.UserData?.PlayedPercentage;
-  const inProgress = !played && typeof pct === 'number' && pct > 0;
+  const pct = status.percent;
+  const inProgress = !played && pct > 0;
 
   // Pour un épisode : saison + numéro — surtout utile dans « Reprendre la
   // lecture » pour savoir OÙ on en est (ex. « saison 1, épisode 3 »).
@@ -138,8 +142,8 @@ function MediaCard({
             source={{ uri }}
             style={[styles.thumb, styles.thumbOverlay]}
             accessible={false}
-            // Ne pas inverser les affiches quand l'inversion des couleurs iOS
-            // (Smart Invert) est active : seule l'interface s'inverse.
+            // Propriété propre à iOS (inversion intelligente des couleurs),
+            // sans effet sur Android : gardée pour la branche iOS (main).
             accessibilityIgnoresInvertColors={true}
             onError={() => setImgFailed(true)}
           />

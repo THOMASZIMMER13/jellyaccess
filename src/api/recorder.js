@@ -46,12 +46,24 @@ async function callOne(base, token, path, { method = 'GET', body, timeoutMs = 10
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${base}${path}`, {
-      method,
-      headers: { 'Content-Type': 'application/json', 'X-Token': token || '' },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
+    let res;
+    try {
+      res = await fetch(`${base}${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'X-Token': token || '' },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } catch (e) {
+      // Erreurs brutes de fetch (« Aborted », « Network request failed ») :
+      // traduites, elles sont affichées et lues telles quelles.
+      if (e?.name === 'AbortError') {
+        throw new Error(
+          `Délai dépassé (${Math.round(timeoutMs / 1000)} s) : le service d'enregistrement ne répond pas.`
+        );
+      }
+      throw new Error("Service d'enregistrement injoignable : vérifie l'adresse et ta connexion.");
+    }
     if (res.status === 401) throw new Error('Jeton du service invalide.');
     if (!res.ok) throw new Error(`Service enregistrement : erreur ${res.status}.`);
     const text = await res.text();
@@ -78,7 +90,9 @@ async function call(settings, path, opts) {
       return result;
     } catch (e) {
       lastErr = e;
-      if (e.message && e.message.includes('jeton')) throw e; // inutile de réessayer
+      // Jeton refusé : inutile d'essayer l'autre adresse (« Jeton… » : la
+      // comparaison ignore la casse, sinon ce test ne se déclenchait jamais).
+      if (/jeton/i.test(e?.message || '')) throw e;
     }
   }
   throw new Error(lastErr?.message || "Service d'enregistrement injoignable.");

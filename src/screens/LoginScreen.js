@@ -58,7 +58,7 @@ export default function LoginScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expiredKey]);
 
-  // Trousseau illisible : on le dit, sinon l'écran vide est incompréhensible.
+  // Stockage chiffré (SecureStore) illisible : on le dit, sinon l'écran vide est incompréhensible.
   useEffect(() => {
     if (storageError) {
       AccessibilityInfo.announceForAccessibility(

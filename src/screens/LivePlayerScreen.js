@@ -31,7 +31,14 @@ export default function LivePlayerScreen({ route, navigation }) {
   const source = useMemo(
     () =>
       channel
-        ? { uri: channel.url, metadata: { title: channel.name, artist: channel.group || 'TV en direct' } }
+        ? {
+            uri: channel.url,
+            // User-Agent imposé par la playlist (#EXTVLCOPT:http-user-agent) :
+            // certaines chaînes refusent le flux sans lui (déjà transmis au
+            // service d'enregistrement, désormais aussi au lecteur).
+            ...(channel.userAgent ? { headers: { 'User-Agent': channel.userAgent } } : {}),
+            metadata: { title: channel.name, artist: channel.group || 'TV en direct' },
+          }
         : null,
     [channel]
   );

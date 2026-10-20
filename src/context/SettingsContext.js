@@ -17,7 +17,7 @@ import { useAuth } from './AuthContext';
 
 const SettingsContext = createContext(null);
 const KEY = 'jellyaccess.settings';
-// Le jeton de l'enregistreur est un secret : il vit dans le trousseau chiffré
+// Le jeton de l'enregistreur est un secret : il vit dans le stockage chiffré (SecureStore)
 // (SecureStore), jamais dans le blob AsyncStorage en clair ni sur le serveur.
 const RECORDER_TOKEN_KEY = 'jellyaccess.recorderToken';
 
@@ -70,7 +70,7 @@ export function SettingsProvider({ children }) {
   }, []);
 
   // Étape 1 : chargement local, rapide et hors ligne. Le jeton vient du
-  // trousseau chiffré ; s'il n'y est pas encore mais qu'un ancien blob en clair
+  // stockage chiffré (SecureStore) ; s'il n'y est pas encore mais qu'un ancien blob en clair
   // le contient, on le migre puis on réécrit le blob purgé.
   useEffect(() => {
     (async () => {
@@ -139,7 +139,7 @@ export function SettingsProvider({ children }) {
       setSettings((prev) => {
         const next = { ...prev, ...patch };
         persistLocal(next); // blob local sans le jeton
-        // Le jeton, s'il change, va dans le trousseau chiffré uniquement.
+        // Le jeton, s'il change, va dans le stockage chiffré (SecureStore) uniquement.
         if ('recorderToken' in patch) {
           SecureStore.setItemAsync(RECORDER_TOKEN_KEY, patch.recorderToken || '').catch((e) =>
             logWarn('enregistrement du jeton impossible', e)

@@ -66,6 +66,22 @@ export function useScreenFocus() {
     ];
   }, [clearTimers]);
 
+  // Focus sur une carte précise (ex. l'élément suivant après une suppression),
+  // ou sur le titre si elle n'est pas (ou plus) montée. Deux essais : la liste
+  // doit d'abord s'être re-rendue sans l'élément supprimé.
+  const focusCard = useCallback(
+    (id) => {
+      clearTimers();
+      const apply = () => {
+        const card = id != null ? cardsRef.current.get(id) : null;
+        if (card && focusElement(card)) return;
+        focusElement(titleRef.current);
+      };
+      timersRef.current = [setTimeout(apply, 150), setTimeout(apply, 500)];
+    },
+    [clearTimers]
+  );
+
   useFocusEffect(
     useCallback(() => {
       const returningTo = openedRef.current;
@@ -81,7 +97,7 @@ export function useScreenFocus() {
     }, [clearTimers])
   );
 
-  return { titleRef, refFor, markOpened, focusTitle };
+  return { titleRef, refFor, markOpened, focusTitle, focusCard };
 }
 
 /**

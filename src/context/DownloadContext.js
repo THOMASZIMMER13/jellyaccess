@@ -141,17 +141,48 @@ const OWN_FILE_RE = /^([0-9a-f]{32})\.mp4(\.tmp)?$/i;
 const ORPHAN_DELAY_MS = 15000; // délai de grâce après le démarrage
 const RECENT_FILE_MS = 10 * 60 * 1000; // fichier modifié récemment : jamais touché
 
+// Statut de visionnage gardé avec un téléchargement (vu, position, favori) :
+// de quoi dire « vu » ou « commencé » dans l'onglet Téléchargements, même
+// hors ligne.
+function slimUserData(ud) {
+  if (!ud) return undefined;
+  return {
+    Played: !!ud.Played,
+    PlayedPercentage: ud.PlayedPercentage,
+    PlaybackPositionTicks: ud.PlaybackPositionTicks || 0,
+    IsFavorite: !!ud.IsFavorite,
+    LastPlayedDate: ud.LastPlayedDate || null,
+  };
+}
+
+// Taille lisible pour une annonce : « 2,4 Go », « 850 Mo ».
+function gigas(bytes) {
+  const go = bytes / 1024 ** 3;
+  if (go >= 1) return `${go.toFixed(1).replace('.', ',')} Go`;
+  return `${Math.max(1, Math.round(bytes / 1024 ** 2))} Mo`;
+}
+
 function slimItem(item) {
   return {
     Id: item.Id,
     Name: item.Name,
     Type: item.Type,
+    SeriesId: item.SeriesId,
     SeriesName: item.SeriesName,
     SeasonName: item.SeasonName,
+    ParentIndexNumber: item.ParentIndexNumber,
     IndexNumber: item.IndexNumber,
     RunTimeTicks: item.RunTimeTicks,
     ImageTags: item.ImageTags,
+    UserData: slimUserData(item.UserData),
   };
+}
+
+// Le statut de visionnage dépend du COMPTE (un fichier peut être partagé par
+// deux comptes d'un même serveur) : il est rangé par compte dans l'entrée
+// (`userData[clé du compte]`), jamais dans l'élément commun.
+function ownerKey(owner) {
+  return owner ? `${owner.server}|${owner.userId}` : '';
 }
 
 // Textes de la notification Android du téléchargeur (anglais par défaut).
@@ -211,6 +242,9 @@ export function DownloadProvider({ children }) {
   const [activeItems, setActiveItems] = useState({}); // { [itemId]: item }
   const [paused, setPaused] = useState({}); // { [itemId]: item } (en mémoire)
   const activeRef = useRef(new Set()); // garde synchrone contre les doublons
+  // Taille estimée (octets) des téléchargements lancés et pas encore finis :
+  // réservée lors de la vérification d'espace des suivants.
+  const estimatesRef = useRef(new Map());
   const tasksRef = useRef(new Map()); // itemId -> task (pause / reprise / annulation)
   const storeRef = useRef(null);
   if (!storeRef.current) storeRef.current = createProgressStore();
@@ -261,6 +295,7 @@ export function DownloadProvider({ children }) {
   const clearActive = useCallback(
     (itemId) => {
       activeRef.current.delete(itemId);
+      estimatesRef.current.delete(itemId);
       tasksRef.current.delete(itemId);
       unmarkActive(itemId);
     },
@@ -279,14 +314,20 @@ export function DownloadProvider({ children }) {
       } catch (e) {
         logWarn('taille du fichier inconnue', e);
       }
+      const own = taskOwner || ownerRef.current;
+      // Le statut de visionnage connu au lancement est rangé au nom du compte.
+      const { UserData, ...common } = slimItem(item);
       updateDownloads((prev) => ({
         ...prev,
         [itemId]: {
-          item: slimItem(item),
+          item: common,
           localUri,
           sizeBytes: size,
           status: 'done',
-          owners: withOwner(prev[itemId]?.owners, taskOwner || ownerRef.current),
+          owners: withOwner(prev[itemId]?.owners, own),
+          userData: UserData
+            ? { ...(prev[itemId]?.userData || {}), [ownerKey(own)]: UserData }
+            : prev[itemId]?.userData,
         },
       }));
     },
@@ -326,11 +367,20 @@ export function DownloadProvider({ children }) {
             logWarn('fin de tâche non signalée au système', e);
           }
         })
-        .error(() => {
+        .error(({ error, errorCode } = {}) => {
           clearActive(id);
           // Fichier partiel inutile : effacé tout de suite (.mp4 et .mp4.tmp).
           deletePartialFiles(id);
-          AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name || ''}`.trim());
+          logWarn(`téléchargement en échec (${id}, code ${errorCode})`, { message: error });
+          // Disque plein : 1006 = DownloadManager.ERROR_INSUFFICIENT_SPACE ;
+          // téléchargeur interne : message ENOSPC / « No space left on device ».
+          const noSpace =
+            errorCode === 1006 || /INSUFFICIENT_SPACE|ENOSPC|No space left/i.test(String(error || ''));
+          AccessibilityInfo.announceForAccessibility(
+            noSpace
+              ? `Espace de stockage insuffisant : ${item.Name || 'le téléchargement'} n'a pas pu être téléchargé`
+              : `Échec du téléchargement de ${item.Name || ''}`.trim()
+          );
         });
     },
     [finalizeDone, clearActive, store]
@@ -465,11 +515,12 @@ export function DownloadProvider({ children }) {
     };
   }, [wireTask, markActive]);
 
-  // Lance le téléchargement d'un élément. Renvoie 'started' (tâche créée) ou
-  // 'skipped' (déjà téléchargé, ou déjà en cours / en pause) ; lève une erreur
-  // si le lancement échoue.
+  // Lance le téléchargement d'un élément. Renvoie 'started' (tâche créée),
+  // 'skipped' (déjà téléchargé, ou déjà en cours / en pause) ou 'nospace'
+  // (espace de stockage insuffisant, annoncé sauf si `quiet`) ; lève une
+  // erreur si le lancement échoue.
   const downloadItem = useCallback(
-    async (item) => {
+    async (item, { quiet = false } = {}) => {
       if (!auth) throw new Error('Non connecté');
       const me = ownerRef.current;
       const existing = downloads[item.Id];
@@ -490,15 +541,45 @@ export function DownloadProvider({ children }) {
       if (activeRef.current.has(item.Id)) return 'skipped'; // garde anti-double-lancement
       activeRef.current.add(item.Id);
 
-      // Conteneur d'origine (sert au serveur à décider remux / transcodage).
+      // Conteneur d'origine (sert au serveur à décider remux / transcodage) et
+      // taille du fichier (vérification de l'espace libre ci-dessous).
       let container = item.MediaSources?.[0]?.Container || item.Container || null;
-      if (!container) {
+      let size = item.MediaSources?.[0]?.Size || 0;
+      if (!container || !size) {
         try {
           const full = await api.getItem(auth.server, auth.token, auth.userId, item.Id);
-          container = full?.MediaSources?.[0]?.Container || full?.Container || null;
+          container = container || full?.MediaSources?.[0]?.Container || full?.Container || null;
+          size = size || full?.MediaSources?.[0]?.Size || 0;
         } catch (e) {
           // Sans conteneur connu, le serveur convertit en MP4 : sans risque.
           logWarn('conteneur inconnu', e);
+        }
+      }
+
+      // Espace libre : le fichier (taille d'origine + 5 % de marge, une
+      // conversion en MP4 en copie de flux ayant une taille voisine) ET ceux
+      // déjà en file doivent tenir. Taille inconnue : pas de blocage.
+      if (size > 0) {
+        try {
+          const free = await FileSystem.getFreeDiskStorageAsync();
+          let reserved = 0;
+          for (const [id, bytes] of estimatesRef.current) {
+            if (id !== item.Id && activeRef.current.has(id)) reserved += bytes;
+          }
+          const needed = Math.ceil(size * 1.05);
+          if (free > 0 && free - reserved < needed) {
+            activeRef.current.delete(item.Id);
+            if (!quiet) {
+              AccessibilityInfo.announceForAccessibility(
+                `Espace insuffisant pour ${item.Name || 'ce téléchargement'} : ${gigas(needed)} nécessaires, ${gigas(
+                  Math.max(0, free - reserved)
+                )} disponibles`
+              );
+            }
+            return 'nospace';
+          }
+        } catch (e) {
+          logWarn('espace libre inconnu', e);
         }
       }
       // Création et démarrage de la tâche : en cas d'échec immédiat, la garde
@@ -521,6 +602,7 @@ export function DownloadProvider({ children }) {
         });
         wireTask(task, slim);
         task.start();
+        if (size > 0) estimatesRef.current.set(item.Id, Math.ceil(size * 1.05));
         return 'started';
       } catch (e) {
         logWarn(`création du téléchargement impossible (${item.Id})`, e);
@@ -617,9 +699,18 @@ export function DownloadProvider({ children }) {
       let started = 0;
       let skipped = 0;
       let failed = 0;
-      for (const it of items) {
+      let nospace = false;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
         try {
-          const r = await downloadItem(it);
+          const r = await downloadItem(it, { quiet: true });
+          if (r === 'nospace') {
+            // Plus de place : inutile d'essayer les suivants (une seule
+            // annonce, faite par l'appelant à partir de `nospace`).
+            nospace = true;
+            failed += items.length - i;
+            break;
+          }
           if (r === 'started') started++;
           else skipped++;
         } catch (e) {
@@ -627,7 +718,7 @@ export function DownloadProvider({ children }) {
           logWarn(`lancement impossible pour ${it?.Name || it?.Id}`, e);
         }
       }
-      return { total: items.length, started, skipped, failed };
+      return { total: items.length, started, skipped, failed, nospace };
     },
     [downloadItem]
   );
@@ -684,13 +775,58 @@ export function DownloadProvider({ children }) {
   // fichier d'un autre compte n'est donc jamais lu avec le mauvais jeton ni
   // signalé au mauvais serveur. La liste complète reste enregistrée (et sert
   // au nettoyage des orphelins) : changer de compte n'efface rien.
+  // Chaque élément visible porte le statut de visionnage DU COMPTE ACTIF.
   const visible = useMemo(() => {
     const out = {};
+    const key = ownerKey(owner);
     for (const [id, e] of Object.entries(downloads)) {
-      if (belongsTo(e, owner)) out[id] = e;
+      if (!belongsTo(e, owner)) continue;
+      const ud = e.userData?.[key];
+      out[id] = ud ? { ...e, item: { ...e.item, UserData: ud } } : e;
     }
     return out;
   }, [downloads, owner]);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+
+  // Met à jour, depuis le serveur, le statut de visionnage des téléchargements
+  // du compte actif (vu, position, favori — changés ailleurs : autre appareil,
+  // site web). Par lots de 50 identifiants ; hors ligne, rien n'est changé et
+  // rien n'est annoncé.
+  const refreshDownloadedUserData = useCallback(async () => {
+    const a = auth;
+    const own = ownerOf(a);
+    if (!own) return;
+    const key = ownerKey(own);
+    const ids = Object.keys(visibleRef.current).filter(
+      (id) => visibleRef.current[id]?.status === 'done'
+    );
+    const fresh = {};
+    try {
+      for (let i = 0; i < ids.length; i += 50) {
+        const batch = ids.slice(i, i + 50);
+        const items = await api.getItems(a.server, a.token, a.userId, { Ids: batch.join(',') });
+        for (const it of items) {
+          if (it?.Id && it.UserData) fresh[it.Id] = slimUserData(it.UserData);
+        }
+      }
+    } catch (e) {
+      if (!e?.offline) logWarn('statut des téléchargements non mis à jour', e);
+      return;
+    }
+    const changed = Object.keys(fresh).filter(
+      (id) => JSON.stringify(visibleRef.current[id]?.item?.UserData) !== JSON.stringify(fresh[id])
+    );
+    if (!changed.length) return;
+    updateDownloads((prev) => {
+      const next = { ...prev };
+      for (const id of changed) {
+        if (!next[id]) continue;
+        next[id] = { ...next[id], userData: { ...(next[id].userData || {}), [key]: fresh[id] } };
+      }
+      return next;
+    });
+  }, [auth, updateDownloads]);
 
   const isDownloaded = useCallback((itemId) => visible[itemId]?.status === 'done', [visible]);
 
@@ -725,12 +861,14 @@ export function DownloadProvider({ children }) {
       resumeDownload,
       cancelDownload,
       removeDownload,
+      refreshDownloadedUserData,
       isDownloaded,
       isActive,
       localUriFor,
       totalBytes,
     }),
     [
+      refreshDownloadedUserData,
       visible,
       otherAccountsBytes,
       activeIds,

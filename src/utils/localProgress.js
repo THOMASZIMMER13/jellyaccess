@@ -26,6 +26,26 @@ let loading = null;
 let writeChain = Promise.resolve();
 let flushing = false;
 
+// Abonnés (cartes, fiche) : prévenus à chaque changement, pour que le statut
+// « vu / commencé » affiché suive la position gardée sur le téléphone.
+const listeners = new Set();
+// Numéro de version, augmenté à chaque changement : permet à un écran qui
+// affiche PLUSIEURS éléments (liste d'épisodes) de se re-rendre d'un coup.
+let version = 0;
+export function getLocalProgressVersion() {
+  return version;
+}
+function notify() {
+  version++;
+  listeners.forEach((l) => {
+    try {
+      l();
+    } catch (e) {
+      console.warn('[localProgress] abonné en erreur', e?.message);
+    }
+  });
+}
+
 async function load() {
   if (cache) return cache;
   if (!loading) {
@@ -36,10 +56,58 @@ async function load() {
       .catch((e) => {
         console.warn('[localProgress] lecture impossible', e?.message);
         cache = {};
-      });
+      })
+      .finally(notify); // les cartes affichées avant le chargement se mettent à jour
   }
   await loading;
   return cache;
+}
+
+/** Abonnement aux changements (forme attendue par useSyncExternalStore). */
+export function subscribeLocalProgress(listener) {
+  listeners.add(listener);
+  if (!cache) load(); // premier abonné : charge le cache
+  return () => listeners.delete(listener);
+}
+
+/** Lecture synchrone : l'entrée d'un élément, ou null (cache pas encore chargé). */
+export function peekLocalProgress(itemId) {
+  return (cache && itemId && cache[itemId]) || null;
+}
+
+/**
+ * Statut EFFECTIF d'un élément (« vu », pourcentage commencé), en fusionnant le
+ * serveur et le téléphone selon la même règle que pickResumeTicks : la position
+ * locale l'emporte si elle n'a pas encore été envoyée, ou si elle est plus
+ * récente que la dernière lecture connue du serveur.
+ * @returns {{ played: boolean, percent: number }} percent entre 0 et 100
+ */
+export function effectiveStatus(userData, runTimeTicks, local) {
+  const serverPlayed = !!userData?.Played;
+  const serverPct = typeof userData?.PlayedPercentage === 'number' ? userData.PlayedPercentage : 0;
+  if (!local) return { played: serverPlayed, percent: serverPlayed ? 0 : serverPct };
+  const serverAt = userData?.LastPlayedDate ? Date.parse(userData.LastPlayedDate) || 0 : 0;
+  if (!local.pending && local.savedAt <= serverAt) {
+    return { played: serverPlayed, percent: serverPlayed ? 0 : serverPct };
+  }
+  if (local.played) return { played: true, percent: 0 };
+  if (local.unplayed) return { played: false, percent: 0 };
+  const pct = runTimeTicks > 0 ? Math.min(100, (local.ticks / runTimeTicks) * 100) : 0;
+  return { played: false, percent: pct };
+}
+
+/**
+ * Oublie la position locale d'un élément : après un « vu » / « non vu » choisi
+ * À LA MAIN et accepté par le serveur, une ancienne position ne doit pas le
+ * contredire.
+ */
+export async function forgetLocalProgress(itemId) {
+  if (!itemId) return;
+  const c = await load();
+  if (!c[itemId]) return;
+  delete c[itemId];
+  notify();
+  await persist();
 }
 
 // Écritures en série : la dernière écrite est toujours la plus récente.
@@ -68,26 +136,35 @@ export async function getLocalProgress(itemId) {
 
 /**
  * Enregistre une position.
- * @param opts.pending vrai si le serveur ne l'a pas reçue
- * @param opts.played  vrai si l'épisode vient de se terminer
- * @param opts.auth    compte actif (pour renvoyer au bon serveur plus tard)
+ * @param opts.pending  vrai si le serveur ne l'a pas reçue
+ * @param opts.played   vrai si l'épisode vient de se terminer (ou marqué vu)
+ * @param opts.unplayed vrai si marqué « non vu » à la main (hors ligne) :
+ *                      sera transmis au serveur au retour du réseau
+ * @param opts.auth     compte actif (pour renvoyer au bon serveur plus tard)
  */
-export async function saveLocalProgress(itemId, ticks, { pending = false, played = false, auth } = {}) {
+export async function saveLocalProgress(
+  itemId,
+  ticks,
+  { pending = false, played = false, unplayed = false, auth } = {}
+) {
   if (!itemId) return;
   const c = await load();
   const prev = c[itemId];
   // Un « vu » pas encore transmis ne doit pas être effacé par une position
-  // enregistrée ensuite (relecture de la fin, par exemple).
-  const keepPlayed = !!(prev && prev.pending && prev.played);
+  // enregistrée ensuite (relecture de la fin, par exemple) — sauf par un
+  // « non vu » choisi explicitement.
+  const keepPlayed = !unplayed && !!(prev && prev.pending && prev.played);
   c[itemId] = {
     ticks: Math.max(0, Math.floor(ticks || 0)),
     savedAt: Date.now(),
-    played: played || keepPlayed,
+    played: !unplayed && (played || keepPlayed),
+    unplayed: !!unplayed,
     pending: pending || keepPlayed,
     server: auth?.server || prev?.server || null,
     userId: auth?.userId || prev?.userId || null,
   };
   prune();
+  notify();
   await persist();
 }
 
@@ -124,6 +201,8 @@ export async function flushPendingProgress(auth) {
       try {
         if (e.played) {
           await api.setPlayed(auth.server, auth.token, auth.userId, id, true);
+        } else if (e.unplayed) {
+          await api.setPlayed(auth.server, auth.token, auth.userId, id, false);
         } else {
           await api.setPlaybackPosition(auth.server, auth.token, auth.userId, id, e.ticks, e.savedAt);
         }
@@ -135,7 +214,10 @@ export async function flushPendingProgress(auth) {
       if (c[id] && c[id].savedAt === e.savedAt) c[id] = { ...c[id], pending: false };
       sent++;
     }
-    if (sent) await persist();
+    if (sent) {
+      notify();
+      await persist();
+    }
   } finally {
     flushing = false;
   }

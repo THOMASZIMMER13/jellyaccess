@@ -228,8 +228,10 @@ export default function PlayerScreen({ route, navigation }) {
   const mediaSourceIdRef = useRef(null);
   const announcedSegmentRef = useRef(null);
   const adAnnouncedRef = useRef(null); // épisode dont l'audiodescription a été annoncée
-  // Garde : une seule bascule vers le fichier local par épisode.
+  // Garde : une seule tentative de bascule vers le fichier local par épisode.
   const switchedToLocalRef = useRef(false);
+  // Dernière version de `renegotiate`, pour les effets déclarés avant lui.
+  const renegotiateRef = useRef(null);
   // Vrai après une bascule réussie vers le fichier local (même épisode).
   const playingLocalRef = useRef(false);
   const itemRef = useRef(null);
@@ -580,15 +582,37 @@ export default function PlayerScreen({ route, navigation }) {
     wantsPlayRef.current = nextWantsPlayRef.current ?? true;
     nextWantsPlayRef.current = null;
     autoPlayPendingRef.current = true;
+    let failTimer = null;
     (async () => {
       try {
         await player.replaceAsync(source);
         if (cancelled) return;
         startPlayback(startSecondsRef.current, wantsPlayRef.current);
-      } catch {}
+      } catch (e) {
+        if (cancelled) return;
+        console.warn('[lecteur] chargement de la source impossible', e?.message);
+        // Si le lecteur ne signale lui-même aucune erreur (repli géré par
+        // l'effet d'erreur) ni ne devient prêt, on ne laisse pas l'écran sur
+        // « Préparation de la lecture… » : message + annonce.
+        failTimer = setTimeout(() => {
+          if (cancelled || loadedSourceRef.current !== source) return;
+          let st = null;
+          try {
+            st = player.status;
+          } catch {
+            st = null;
+          }
+          if (st === 'error' || st === 'readyToPlay') return;
+          setLoadError("Lecture impossible : la vidéo n'a pas pu être chargée.");
+          AccessibilityInfo.announceForAccessibility(
+            "Erreur de lecture : la vidéo n'a pas pu être chargée"
+          );
+        }, 1500);
+      }
     })();
     return () => {
       cancelled = true;
+      clearTimeout(failTimer);
     };
   }, [player, source, startPlayback]);
 
@@ -734,7 +758,32 @@ export default function PlayerScreen({ route, navigation }) {
           const a = authRef.current;
           api.stopActiveEncoding(a.server, a.token, oldSession);
         }
-      } catch {}
+      } catch (e) {
+        // Le fichier local n'a pas pu être chargé : le lecteur n'a peut-être
+        // plus de source. On le dit et on reprend le flux du serveur à la même
+        // seconde. La garde reste levée : pas de nouvel essai pour cet épisode
+        // (un fichier illisible ferait sinon boucler la bascule).
+        console.warn('[lecteur] bascule vers le fichier local impossible', e?.message);
+        AccessibilityInfo.announceForAccessibility(
+          'Passage au fichier téléchargé impossible, la lecture continue en streaming'
+        );
+        const c = streamChoiceRef.current;
+        // `renegotiate` est déclaré plus bas : appelé par sa référence.
+        Promise.resolve(
+          renegotiateRef.current?.({
+            stage: fallbackRef.current.itemId === currentItemId ? fallbackRef.current.stage : 0,
+            audio: c.audio,
+            subtitle: c.subtitle,
+            position: pos,
+            keepPause: true, // pause en cours : elle le reste
+          })
+        ).catch(() => {
+          setLoadError('Lecture impossible : le flux du serveur ne répond pas.');
+          AccessibilityInfo.announceForAccessibility(
+            'Erreur de lecture : le flux du serveur ne répond pas'
+          );
+        });
+      }
     })();
   }, [ready, player, item, currentItemId, source, isDownloaded, localUriFor]);
 
@@ -786,6 +835,7 @@ export default function PlayerScreen({ route, navigation }) {
     },
     [readPositionSec, applyChoice]
   );
+  renegotiateRef.current = renegotiate;
 
   // Erreur de lecture native (format refusé, décodage trop lourd, réseau…).
   // Flux du SERVEUR : repli automatique, à la même position, par paliers —
@@ -811,13 +861,40 @@ export default function PlayerScreen({ route, navigation }) {
     // Repli déjà en cours (second message d'erreur du même échec) : on attend.
     if (same && fallbackRef.current.busy) return;
     const tried = same ? fallbackRef.current.stage : 0;
+    const timeoutRetried = same && !!fallbackRef.current.timeoutRetried;
+    // Message natif journalisé : sert à ajuster la détection ci-dessous.
+    console.warn('[lecteur] erreur native', nativeErrorMessage);
+
+    // Serveur lent à démarrer le flux (réveil des disques du NAS, démarrage de
+    // ffmpeg ; le lecteur abandonne après 10 s) : UN nouvel essai à l'identique
+    // par épisode, AVANT de demander une conversion plus lourde au serveur.
+    const isTimeout = /timeout|timed out|SocketTimeout|IO_NETWORK_CONNECTION_TIMEOUT/i.test(
+      nativeErrorMessage || ''
+    );
+    if (fromServer && it && it.Id === itemId && isTimeout && !timeoutRetried) {
+      fallbackRef.current = { itemId, stage: tried, busy: true, timeoutRetried: true };
+      AccessibilityInfo.announceForAccessibility('Le serveur tarde, nouvel essai');
+      const pos = readPositionSec(itemId) || startSecondsRef.current || 0;
+      setReady(false);
+      setSource(null);
+      const c = streamChoiceRef.current;
+      renegotiate({ stage: tried, audio: c.audio, subtitle: c.subtitle, position: pos, keepPause: false })
+        .catch(() => {
+          if (currentItemIdRef.current === itemId) showError();
+        })
+        .finally(() => {
+          if (fallbackRef.current.itemId === itemId) fallbackRef.current.busy = false;
+        });
+      return;
+    }
+
     if (!fromServer || !it || it.Id !== itemId || tried >= 2) {
       showError();
       return;
     }
 
     const stage = tried + 1;
-    fallbackRef.current = { itemId, stage, busy: true };
+    fallbackRef.current = { itemId, stage, busy: true, timeoutRetried };
     AccessibilityInfo.announceForAccessibility(
       stage === 1
         ? 'Format non lu par ce téléphone, conversion par le serveur…'
@@ -845,7 +922,7 @@ export default function PlayerScreen({ route, navigation }) {
     if (!source || ready) return;
     const t = setTimeout(() => {
       AccessibilityInfo.announceForAccessibility(
-        'La lecture tarde à démarrer. Le serveur prépare peut-être la vidéo, patientez.'
+        'La lecture tarde à démarrer. Le serveur prépare peut-être la vidéo, patiente.'
       );
     }, 25000);
     return () => clearTimeout(t);
@@ -915,10 +992,14 @@ export default function PlayerScreen({ route, navigation }) {
       if (playMethodRef.current === 'DirectPlay') {
         const t = matchPlayerTrack(player.availableAudioTracks || [], embeddedStreams(it, 'Audio'), track.index);
         if (t) {
+          // Annoncé et retenu SEULEMENT si le lecteur a accepté la piste.
           try {
             player.audioTrack = t;
             setCurrentAudioId(t.id);
-          } catch {}
+          } catch (e) {
+            trackChangeFailed(e);
+            return;
+          }
           applyChoice({ ...c, itemId: it.Id, audio: track.index });
           AccessibilityInfo.announceForAccessibility(`Piste audio : ${name}`);
           return;
@@ -930,8 +1011,18 @@ export default function PlayerScreen({ route, navigation }) {
     try {
       player.audioTrack = track;
       setCurrentAudioId(track.id);
-      AccessibilityInfo.announceForAccessibility(`Piste audio : ${name}`);
-    } catch {}
+    } catch (e) {
+      trackChangeFailed(e);
+      return;
+    }
+    AccessibilityInfo.announceForAccessibility(`Piste audio : ${name}`);
+  }
+
+  // Le lecteur a refusé la piste demandée : on le dit (au lieu d'annoncer un
+  // changement qui n'a pas eu lieu).
+  function trackChangeFailed(e) {
+    console.warn('[lecteur] changement de piste refusé', e?.message);
+    AccessibilityInfo.announceForAccessibility('Changement de piste impossible');
   }
 
   // Sous-titres choisis dans le panneau (null = aucun) : même logique que l'audio.
@@ -954,7 +1045,10 @@ export default function PlayerScreen({ route, navigation }) {
           try {
             player.subtitleTrack = t; // null = désactiver
             setCurrentSubId(t?.id ?? null);
-          } catch {}
+          } catch (e) {
+            trackChangeFailed(e);
+            return;
+          }
           applyChoice({ ...c, itemId: it.Id, subtitle: index });
           AccessibilityInfo.announceForAccessibility(label);
           return;
@@ -966,8 +1060,11 @@ export default function PlayerScreen({ route, navigation }) {
     try {
       player.subtitleTrack = track; // null = désactiver
       setCurrentSubId(track?.id ?? null);
-      AccessibilityInfo.announceForAccessibility(label);
-    } catch {}
+    } catch (e) {
+      trackChangeFailed(e);
+      return;
+    }
+    AccessibilityInfo.announceForAccessibility(label);
   }
 
   function jumpToChapter(ch) {
@@ -1080,8 +1177,15 @@ export default function PlayerScreen({ route, navigation }) {
     Network.getNetworkStateAsync()
       .then((state) => {
         if (alive && state.type === Network.NetworkStateType.WIFI) {
-          d.downloadItem(nextEpisode).catch(() => {});
-          AccessibilityInfo.announceForAccessibility('Téléchargement du prochain épisode lancé');
+          // Annoncé seulement s'il est vraiment lancé (le manque de place est
+          // annoncé par le contexte des téléchargements).
+          d.downloadItem(nextEpisode)
+            .then((r) => {
+              if (r === 'started') {
+                AccessibilityInfo.announceForAccessibility('Téléchargement du prochain épisode lancé');
+              }
+            })
+            .catch(() => {});
         }
       })
       .catch(() => {});

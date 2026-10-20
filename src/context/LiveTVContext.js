@@ -236,6 +236,9 @@ function newId() {
 export function LiveTVProvider({ children }) {
   // Plusieurs playlists : [{ id, name, channels }]. `activeId` = celle affichée.
   const [playlists, setPlaylists] = useState([]);
+  // Liste la plus récente, lisible hors rendu (voir importText).
+  const playlistsRef = useRef(playlists);
+  playlistsRef.current = playlists;
   const [activeId, setActiveId] = useState(null);
   const [epg, setEpg] = useState({}); // { [tvgId]: [{start, stop, title}] }
   const [epgSource, setEpgSource] = useState(null);
@@ -315,22 +318,24 @@ export function LiveTVProvider({ children }) {
   );
 
   // Importe un M3U → AJOUTE une nouvelle playlist et la rend active.
-  // Mise à jour FONCTIONNELLE obligatoire : l'import depuis un fichier
-  // (App.js FileOpenHandler, effet à dépendances figées) capture un état figé ;
-  // sans ça, la nouvelle playlist écraserait les précédentes au lieu de s'ajouter.
+  // L'import depuis un fichier (App.js FileOpenHandler, effet à dépendances
+  // figées) ne doit pas partir d'un état figé : on part de `playlistsRef`, la
+  // liste la plus récente, mise à jour TOUT DE SUITE (deux imports rapprochés
+  // s'ajoutent l'un après l'autre). L'écriture du fichier se fait hors de la
+  // mise à jour d'état (pas d'effet de bord dans un `setState`).
   const importText = useCallback(
     (text, name) => {
       assertM3U(text);
       const chans = parseM3U(text);
       if (!chans.length) throw new Error('Aucune chaîne valide dans cette playlist.');
       const id = newId();
-      setPlaylists((prev) => {
-        const pl = { id, name: name || `Playlist ${prev.length + 1}`, channels: chans };
-        const next = [...prev, pl];
-        savePlaylists(next, id);
-        return next;
-      });
+      const prev = playlistsRef.current;
+      const pl = { id, name: name || `Playlist ${prev.length + 1}`, channels: chans };
+      const next = [...prev, pl];
+      playlistsRef.current = next;
+      setPlaylists(next);
       setActiveId(id);
+      savePlaylists(next, id);
       return chans.length;
     },
     [savePlaylists]
