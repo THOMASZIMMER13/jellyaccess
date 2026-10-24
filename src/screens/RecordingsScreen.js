@@ -5,7 +5,8 @@ import {
   SectionList,
   Pressable,
   StyleSheet,
-  ActivityIndicator,  Alert,
+  ActivityIndicator,
+  Alert,
   RefreshControl,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';

@@ -5,7 +5,9 @@ import {
   ScrollView,
   Pressable,
   StyleSheet,
-  ActivityIndicator,} from 'react-native';
+  ActivityIndicator,
+  Alert,
+} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads, useItemProgress } from '../context/DownloadContext';
@@ -29,9 +31,12 @@ import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import { colors, spacing, formatDuration, ui } from '../theme';
 import { announce } from '../utils/announce';
 
-function DownloadButton({ label, a11y, onPress, small }) {
+// `ref` (React 19 : simple prop) : focus TalkBack replacé sur ce bouton après
+// une suppression groupée.
+function DownloadButton({ label, a11y, onPress, small, ref }) {
   return (
     <Pressable
+      ref={ref}
       style={({ pressed }) => [styles.dlBtn, small && styles.dlBtnSmall, pressed && ui.pressed]}
       onPress={() => {
         tapFeedback();
@@ -117,7 +122,7 @@ function StatusButtons({ played, favorite, onToggleWatched, onToggleFavorite }) 
 
 export default function DetailScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { downloads, downloadMany, isDownloaded } = useDownloads();
+  const { downloads, downloadMany, isDownloaded, removeDownload } = useDownloads();
   // Téléchargements du compte actif, lus par le chargement quand le serveur ne
   // répond pas (fiche construite depuis le téléphone).
   const downloadsRef = useRef(downloads);
@@ -134,7 +139,7 @@ export default function DetailScreen({ route, navigation }) {
   const playedNow = (it) => statusOf(it).played;
   const favoriteNow = (it) => statusOf(it).favorite;
   const { itemId, title } = route.params;
-  const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
+  const { titleRef, refFor, markOpened, focusTitle, focusCard } = useScreenFocus();
   const loadedRef = useRef(false); // la fiche a déjà été affichée une fois
 
   const [item, setItem] = useState(null);
@@ -413,6 +418,76 @@ export default function DetailScreen({ route, navigation }) {
     announceQueued('Série entière', sum);
   }
 
+  // Suppression groupée (saison, série) après confirmation, comme pour un
+  // épisode. `focusKey` : bouton qui reçoit le focus TalkBack ensuite (il
+  // change de libellé sur place, ou c'est le titre s'il a disparu).
+  function confirmRemoveMany(label, ids, focusKey) {
+    const n = ids.length;
+    const eps = `${n} épisode${n > 1 ? 's' : ''}`;
+    Alert.alert('Supprimer les téléchargements', `Supprimer ${label} (${eps}) du stockage local ?`, [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          for (const id of ids) await removeDownload(id);
+          announce(`${label} : ${eps} supprimé${n > 1 ? 's' : ''} du stockage`);
+          focusCard(focusKey);
+        },
+      },
+    ]);
+  }
+
+  // Épisodes de la série présents sur le téléphone (compte actif).
+  const seriesDownloadedIds =
+    item?.Type === 'Series'
+      ? Object.values(downloads || {})
+          .filter((d) => d.status === 'done' && d.item?.SeriesId === item.Id)
+          .map((d) => d.item.Id)
+      : [];
+
+  // Bouton(s) de téléchargement d'une saison dépliée, selon ses épisodes :
+  // rien sur le téléphone → « Télécharger la saison » ; tout → « Supprimer la
+  // saison téléchargée » ; une partie → télécharger le reste / supprimer ce qui
+  // est là. Les épisodes en cours comptent comme restants (downloadMany ne les
+  // relance pas).
+  function seasonDownloadButtons(season, eps, loadingEps) {
+    const key = `season-dl:${season.Id}`;
+    const doneIds = loadingEps ? [] : eps.filter((e) => isDownloaded(e.Id)).map((e) => e.Id);
+    const rest = eps.length - doneIds.length;
+    if (doneIds.length === 0) {
+      return (
+        <DownloadButton ref={refFor(key)} label="Télécharger la saison" onPress={() => downloadSeason(season)} small />
+      );
+    }
+    const plural = (n) => `${n} épisode${n > 1 ? 's' : ''}`;
+    if (rest === 0) {
+      return (
+        <DownloadButton
+          ref={refFor(key)}
+          label={`Supprimer la saison téléchargée (${plural(doneIds.length)})`}
+          onPress={() => confirmRemoveMany(season.Name, doneIds, key)}
+          small
+        />
+      );
+    }
+    return (
+      <>
+        <DownloadButton
+          ref={refFor(key)}
+          label={`Télécharger les ${plural(rest)} restant${rest > 1 ? 's' : ''}`}
+          onPress={() => downloadSeason(season)}
+          small
+        />
+        <DownloadButton
+          label={`Supprimer les ${plural(doneIds.length)} téléchargé${doneIds.length > 1 ? 's' : ''}`}
+          onPress={() => confirmRemoveMany(season.Name, doneIds, key)}
+          small
+        />
+      </>
+    );
+  }
+
   // Une carte d'épisode (badge de téléchargement en direct géré par la carte
   // elle-même via `trackDownload` + actions TalkBack).
   function renderEpisode(ep) {
@@ -505,7 +580,13 @@ export default function DetailScreen({ route, navigation }) {
       <Text ref={titleRef} accessible={true} style={styles.title} accessibilityRole="header">{item.Name}</Text>
       {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
 
-      <DownloadButton label="Télécharger la série entière" onPress={downloadSeries} />
+      <DownloadButton ref={refFor('series-dl')} label="Télécharger la série entière" onPress={downloadSeries} />
+      {seriesDownloadedIds.length > 0 ? (
+        <DownloadButton
+          label={`Supprimer la série téléchargée (${seriesDownloadedIds.length} épisode${seriesDownloadedIds.length > 1 ? 's' : ''})`}
+          onPress={() => confirmRemoveMany(item.Name, seriesDownloadedIds, 'series-dl')}
+        />
+      ) : null}
       <StaleBanner visible={stale} />
       <StatusButtons
         played={playedNow(item)}
@@ -537,7 +618,7 @@ export default function DetailScreen({ route, navigation }) {
             </Pressable>
             {expanded ? (
               <View style={styles.seasonBody}>
-                <DownloadButton label="Télécharger la saison" onPress={() => downloadSeason(s)} small />
+                {seasonDownloadButtons(s, eps, loadingEps)}
                 {loadingEps ? (
                   <View style={styles.epsLoading}>
                     <ActivityIndicator color={colors.accent} />

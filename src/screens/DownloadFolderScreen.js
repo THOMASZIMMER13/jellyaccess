@@ -5,7 +5,8 @@ import {
   Pressable,
   SectionList,
   StyleSheet,
-  Alert,} from 'react-native';
+  Alert,
+} from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useDownloads } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';

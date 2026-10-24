@@ -6,7 +6,8 @@ import {
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
-  Alert,} from 'react-native';
+  Alert,
+} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';

@@ -6,7 +6,8 @@ import {
   StyleSheet,
   ActivityIndicator,
   TextInput,
-  Pressable,} from 'react-native';
+  Pressable,
+} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
