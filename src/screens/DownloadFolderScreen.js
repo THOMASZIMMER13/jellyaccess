@@ -5,9 +5,7 @@ import {
   Pressable,
   SectionList,
   StyleSheet,
-  Alert,
-  AccessibilityInfo,
-} from 'react-native';
+  Alert,} from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useDownloads } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';
@@ -15,8 +13,10 @@ import { useActionMenu } from '../context/ActionMenuContext';
 import MediaCard from '../components/MediaCard';
 import { seasonNumber } from '../utils/mediaUtils';
 import { useScreenFocus } from '../hooks/useA11yFocus';
+import { useBackOnline } from '../hooks/useBackOnline';
 import { selectionFeedback } from '../utils/haptics';
 import { colors, spacing, formatBytes, ui, moreActionsHint } from '../theme';
+import { announce } from '../utils/announce';
 
 /**
  * Contenu d'un dossier de SÉRIE téléchargée : ses saisons sous forme de menus
@@ -40,9 +40,11 @@ export default function DownloadFolderScreen({ route, navigation }) {
   // hors ligne).
   useFocusEffect(
     useCallback(() => {
-      refreshDownloadedUserData();
+      refreshDownloadedUserData({ ifStale: true }); // fenêtre de fraîcheur : 1 min
     }, [refreshDownloadedUserData])
   );
+  // Retour du réseau : statuts relus aussitôt (positions envoyées juste avant).
+  useBackOnline(refreshDownloadedUserData);
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: series });
@@ -85,7 +87,13 @@ export default function DownloadFolderScreen({ route, navigation }) {
   useEffect(() => {
     if (!isFocused || seasons.length > 0 || !hadContentRef.current) return;
     hadContentRef.current = false;
-    AccessibilityInfo.announceForAccessibility(`Dossier ${series} vide, retour aux téléchargements`);
+    // Ouvert aussi depuis une fiche hors ligne (Accueil, Bibliothèque,
+    // Recherche) : le retour mène alors à l'écran précédent, pas aux
+    // téléchargements.
+    const fromDownloads = navigation.getState?.()?.routes?.[0]?.name === 'DownloadsMain';
+    announce(
+      fromDownloads ? `Dossier ${series} vide, retour aux téléchargements` : `Dossier ${series} vide, retour`
+    );
     if (navigation.canGoBack()) navigation.goBack();
   }, [isFocused, seasons.length, series, navigation]);
 
@@ -103,7 +111,7 @@ export default function DownloadFolderScreen({ route, navigation }) {
         style: 'destructive',
         onPress: async () => {
           await removeDownload(entry.item.Id);
-          AccessibilityInfo.announceForAccessibility(`${entry.item.Name} supprimé du stockage`);
+          announce(`${entry.item.Name} supprimé du stockage`);
           focusCard(neighbour ? neighbour.item.Id : null);
         },
       },
@@ -125,7 +133,7 @@ export default function DownloadFolderScreen({ route, navigation }) {
           style: 'destructive',
           onPress: async () => {
             await Promise.all(eps.map((d) => removeDownload(d.item.Id)));
-            AccessibilityInfo.announceForAccessibility(`${seasonName} supprimée du stockage`);
+            announce(`${seasonName} supprimée du stockage`);
             focusCard(null); // titre (ou retour automatique si le dossier est vide)
           },
         },

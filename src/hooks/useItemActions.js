@@ -1,14 +1,12 @@
-import { Alert, AccessibilityInfo } from 'react-native';
+import { Alert } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
-import {
-  effectiveStatus,
-  peekLocalProgress,
-  forgetLocalProgress,
-  saveLocalProgress,
-} from '../utils/localProgress';
+import { forgetLocalProgress, saveLocalProgress } from '../utils/localProgress';
+import { statusOf, setStatusOverride, clearStatusOverride } from '../utils/statusStore';
+import { useStatusVersion } from './useItemStatus';
+import { announce } from '../utils/announce';
 
 /**
  * Actions communes proposées pour un élément média (menu d'actions ouvert par
@@ -42,27 +40,35 @@ export function useItemActions(onChanged) {
     return `${verb} cet élément`;
   }
 
+  // Statut effectif partagé (changement fait à la main n'importe où, serveur,
+  // position locale) : l'action proposée correspond toujours à ce qui est lu.
+  // L'écran qui utilise ce hook se re-rend quand un statut change ailleurs,
+  // pour que les libellés d'actions suivent.
+  useStatusVersion();
+  const playedNow = (item) => statusOf(item).played;
+  const favoriteNow = (item) => statusOf(item).favorite;
+
+  // Favori : appliqué PARTOUT tout de suite (magasin partagé), annulé si le
+  // serveur refuse.
   async function toggleFavorite(item) {
-    const next = !item.UserData?.IsFavorite;
-    AccessibilityInfo.announceForAccessibility(
+    const next = !favoriteNow(item);
+    setStatusOverride(item.Id, { IsFavorite: next });
+    announce(
       next ? `${item.Name} ajouté aux favoris` : `${item.Name} retiré des favoris`
     );
     try {
       await api.setFavorite(auth.server, auth.token, auth.userId, item.Id, next);
       onChanged?.();
     } catch {
-      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+      clearStatusOverride(item.Id, 'IsFavorite');
+      announce('Échec de la mise à jour');
     }
   }
 
-  // « Vu » effectif : serveur + position gardée sur le téléphone (même règle
-  // que les cartes, pour que l'action proposée corresponde à ce qui est lu).
-  const playedNow = (item) =>
-    effectiveStatus(item?.UserData, item?.RunTimeTicks, peekLocalProgress(item?.Id)).played;
-
   async function togglePlayed(item) {
     const next = !playedNow(item);
-    AccessibilityInfo.announceForAccessibility(
+    setStatusOverride(item.Id, { Played: next });
+    announce(
       next ? `${item.Name} marqué comme vu` : `${item.Name} marqué comme non vu`
     );
     try {
@@ -72,13 +78,14 @@ export function useItemActions(onChanged) {
       onChanged?.();
     } catch (e) {
       if (!e?.offline) {
-        AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+        clearStatusOverride(item.Id, 'Played');
+        announce('Échec de la mise à jour');
         return;
       }
       // Hors ligne : gardé sur le téléphone, envoyé au serveur au retour du
       // réseau (flushPendingProgress). Le statut affiché change tout de suite.
       await saveLocalProgress(item.Id, 0, { played: next, unplayed: !next, pending: true, auth });
-      AccessibilityInfo.announceForAccessibility(
+      announce(
         'Hors ligne : enregistré sur le téléphone, envoyé au serveur au retour du réseau'
       );
       onChanged?.();
@@ -101,7 +108,7 @@ export function useItemActions(onChanged) {
         style: 'destructive',
         onPress: async () => {
           await removeDownload(item.Id);
-          AccessibilityInfo.announceForAccessibility(`${item.Name} supprimé du stockage`);
+          announce(`${item.Name} supprimé du stockage`);
         },
       },
     ]);
@@ -114,19 +121,19 @@ export function useItemActions(onChanged) {
     try {
       const r = await downloadItem(item);
       if (r === 'nospace') return; // manque de place : déjà annoncé (tailles comprises)
-      AccessibilityInfo.announceForAccessibility(
+      announce(
         r === 'skipped'
           ? `${item.Name} est déjà téléchargé ou en cours`
           : `Téléchargement de ${item.Name} lancé`
       );
     } catch {
-      AccessibilityInfo.announceForAccessibility(`Échec du téléchargement de ${item.Name}`);
+      announce(`Échec du téléchargement de ${item.Name}`);
     }
   }
 
   async function stopDownload(item) {
     await cancelDownload(item.Id);
-    AccessibilityInfo.announceForAccessibility(`Téléchargement de ${item.Name} annulé`);
+    announce(`Téléchargement de ${item.Name} annulé`);
   }
 
   /**
@@ -158,7 +165,7 @@ export function useItemActions(onChanged) {
     if (dl) acts.push(dl);
 
     acts.push({
-      name: item.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+      name: favoriteNow(item) ? 'Retirer des favoris' : 'Ajouter aux favoris',
       onPress: () => toggleFavorite(item),
     });
 

@@ -6,18 +6,21 @@ import {
   StyleSheet,
   ActivityIndicator,
   TextInput,
-  Pressable,
-  AccessibilityInfo,
-} from 'react-native';
+  Pressable,} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
+import StaleBanner from '../components/StaleBanner';
+import { reconcileFromServer } from '../utils/statusStore';
+import { shouldRefresh } from '../utils/freshness';
 import { useItemActions } from '../hooks/useItemActions';
 import { useScreenFocus } from '../hooks/useA11yFocus';
+import { useBackOnline } from '../hooks/useBackOnline';
 import { selectionFeedback } from '../utils/haptics';
 import { colors, spacing, ui } from '../theme';
+import { announce } from '../utils/announce';
 
 const PAGE_SIZE = 60;
 
@@ -65,6 +68,12 @@ export default function LibraryItemsScreen({ route, navigation }) {
   itemsRef.current = items;
   const requestRef = useRef(0); // ignore les réponses d'une requête dépassée
   const loadedForRef = useRef(null); // dossier + tri déjà affichés
+  // Dernière actualisation silencieuse en échec (« Hors ligne : contenu non
+  // actualisé ») et heure du dernier chargement réussi (fenêtre de fraîcheur).
+  const [stale, setStale] = useState(false);
+  const staleRef = useRef(false);
+  staleRef.current = stale;
+  const lastOkRef = useRef(0);
 
   useLayoutEffect(() => {
     // Le nom du dossier parcouru sert d'en-tête, quel qu'il soit.
@@ -107,13 +116,17 @@ export default function LibraryItemsScreen({ route, navigation }) {
         const limit = silent ? Math.max(PAGE_SIZE, itemsRef.current.length) : PAGE_SIZE;
         const r = await fetchPage(0, limit);
         if (req !== requestRef.current) return;
+        reconcileFromServer(r.items);
         setItems(r.items);
         setTotal(r.total);
         setError(null);
         loadedForRef.current = loadKey;
+        lastOkRef.current = Date.now();
+        setStale(false);
       } catch (e) {
         if (req !== requestRef.current) return;
         if (!silent) setError(e.message || 'Serveur injoignable.');
+        else setStale(true); // l'affichage reste, l'échec est signalé
       } finally {
         if (!silent && req === requestRef.current) {
           setLoading(false);
@@ -125,13 +138,18 @@ export default function LibraryItemsScreen({ route, navigation }) {
   );
 
   const reloadSilently = useCallback(() => load({ silent: true }), [load]);
+  // Retour du réseau : la liste affichée se remet à jour en silence.
+  useBackOnline(reloadSilently);
   // Après un favori ou un « vu », on recharge pour que les statuts annoncés
   // restent justes. L'état de téléchargement est suivi en direct (badge).
   const { actionsFor, hintFor } = useItemActions(reloadSilently);
 
   useFocusEffect(
     useCallback(() => {
-      load({ silent: loadedForRef.current === loadKey });
+      if (loadedForRef.current !== loadKey) load();
+      // Fenêtre de fraîcheur : pas de rechargement si le dernier a réussi il y
+      // a moins d'une minute (les statuts partagés gardent l'affichage juste).
+      else if (shouldRefresh(lastOkRef.current, staleRef.current)) load({ silent: true });
       // Quitter l'écran rend caduque la requête en cours.
       return () => {
         requestRef.current += 1;
@@ -145,10 +163,11 @@ export default function LibraryItemsScreen({ route, navigation }) {
     setLoadingMore(true);
     try {
       const r = await fetchPage(items.length);
+      reconcileFromServer(r.items);
       setItems((prev) => [...prev, ...r.items]);
       setTotal(r.total);
     } catch {
-      AccessibilityInfo.announceForAccessibility('Chargement de la suite impossible');
+      announce('Chargement de la suite impossible');
     } finally {
       loadingRef.current = false;
       setLoadingMore(false);
@@ -182,7 +201,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
     if (lastFilterRef.current === filter) return undefined;
     const t = setTimeout(() => {
       lastFilterRef.current = filter;
-      AccessibilityInfo.announceForAccessibility(
+      announce(
         `${filteredCount} élément${filteredCount > 1 ? 's' : ''}`
       );
     }, 600);
@@ -218,6 +237,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
       // peut bloquer le balayage TalkBack en fin de partie visible.
       ListHeaderComponent={
         <View>
+          <StaleBanner visible={stale} />
           <TextInput
             style={styles.filter}
             value={filter}
@@ -238,7 +258,7 @@ export default function LibraryItemsScreen({ route, navigation }) {
                 onPress={() => {
                   selectionFeedback();
                   setSortKey(s.key);
-                  AccessibilityInfo.announceForAccessibility(s.a11y);
+                  announce(s.a11y);
                 }}
                 android_ripple={ui.ripple}
                 hitSlop={ui.hitSlop}

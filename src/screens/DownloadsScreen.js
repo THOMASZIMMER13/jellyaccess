@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { View, Text, SectionList, Pressable, StyleSheet, Alert, AccessibilityInfo } from 'react-native';
+import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useDownloads, useAllDownloadProgress } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';
@@ -7,7 +7,9 @@ import MediaCard from '../components/MediaCard';
 import FolderCard from '../components/FolderCard';
 import ProgressBar from '../components/ProgressBar';
 import { useScreenFocus } from '../hooks/useA11yFocus';
+import { useBackOnline } from '../hooks/useBackOnline';
 import { colors, spacing, formatBytes, ui } from '../theme';
+import { announce } from '../utils/announce';
 
 // Nom complet d'une tâche en cours : « Série — Épisode 3, Titre » pour un
 // épisode, le titre seul pour un film. Chaîne vide si l'élément est inconnu
@@ -46,9 +48,11 @@ export default function DownloadsScreen({ navigation }) {
   // hors ligne).
   useFocusEffect(
     useCallback(() => {
-      refreshDownloadedUserData();
+      refreshDownloadedUserData({ ifStale: true }); // fenêtre de fraîcheur : 1 min
     }, [refreshDownloadedUserData])
   );
+  // Retour du réseau : statuts relus aussitôt (positions envoyées juste avant).
+  useBackOnline(refreshDownloadedUserData);
   const done = Object.values(downloads).filter((d) => d.status === 'done');
   const pausedList = Object.values(paused || {});
 
@@ -94,7 +98,7 @@ export default function DownloadsScreen({ navigation }) {
         style: 'destructive',
         onPress: async () => {
           await removeDownload(entry.item.Id);
-          AccessibilityInfo.announceForAccessibility(`${entry.item.Name} supprimé du stockage`);
+          announce(`${entry.item.Name} supprimé du stockage`);
           focusCard(next);
         },
       },
@@ -119,7 +123,7 @@ export default function DownloadsScreen({ navigation }) {
           style: 'destructive',
           onPress: async () => {
             await Promise.all(eps.map((d) => removeDownload(d.item.Id)));
-            AccessibilityInfo.announceForAccessibility(`${seriesName} supprimée du stockage`);
+            announce(`${seriesName} supprimée du stockage`);
             focusCard(next);
           },
         },

@@ -75,19 +75,43 @@ export function peekLocalProgress(itemId) {
   return (cache && itemId && cache[itemId]) || null;
 }
 
+// Écart toléré entre l'horloge du téléphone et celle du serveur (voir flush).
+const CLOCK_MARGIN_MS = 2 * 60 * 1000;
+
+// Date de la dernière lecture connue du serveur (ms), 0 si inconnue.
+function serverPlayedAt(userData) {
+  return userData?.LastPlayedDate ? Date.parse(userData.LastPlayedDate) || 0 : 0;
+}
+
 /**
- * Statut EFFECTIF d'un élément (« vu », pourcentage commencé), en fusionnant le
- * serveur et le téléphone selon la même règle que pickResumeTicks : la position
- * locale l'emporte si elle n'a pas encore été envoyée, ou si elle est plus
- * récente que la dernière lecture connue du serveur.
+ * La position du téléphone doit-elle l'emporter sur celle du serveur ?
+ * Règle reprise de Lissen (chooseProgress) : le serveur fait foi. Une position
+ * locale déjà reçue par le serveur ne l'emporte JAMAIS, quelle que soit l'heure
+ * du téléphone ; seule une position encore EN ATTENTE d'envoi (lecture hors
+ * ligne, serveur injoignable) peut gagner, et seulement si elle est plus
+ * récente que la dernière lecture connue du serveur (sinon : un autre appareil
+ * a lu depuis). Sans données du serveur (hors ligne), la position locale reste.
+ */
+function localWins(serverUserData, local) {
+  if (!local) return false;
+  if (!serverUserData) return true;
+  if (!local.pending) return false;
+  // Même marge que l'envoi : le serveur ne l'emporte que s'il a lu nettement
+  // plus tard (ailleurs), pas à cause du propre rapport de fin de l'app.
+  return serverPlayedAt(serverUserData) <= local.savedAt + CLOCK_MARGIN_MS;
+}
+
+/**
+ * Statut EFFECTIF d'un élément (« vu », pourcentage commencé) : serveur et
+ * téléphone fusionnés selon `localWins` (même règle que pickResumeTicks).
  * @returns {{ played: boolean, percent: number }} percent entre 0 et 100
  */
 export function effectiveStatus(userData, runTimeTicks, local) {
   const serverPlayed = !!userData?.Played;
   const serverPct = typeof userData?.PlayedPercentage === 'number' ? userData.PlayedPercentage : 0;
-  if (!local) return { played: serverPlayed, percent: serverPlayed ? 0 : serverPct };
-  const serverAt = userData?.LastPlayedDate ? Date.parse(userData.LastPlayedDate) || 0 : 0;
-  if (!local.pending && local.savedAt <= serverAt) {
+  // `userData` absent ici = statut serveur inconnu (élément sans UserData) :
+  // la position locale ne gagne que si elle est en attente.
+  if (!local || (userData ? !localWins(userData, local) : !local.pending)) {
     return { played: serverPlayed, percent: serverPlayed ? 0 : serverPct };
   }
   if (local.played) return { played: true, percent: 0 };
@@ -169,35 +193,73 @@ export async function saveLocalProgress(
 }
 
 /**
- * Position de reprise (en ticks) : la plus RÉCENTE entre celle du serveur et
- * celle du téléphone. `serverUserData` absent = hors ligne.
+ * Position de reprise (en ticks), choisie par `localWins` : celle du serveur,
+ * sauf position du téléphone encore en attente et plus récente.
+ * `serverUserData` absent = hors ligne : position du téléphone.
  */
 export function pickResumeTicks(serverUserData, local) {
   const serverTicks = serverUserData?.PlaybackPositionTicks || 0;
-  if (!local) return serverTicks;
-  const serverAt = serverUserData?.LastPlayedDate ? Date.parse(serverUserData.LastPlayedDate) || 0 : 0;
-  if (!serverUserData || local.savedAt > serverAt) {
-    // Terminé (même si une position proche de la fin a été notée juste après) :
-    // la prochaine lecture repart du début.
-    return local.played ? 0 : local.ticks;
-  }
-  return serverTicks;
+  if (!localWins(serverUserData, local)) return serverTicks;
+  // Terminé (même si une position proche de la fin a été notée juste après) :
+  // la prochaine lecture repart du début.
+  return local.played ? 0 : local.ticks;
 }
 
 /**
  * Renvoie au serveur les positions et les « vu » en attente du compte actif.
- * S'arrête au premier échec (serveur encore injoignable) ; on réessaiera plus
- * tard. Renvoie le nombre d'éléments transmis.
+ *
+ * Avant d'envoyer, le statut du serveur est relu (une requête par lot de 50) :
+ * si le serveur a enregistré une lecture PLUS RÉCENTE que la position en
+ * attente (un autre appareil a regardé entre-temps), c'est celle du serveur
+ * qui est gardée — la position locale est oubliée au lieu de l'écraser (règle
+ * pendingPushAction de Lissen).
+ *
+ * S'arrête au premier échec (serveur encore injoignable) ; on réessaiera au
+ * prochain retour du réseau. Renvoie { sent, kept } : positions envoyées, et
+ * positions abandonnées au profit du serveur.
  */
 export async function flushPendingProgress(auth) {
-  if (!auth || flushing) return 0;
+  if (!auth || flushing) return { sent: 0, kept: 0 };
   flushing = true;
   let sent = 0;
+  let kept = 0;
   try {
     const c = await load();
-    for (const [id, e] of Object.entries(c)) {
-      if (!e.pending) continue;
-      if (e.server && (e.server !== auth.server || e.userId !== auth.userId)) continue;
+    const pending = Object.entries(c).filter(
+      ([, e]) =>
+        e.pending && !(e.server && (e.server !== auth.server || e.userId !== auth.userId))
+    );
+    if (!pending.length) return { sent, kept };
+
+    // Statut actuel du serveur pour tous les éléments en attente.
+    const serverData = {};
+    try {
+      const ids = pending.map(([id]) => id);
+      for (let i = 0; i < ids.length; i += 50) {
+        const items = await api.getItems(auth.server, auth.token, auth.userId, {
+          Ids: ids.slice(i, i + 50).join(','),
+        });
+        for (const it of items) if (it?.Id) serverData[it.Id] = it.UserData || null;
+      }
+    } catch (err) {
+      console.warn('[localProgress] statut serveur illisible, envoi reporté', err?.message);
+      return { sent, kept };
+    }
+
+    for (const [id, e] of pending) {
+      const sd = serverData[id];
+      // « Vu » / « non vu » déjà dans l'état voulu sur le serveur : rien à envoyer.
+      const alreadyThere = (e.played && sd?.Played === true) || (e.unplayed && sd?.Played === false);
+      // Un autre appareil a lu plus récemment : le serveur l'emporte. Marge de
+      // 2 min : les propres rapports de l'app (fin de lecture envoyée juste
+      // après le « vu » gardé ici) et un léger décalage d'horloge ne comptent
+      // pas comme une lecture ailleurs.
+      const serverNewer = serverPlayedAt(sd) > e.savedAt + CLOCK_MARGIN_MS;
+      if (alreadyThere || serverNewer) {
+        if (c[id] && c[id].savedAt === e.savedAt) delete c[id];
+        kept++;
+        continue;
+      }
       try {
         if (e.played) {
           await api.setPlayed(auth.server, auth.token, auth.userId, id, true);
@@ -214,12 +276,12 @@ export async function flushPendingProgress(auth) {
       if (c[id] && c[id].savedAt === e.savedAt) c[id] = { ...c[id], pending: false };
       sent++;
     }
-    if (sent) {
+    if (sent || kept) {
       notify();
       await persist();
     }
   } finally {
     flushing = false;
   }
-  return sent;
+  return { sent, kept };
 }

@@ -5,21 +5,29 @@ import {
   ScrollView,
   Pressable,
   StyleSheet,
-  ActivityIndicator,
-  AccessibilityInfo,
-} from 'react-native';
+  ActivityIndicator,} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads, useItemProgress } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
+import StaleBanner from '../components/StaleBanner';
+import { shouldRefresh } from '../utils/freshness';
 import { useScreenFocus } from '../hooks/useA11yFocus';
+import { useBackOnline } from '../hooks/useBackOnline';
 import { useItemActions } from '../hooks/useItemActions';
-import { useLocalProgressVersion } from '../hooks/useLocalProgress';
-import { effectiveStatus, peekLocalProgress, forgetLocalProgress } from '../utils/localProgress';
+import { useStatusVersion } from '../hooks/useItemStatus';
+import { forgetLocalProgress } from '../utils/localProgress';
+import {
+  statusOf,
+  setStatusOverride,
+  clearStatusOverride,
+  reconcileFromServer,
+} from '../utils/statusStore';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import { colors, spacing, formatDuration, ui } from '../theme';
+import { announce } from '../utils/announce';
 
 function DownloadButton({ label, a11y, onPress, small }) {
   return (
@@ -109,16 +117,22 @@ function StatusButtons({ played, favorite, onToggleWatched, onToggleFavorite }) 
 
 export default function DetailScreen({ route, navigation }) {
   const { auth } = useAuth();
-  const { downloadMany, isDownloaded } = useDownloads();
+  const { downloads, downloadMany, isDownloaded } = useDownloads();
+  // Téléchargements du compte actif, lus par le chargement quand le serveur ne
+  // répond pas (fiche construite depuis le téléphone).
+  const downloadsRef = useRef(downloads);
+  downloadsRef.current = downloads;
   // Téléchargement unitaire (film, épisode) par le code partagé : annonce
   // « Téléchargement de … lancé » et annonce vocale en cas d'échec ; action à
   // 3 états des épisodes (télécharger / annuler / supprimer).
   const { startDownload, downloadActionFor } = useItemActions();
-  // Positions gardées sur le téléphone : la fiche se re-rend quand l'une change,
-  // pour que « vu » (boutons, actions des épisodes) dise la même chose que les cartes.
-  useLocalProgressVersion();
-  const playedNow = (it) =>
-    effectiveStatus(it?.UserData, it?.RunTimeTicks, peekLocalProgress(it?.Id)).played;
+  // Statuts partagés (changements faits à la main ailleurs, positions gardées
+  // sur le téléphone) : la fiche se re-rend quand l'un change, pour que « vu »
+  // et « favori » (boutons, actions des épisodes) disent la même chose que les
+  // cartes de tous les onglets.
+  useStatusVersion();
+  const playedNow = (it) => statusOf(it).played;
+  const favoriteNow = (it) => statusOf(it).favorite;
   const { itemId, title } = route.params;
   const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
   const loadedRef = useRef(false); // la fiche a déjà été affichée une fois
@@ -136,6 +150,12 @@ export default function DetailScreen({ route, navigation }) {
   // Erreur de chargement (serveur injoignable…) : affichée avec « Réessayer »
   // au lieu d'un spinner qui tournerait indéfiniment.
   const [error, setError] = useState(null);
+  // Dernière actualisation silencieuse en échec : ligne « Hors ligne : contenu
+  // non actualisé » ; heure du dernier chargement réussi (fenêtre de fraîcheur).
+  const [stale, setStale] = useState(false);
+  const staleRef = useRef(false);
+  staleRef.current = stale;
+  const lastOkRef = useRef(0);
 
   useLayoutEffect(() => {
     navigation.setOptions({ title: title || 'Détail' });
@@ -158,6 +178,7 @@ export default function DetailScreen({ route, navigation }) {
       (async () => {
         const it = await api.getItem(auth.server, auth.token, auth.userId, itemId);
         if (!alive) return;
+        reconcileFromServer([it]);
         setItem(it);
         setError(null);
         // Un dossier ou une collection n'a pas de saisons : on renvoie vers
@@ -179,6 +200,7 @@ export default function DetailScreen({ route, navigation }) {
               Object.keys(episodesRef.current).map(async (seasonId) => {
                 try {
                   const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, it.Id, seasonId);
+                  reconcileFromServer(eps);
                   if (alive) setEpisodesBySeason((m) => ({ ...m, [seasonId]: eps }));
                 } catch {
                   // Échec silencieux : on garde les épisodes déjà affichés.
@@ -188,9 +210,38 @@ export default function DetailScreen({ route, navigation }) {
           }
         }
         loadedRef.current = true;
+        lastOkRef.current = Date.now();
+        setStale(false);
       })()
         .catch((e) => {
-          if (alive && !silent) setError(e?.message || 'Chargement de la fiche impossible.');
+          if (!alive) return;
+          // Serveur injoignable à l'ouverture : la fiche se construit depuis les
+          // téléchargements quand c'est possible (repris de Lissen : fetchBook).
+          if (!silent && e?.offline) {
+            const local = Object.values(downloadsRef.current || {}).filter(
+              (d) => d.status === 'done'
+            );
+            const movie = local.find((d) => d.item?.Id === itemId);
+            if (movie) {
+              // Film téléchargé : nom, durée, lecture du fichier local. Pas de
+              // résumé (il n'est pas gardé avec le téléchargement).
+              setItem(movie.item);
+              setError(null);
+              setStale(true);
+              loadedRef.current = true;
+              return;
+            }
+            const episode = local.find((d) => d.item?.SeriesId === itemId);
+            if (episode) {
+              // Série : on ouvre ses épisodes téléchargés.
+              navigation.replace('DownloadFolder', { series: episode.item.SeriesName || 'Série' });
+              return;
+            }
+          }
+          if (!silent) setError(e?.message || 'Chargement de la fiche impossible.');
+          // Actualisation silencieuse en échec : on le signale (ligne « Hors
+          // ligne : contenu non actualisé »), l'affichage reste.
+          else setStale(true);
         })
         .finally(() => {
           if (alive && !silent) {
@@ -205,56 +256,58 @@ export default function DetailScreen({ route, navigation }) {
     [auth, itemId, navigation, focusTitle]
   );
 
-  useFocusEffect(useCallback(() => load({ silent: loadedRef.current }), [load]));
+  // Retour sur la fiche : rechargée seulement si le dernier chargement réussi
+  // date de plus d'une minute (ou a échoué) ; les statuts partagés gardent
+  // l'affichage juste entre-temps.
+  useFocusEffect(
+    useCallback(() => {
+      if (!loadedRef.current) return load();
+      if (!shouldRefresh(lastOkRef.current, staleRef.current)) return undefined;
+      return load({ silent: true });
+    }, [load])
+  );
+  // Retour du réseau : la fiche affichée se remet à jour en silence.
+  useBackOnline(() => load({ silent: true }));
 
-  // Marquer vu / non vu et favori — l'état est mis à jour localement tout de suite
-  // pour que TalkBack annonce le résultat sans attendre le serveur.
+  // Marquer vu / non vu et favori : appliqué PARTOUT tout de suite (magasin
+  // partagé des statuts), annoncé sans attendre le serveur, annulé s'il refuse.
   async function toggleWatched() {
     const next = !playedNow(item);
-    setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: next } }));
-    AccessibilityInfo.announceForAccessibility(next ? 'Marqué comme vu' : 'Marqué comme non vu');
+    setStatusOverride(item.Id, { Played: next });
+    announce(next ? 'Marqué comme vu' : 'Marqué comme non vu');
     try {
       await api.setPlayed(auth.server, auth.token, auth.userId, item.Id, next);
       // Choix explicite accepté par le serveur : une ancienne position locale
       // ne doit plus le contredire.
       forgetLocalProgress(item.Id);
     } catch {
-      setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, Played: !next } }));
-      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+      clearStatusOverride(item.Id, 'Played');
+      announce('Échec de la mise à jour');
     }
   }
 
   async function toggleFavorite() {
-    const next = !item.UserData?.IsFavorite;
-    setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, IsFavorite: next } }));
-    AccessibilityInfo.announceForAccessibility(next ? 'Ajouté aux favoris' : 'Retiré des favoris');
+    const next = !favoriteNow(item);
+    setStatusOverride(item.Id, { IsFavorite: next });
+    announce(next ? 'Ajouté aux favoris' : 'Retiré des favoris');
     try {
       await api.setFavorite(auth.server, auth.token, auth.userId, item.Id, next);
     } catch {
-      setItem((prev) => ({ ...prev, UserData: { ...prev.UserData, IsFavorite: !next } }));
-      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+      clearStatusOverride(item.Id, 'IsFavorite');
+      announce('Échec de la mise à jour');
     }
   }
 
-  // Bascule vu/favori pour un épisode de la liste (mise à jour immédiate à
-  // l'écran, annulée si le serveur refuse).
+  // Bascule vu/favori pour un épisode de la liste : même magasin partagé.
   async function toggleEpisode(ep, field) {
     const isPlayed = field === 'Played';
-    const next = !(isPlayed ? playedNow(ep) : ep.UserData?.IsFavorite);
-    const patch = (v) =>
-      setEpisodesBySeason((prev) => {
-        const copy = {};
-        for (const k of Object.keys(prev)) {
-          copy[k] = prev[k].map((e) =>
-            e.Id === ep.Id
-              ? { ...e, UserData: { ...e.UserData, [isPlayed ? 'Played' : 'IsFavorite']: v } }
-              : e
-          );
-        }
-        return copy;
-      });
-    patch(next);
-    AccessibilityInfo.announceForAccessibility(
+    const key = isPlayed ? 'Played' : 'IsFavorite';
+    const next = !(isPlayed ? playedNow(ep) : favoriteNow(ep));
+    setStatusOverride(ep.Id, { [key]: next });
+    const patch = (v) => {
+      if (v !== next) clearStatusOverride(ep.Id, key); // refus du serveur : retour à l'état d'avant
+    };
+    announce(
       isPlayed
         ? next
           ? `${ep.Name} marqué vu`
@@ -272,7 +325,7 @@ export default function DetailScreen({ route, navigation }) {
       }
     } catch {
       patch(!next);
-      AccessibilityInfo.announceForAccessibility('Échec de la mise à jour');
+      announce('Échec de la mise à jour');
     }
   }
 
@@ -282,11 +335,11 @@ export default function DetailScreen({ route, navigation }) {
     const willOpen = !openSeasons[season.Id];
     setOpenSeasons((o) => ({ ...o, [season.Id]: willOpen }));
     if (!willOpen) {
-      AccessibilityInfo.announceForAccessibility(`${season.Name} replié`);
+      announce(`${season.Name} replié`);
       return;
     }
     if (episodesBySeason[season.Id]) {
-      AccessibilityInfo.announceForAccessibility(
+      announce(
         `${season.Name} déplié, ${episodesBySeason[season.Id].length} épisodes`
       );
       return;
@@ -295,9 +348,9 @@ export default function DetailScreen({ route, navigation }) {
     try {
       const eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, season.Id);
       setEpisodesBySeason((m) => ({ ...m, [season.Id]: eps }));
-      AccessibilityInfo.announceForAccessibility(`${season.Name} déplié, ${eps.length} épisodes`);
+      announce(`${season.Name} déplié, ${eps.length} épisodes`);
     } catch {
-      AccessibilityInfo.announceForAccessibility('Échec du chargement des épisodes');
+      announce('Échec du chargement des épisodes');
     } finally {
       setLoadingSeasons((l) => ({ ...l, [season.Id]: false }));
     }
@@ -322,18 +375,18 @@ export default function DetailScreen({ route, navigation }) {
     } else if (failed > 0) {
       msg += `, ${plural(failed, 'échec')}`;
     }
-    AccessibilityInfo.announceForAccessibility(msg);
+    announce(msg);
   }
 
   async function downloadSeason(season) {
-    AccessibilityInfo.announceForAccessibility(`Préparation du téléchargement de ${season.Name}…`);
+    announce(`Préparation du téléchargement de ${season.Name}…`);
     let eps = episodesBySeason[season.Id];
     if (!eps) {
       try {
         eps = await api.getEpisodes(auth.server, auth.token, auth.userId, item.Id, season.Id);
         setEpisodesBySeason((m) => ({ ...m, [season.Id]: eps }));
       } catch {
-        AccessibilityInfo.announceForAccessibility('Échec du chargement de la saison');
+        announce('Échec du chargement de la saison');
         return;
       }
     }
@@ -342,7 +395,7 @@ export default function DetailScreen({ route, navigation }) {
   }
 
   async function downloadSeries() {
-    AccessibilityInfo.announceForAccessibility('Préparation du téléchargement de la série entière…');
+    announce('Préparation du téléchargement de la série entière…');
     const sum = { started: 0, skipped: 0, failed: 0, nospace: false };
     for (const s of seasons) {
       if (sum.nospace) break; // plus de place : saisons suivantes non lancées
@@ -354,7 +407,7 @@ export default function DetailScreen({ route, navigation }) {
         sum.failed += r.failed;
         sum.nospace = sum.nospace || !!r.nospace;
       } catch {
-        AccessibilityInfo.announceForAccessibility(`${s.Name} n'a pas pu être lue`);
+        announce(`${s.Name} n'a pas pu être lue`);
       }
     }
     announceQueued('Série entière', sum);
@@ -369,7 +422,7 @@ export default function DetailScreen({ route, navigation }) {
         onPress: () => toggleEpisode(ep, 'Played'),
       },
       {
-        name: ep.UserData?.IsFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+        name: favoriteNow(ep) ? 'Retirer des favoris' : 'Ajouter aux favoris',
         onPress: () => toggleEpisode(ep, 'Favorite'),
       },
     ];
@@ -435,9 +488,10 @@ export default function DetailScreen({ route, navigation }) {
           downloaded={isDownloaded(item.Id)}
           onDownload={() => startDownload(item)}
         />
+        <StaleBanner visible={stale} />
         <StatusButtons
           played={playedNow(item)}
-          favorite={!!item.UserData?.IsFavorite}
+          favorite={favoriteNow(item)}
           onToggleWatched={toggleWatched}
           onToggleFavorite={toggleFavorite}
         />
@@ -452,9 +506,10 @@ export default function DetailScreen({ route, navigation }) {
       {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
 
       <DownloadButton label="Télécharger la série entière" onPress={downloadSeries} />
+      <StaleBanner visible={stale} />
       <StatusButtons
-        played={!!item.UserData?.Played}
-        favorite={!!item.UserData?.IsFavorite}
+        played={playedNow(item)}
+        favorite={favoriteNow(item)}
         onToggleWatched={toggleWatched}
         onToggleFavorite={toggleFavorite}
       />

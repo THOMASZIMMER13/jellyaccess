@@ -11,7 +11,7 @@
  * libellé explicite, et tous les écrans sont pensés pour un lecteur d'écran.
  */
 import React, { useEffect, useRef } from 'react';
-import { View, Text, ActivityIndicator, StyleSheet, Linking, AccessibilityInfo, AppState } from 'react-native';
+import { View, Text, ActivityIndicator, StyleSheet, Linking, AppState } from 'react-native';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -41,7 +41,9 @@ import RecordingsScreen from './src/screens/RecordingsScreen';
 import RecordingPlayerScreen from './src/screens/RecordingPlayerScreen';
 import * as api from './src/api/jellyfin';
 import { flushPendingProgress } from './src/utils/localProgress';
+import { onReconnect, notifyBackOnline } from './src/utils/connectivity';
 import { colors, isLight } from './src/theme';
+import { announce } from './src/utils/announce';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -65,10 +67,10 @@ function FileOpenHandler() {
           name = url.split('/').pop() || name;
         }
         const n = await importFromUri(url, name);
-        AccessibilityInfo.announceForAccessibility(`${n} chaînes importées`);
+        announce(`${n} chaînes importées`);
         if (navigationRef.isReady()) navigationRef.navigate('TV en direct');
       } catch (e) {
-        AccessibilityInfo.announceForAccessibility(
+        announce(
           `Import impossible : ${e?.message || 'fichier illisible'}`
         );
       }
@@ -115,6 +117,8 @@ function HomeStack() {
       <Stack.Screen name="HomeMain" component={HomeScreen} options={{ title: 'Accueil' }} />
       <Stack.Screen name="LibraryItems" component={LibraryItemsScreen} />
       <Stack.Screen name="Detail" component={DetailScreen} />
+      {/* Fiche hors ligne d'une série : ses épisodes téléchargés. */}
+      <Stack.Screen name="DownloadFolder" component={DownloadFolderScreen} />
       <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
@@ -126,6 +130,8 @@ function LibraryStack() {
       <Stack.Screen name="LibraryMain" component={LibraryScreen} options={{ title: 'Bibliothèque' }} />
       <Stack.Screen name="LibraryItems" component={LibraryItemsScreen} />
       <Stack.Screen name="Detail" component={DetailScreen} />
+      {/* Fiche hors ligne d'une série : ses épisodes téléchargés. */}
+      <Stack.Screen name="DownloadFolder" component={DownloadFolderScreen} />
       <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
@@ -136,6 +142,8 @@ function SearchStack() {
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="SearchMain" component={SearchScreen} options={{ title: 'Recherche' }} />
       <Stack.Screen name="Detail" component={DetailScreen} />
+      {/* Fiche hors ligne d'une série : ses épisodes téléchargés. */}
+      <Stack.Screen name="DownloadFolder" component={DownloadFolderScreen} />
       <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
@@ -237,13 +245,33 @@ function Root() {
 
   // Positions de lecture prises hors ligne : renvoyées au serveur au démarrage
   // et à chaque retour de l'app au premier plan (si le serveur répond).
+  // Et, comme dans Lissen, dès que le RÉSEAU REVIENT, sans attendre une
+  // relance de l'app : la position part, et c'est annoncé s'il y en avait.
   useEffect(() => {
     if (!auth) return;
     flushPendingProgress(auth);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') flushPendingProgress(auth);
     });
-    return () => sub.remove();
+    const offReconnect = onReconnect(() => {
+      flushPendingProgress(auth)
+        .then(({ sent }) => {
+          if (sent > 0) {
+            announce(
+              `Connexion rétablie, ${sent} position${sent > 1 ? 's' : ''} de lecture envoyée${
+                sent > 1 ? 's' : ''
+              } au serveur`
+            );
+          }
+        })
+        .catch((e) => console.warn('[App] envoi des positions impossible', e?.message))
+        // Ensuite seulement, les écrans affichés relisent le serveur.
+        .finally(notifyBackOnline);
+    });
+    return () => {
+      sub.remove();
+      offReconnect();
+    };
   }, [auth]);
 
   if (loading) {

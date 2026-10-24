@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -6,18 +6,22 @@ import {
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
-  Alert,
-  AccessibilityInfo,
-} from 'react-native';
+  Alert,} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
+import StaleBanner from '../components/StaleBanner';
 import { useItemActions } from '../hooks/useItemActions';
 import { useScreenFocus } from '../hooks/useA11yFocus';
+import { useBackOnline } from '../hooks/useBackOnline';
+import { useStatusVersion } from '../hooks/useItemStatus';
+import { statusOf, reconcileFromServer } from '../utils/statusStore';
+import { shouldRefresh } from '../utils/freshness';
 import { colors, spacing } from '../theme';
+import { announce } from '../utils/announce';
 
 export default function HomeScreen({ navigation }) {
   const { auth } = useAuth();
@@ -26,6 +30,12 @@ export default function HomeScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  // Dernière actualisation silencieuse en échec (« Hors ligne : contenu non
+  // actualisé ») et heure du dernier chargement réussi (fenêtre de fraîcheur).
+  const [stale, setStale] = useState(false);
+  const staleRef = useRef(false);
+  staleRef.current = stale;
+  const lastOkRef = useRef(0);
 
   const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
   const loadedRef = useRef(false); // l'accueil a déjà été affiché une fois
@@ -37,10 +47,10 @@ export default function HomeScreen({ navigation }) {
 
   // `silent` : rafraîchissement en arrière-plan (retour sur l'écran, après un
   // favori…). La liste reste montée, avec son défilement et le focus TalkBack ;
-  // un échec laisse simplement les données déjà affichées.
-  // Renvoie false si le chargement a été annulé (rien n'a été affiché).
+  // un échec laisse les données déjà affichées et le signale (StaleBanner).
+  // Renvoie 'ok', 'failed' ou 'aborted' (annulé : rien n'a été affiché).
   const load = useCallback(async ({ silent = false } = {}) => {
-    if (!auth) return true;
+    if (!auth) return 'ok';
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -51,13 +61,16 @@ export default function HomeScreen({ navigation }) {
     try {
       views = await api.getViews(auth.server, auth.token, auth.userId, { signal });
     } catch (e) {
-      if (signal.aborted) return false;
-      if (silent) return true;
+      if (signal.aborted) return 'aborted';
+      if (silent) {
+        setStale(true);
+        return 'failed';
+      }
       setError(e.message || 'Serveur injoignable.');
       setSections([]);
-      return true;
+      return 'failed';
     }
-    if (signal.aborted) return false;
+    if (signal.aborted) return 'aborted';
     setError(null);
     const [resume, favorites, collections, playlists] = await Promise.all([
       api.getResume(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
@@ -65,7 +78,9 @@ export default function HomeScreen({ navigation }) {
       api.getCollections(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getPlaylists(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
     ]);
-    if (signal.aborted) return false;
+    if (signal.aborted) return 'aborted';
+    // Le serveur confirme (ou contredit) les statuts changés à la main.
+    reconcileFromServer([...resume, ...favorites]);
     // `key` stable par section : SectionList préfixe la clé de chaque carte par
     // celle de sa section (son index sinon, qui se décale quand une section
     // apparaît ou disparaît).
@@ -76,13 +91,35 @@ export default function HomeScreen({ navigation }) {
     if (playlists.length) secs.push({ key: 'playlists', title: 'Playlists', data: playlists, kind: 'folder' });
     secs.push({ key: 'library', title: 'Bibliothèques', data: api.orderViews(views), kind: 'library' });
     setSections(secs);
-    return true;
+    lastOkRef.current = Date.now();
+    setStale(false);
+    return 'ok';
   }, [auth]);
+
+  // Statuts partagés (vu, favori) appliqués tout de suite aux sections : un
+  // favori retiré quitte « Favoris », un titre marqué vu quitte « Reprendre la
+  // lecture », sans attendre la réponse du serveur.
+  const statusVersion = useStatusVersion();
+  const shownSections = useMemo(
+    () =>
+      sections
+        .map((s) => {
+          if (s.kind === 'favorites') return { ...s, data: s.data.filter((i) => statusOf(i).favorite) };
+          if (s.kind === 'resume') return { ...s, data: s.data.filter((i) => !statusOf(i).played) };
+          return s;
+        })
+        .filter((s) => s.kind === 'library' || s.data.length > 0),
+    // statusVersion : recalcul à chaque changement de statut partagé.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sections, statusVersion]
+  );
 
   // Après un favori ou un « vu », on recharge l'accueil pour que les statuts
   // annoncés restent justes. L'état de téléchargement, lui, est local et suivi
   // en direct (badge + actions), sans rechargement.
   const reloadSilently = useCallback(() => load({ silent: true }), [load]);
+  // Retour du réseau : l'accueil affiché se remet à jour en silence.
+  useBackOnline(reloadSilently);
   const { actionsFor, hintFor } = useItemActions(reloadSilently);
 
   // Spinner plein écran au premier affichage seulement ; ensuite, chaque retour
@@ -90,14 +127,16 @@ export default function HomeScreen({ navigation }) {
   useFocusEffect(
     useCallback(() => {
       if (loadedRef.current) {
-        reloadSilently();
+        // Fenêtre de fraîcheur : pas de rechargement si le dernier a réussi
+        // il y a moins d'une minute.
+        if (shouldRefresh(lastOkRef.current, staleRef.current)) reloadSilently();
         return;
       }
       setLoading(true);
-      load().then((done) => {
+      load().then((result) => {
         // Annulé (écran quitté, ou relancé entre-temps) : le chargement
         // suivant se chargera de l'affichage.
-        if (!done) return;
+        if (result === 'aborted') return;
         loadedRef.current = true;
         setLoading(false);
         focusTitle();
@@ -105,10 +144,24 @@ export default function HomeScreen({ navigation }) {
     }, [load, reloadSilently, focusTitle])
   );
 
+  // « Tirer pour actualiser » : la liste reste affichée pendant la requête,
+  // puis le résultat est annoncé.
   async function onRefresh() {
     setRefreshing(true);
-    await load();
+    const result = await load({ silent: true });
     setRefreshing(false);
+    if (result === 'ok') announce('Accueil actualisé');
+    else if (result === 'failed') announce('Actualisation impossible');
+  }
+
+  // « Réessayer » depuis l'écran d'erreur : chargement complet.
+  async function onRetry() {
+    setLoading(true);
+    const result = await load();
+    if (result !== 'aborted') {
+      setLoading(false);
+      focusTitle();
+    }
   }
 
   function dropFromSection(kind, itemId) {
@@ -132,11 +185,11 @@ export default function HomeScreen({ navigation }) {
           style: 'destructive',
           onPress: async () => {
             dropFromSection('resume', item.Id);
-            AccessibilityInfo.announceForAccessibility(`${item.Name} retiré de la liste`);
+            announce(`${item.Name} retiré de la liste`);
             try {
               await api.removeFromResume(auth.server, auth.token, auth.userId, item.Id);
             } catch {
-              AccessibilityInfo.announceForAccessibility('Le serveur a refusé, la liste est rétablie');
+              announce('Le serveur a refusé, la liste est rétablie');
               reloadSilently();
             }
           },
@@ -189,7 +242,7 @@ export default function HomeScreen({ navigation }) {
     return (
       <ErrorView
         message={error}
-        onRetry={onRefresh}
+        onRetry={onRetry}
         hasLocalContent={hasLocal}
         onViewDownloads={() => navigation.navigate('Téléchargements')}
       />
@@ -200,14 +253,15 @@ export default function HomeScreen({ navigation }) {
     <SectionList
       style={styles.list}
       contentContainerStyle={styles.content}
-      sections={sections}
+      sections={shownSections}
       keyExtractor={(item) => item.Id}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
       }
+      ListHeaderComponent={<StaleBanner visible={stale} />}
       renderSectionHeader={({ section }) => (
         <Text
-          ref={section === sections[0] ? titleRef : undefined}
+          ref={section === shownSections[0] ? titleRef : undefined}
           style={styles.sectionHeader}
           accessibilityRole="header"
         >

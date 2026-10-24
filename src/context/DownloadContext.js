@@ -28,7 +28,6 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AccessibilityInfo } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   createDownloadTask,
@@ -39,6 +38,9 @@ import {
 } from '@kesha-antonov/react-native-background-downloader';
 import * as api from '../api/jellyfin';
 import { useAuth } from './AuthContext';
+import { reconcileFromServer } from '../utils/statusStore';
+import { shouldRefresh } from '../utils/freshness';
+import { announce } from '../utils/announce';
 
 const DownloadContext = createContext(null);
 const DownloadProgressContext = createContext(null);
@@ -360,7 +362,7 @@ export function DownloadProvider({ children }) {
         .done(({ location }) => {
           finalizeDone(id, item, location, task.metadata?.owner || null);
           clearActive(id);
-          AccessibilityInfo.announceForAccessibility(`${item.Name || 'Téléchargement'} terminé`);
+          announce(`${item.Name || 'Téléchargement'} terminé`);
           try {
             completeHandler(id);
           } catch (e) {
@@ -376,7 +378,7 @@ export function DownloadProvider({ children }) {
           // téléchargeur interne : message ENOSPC / « No space left on device ».
           const noSpace =
             errorCode === 1006 || /INSUFFICIENT_SPACE|ENOSPC|No space left/i.test(String(error || ''));
-          AccessibilityInfo.announceForAccessibility(
+          announce(
             noSpace
               ? `Espace de stockage insuffisant : ${item.Name || 'le téléchargement'} n'a pas pu être téléchargé`
               : `Échec du téléchargement de ${item.Name || ''}`.trim()
@@ -445,7 +447,7 @@ export function DownloadProvider({ children }) {
         return existing;
       } catch (e) {
         logWarn('ré-attachement des tâches impossible', e);
-        AccessibilityInfo.announceForAccessibility('Impossible de retrouver les téléchargements en cours');
+        announce('Impossible de retrouver les téléchargements en cours');
         return null;
       }
     }
@@ -570,7 +572,7 @@ export function DownloadProvider({ children }) {
           if (free > 0 && free - reserved < needed) {
             activeRef.current.delete(item.Id);
             if (!quiet) {
-              AccessibilityInfo.announceForAccessibility(
+              announce(
                 `Espace insuffisant pour ${item.Name || 'ce téléchargement'} : ${gigas(needed)} nécessaires, ${gigas(
                   Math.max(0, free - reserved)
                 )} disponibles`
@@ -623,14 +625,14 @@ export function DownloadProvider({ children }) {
       } catch (e) {
         // Échec : la tâche continue ; on ne prétend pas l'avoir mise en pause.
         logWarn('mise en pause impossible', e);
-        AccessibilityInfo.announceForAccessibility(
+        announce(
           `Impossible de mettre en pause ${item.Name || 'ce téléchargement'}`
         );
         return;
       }
       setPaused((p) => ({ ...p, [itemId]: item }));
       unmarkActive(itemId);
-      AccessibilityInfo.announceForAccessibility(`${item.Name || 'Téléchargement'} mis en pause`);
+      announce(`${item.Name || 'Téléchargement'} mis en pause`);
     },
     [unmarkActive]
   );
@@ -653,12 +655,12 @@ export function DownloadProvider({ children }) {
           logWarn('reprise impossible', e);
           unmarkActive(itemId);
           if (item) setPaused((p) => ({ ...p, [itemId]: item }));
-          AccessibilityInfo.announceForAccessibility(
+          announce(
             `Impossible de reprendre ${item?.Name || 'ce téléchargement'}`
           );
           return;
         }
-        AccessibilityInfo.announceForAccessibility(`Reprise du téléchargement de ${item?.Name || ''}`.trim());
+        announce(`Reprise du téléchargement de ${item?.Name || ''}`.trim());
       } else if (item) {
         // Tâche perdue (app fermée) : on relance depuis le début.
         activeRef.current.delete(itemId);
@@ -742,7 +744,7 @@ export function DownloadProvider({ children }) {
           // L'entrée disparaît quand même de la liste ; le fichier restant sera
           // repris par le nettoyage des fichiers orphelins.
           logWarn('suppression du fichier impossible', e);
-          AccessibilityInfo.announceForAccessibility(
+          announce(
             `Le fichier de ${entry.item?.Name || 'ce téléchargement'} n'a pas pu être effacé`
           );
         }
@@ -793,11 +795,17 @@ export function DownloadProvider({ children }) {
   // du compte actif (vu, position, favori — changés ailleurs : autre appareil,
   // site web). Par lots de 50 identifiants ; hors ligne, rien n'est changé et
   // rien n'est annoncé.
-  const refreshDownloadedUserData = useCallback(async () => {
+  // `ifStale` (retour sur l'onglet) : rien si la dernière mise à jour réussie
+  // pour ce compte date de moins d'une minute (fenêtre de fraîcheur). Sans
+  // argument (après une action, retour du réseau) : toujours faite.
+  const userDataOkRef = useRef({ key: null, at: 0 });
+  const refreshDownloadedUserData = useCallback(async ({ ifStale = false } = {}) => {
     const a = auth;
     const own = ownerOf(a);
     if (!own) return;
     const key = ownerKey(own);
+    const last = userDataOkRef.current;
+    if (ifStale && last.key === key && !shouldRefresh(last.at, false)) return;
     const ids = Object.keys(visibleRef.current).filter(
       (id) => visibleRef.current[id]?.status === 'done'
     );
@@ -806,6 +814,7 @@ export function DownloadProvider({ children }) {
       for (let i = 0; i < ids.length; i += 50) {
         const batch = ids.slice(i, i + 50);
         const items = await api.getItems(a.server, a.token, a.userId, { Ids: batch.join(',') });
+        reconcileFromServer(items);
         for (const it of items) {
           if (it?.Id && it.UserData) fresh[it.Id] = slimUserData(it.UserData);
         }
@@ -814,6 +823,7 @@ export function DownloadProvider({ children }) {
       if (!e?.offline) logWarn('statut des téléchargements non mis à jour', e);
       return;
     }
+    userDataOkRef.current = { key, at: Date.now() };
     const changed = Object.keys(fresh).filter(
       (id) => JSON.stringify(visibleRef.current[id]?.item?.UserData) !== JSON.stringify(fresh[id])
     );

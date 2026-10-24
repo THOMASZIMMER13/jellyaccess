@@ -5,9 +5,7 @@ import {
   SectionList,
   Pressable,
   StyleSheet,
-  ActivityIndicator,
-  AccessibilityInfo,
-  Alert,
+  ActivityIndicator,  Alert,
   RefreshControl,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -19,6 +17,7 @@ import { useScreenFocus } from '../hooks/useA11yFocus';
 import * as recorder from '../api/recorder';
 import { tapFeedback } from '../utils/haptics';
 import { colors, spacing, moreActionsHint, ui } from '../theme';
+import { announce } from '../utils/announce';
 
 const STATUS_LABEL = {
   pending: 'Programmé',
@@ -45,7 +44,7 @@ function announceChanges(before, after) {
     else if (j.status === 'interrupted') msgs.push(`${name} : enregistrement interrompu`);
     else if (j.status === 'recording' && was === 'pending') msgs.push(`${name} : enregistrement démarré`);
   }
-  if (msgs.length) AccessibilityInfo.announceForAccessibility(msgs.join('. '));
+  if (msgs.length) announce(msgs.join('. '));
 }
 
 function when(epoch) {
@@ -87,8 +86,10 @@ export default function RecordingsScreen({ navigation }) {
         setJobs(list);
         setError(null);
         if (before && silent) announceChanges(before, list);
+        return true;
       } catch (e) {
         if (!silent) setError(e.message || 'Service injoignable.');
+        return false;
       }
     },
     [settings]
@@ -122,14 +123,25 @@ export default function RecordingsScreen({ navigation }) {
     }, [load, focusTitle])
   );
 
+  // « Tirer pour actualiser » : la liste reste affichée, le résultat est
+  // annoncé.
   async function onRefresh() {
     setRefreshing(true);
-    await load();
+    const ok = await load({ silent: true });
     setRefreshing(false);
+    announce(ok ? 'Enregistrements actualisés' : 'Actualisation impossible');
+  }
+
+  // « Réessayer » depuis l'écran d'erreur : chargement complet.
+  async function onRetry() {
+    setLoading(true);
+    await load();
+    setLoading(false);
+    focusTitle();
   }
 
   function goSchedule() {
-    AccessibilityInfo.announceForAccessibility(
+    announce(
       'Choisis une chaîne, touche-la deux fois et maintiens, puis « Programmer un enregistrement »'
     );
     navigation.navigate('LiveTVMain');
@@ -155,7 +167,7 @@ export default function RecordingsScreen({ navigation }) {
           onPress: async () => {
             try {
               await recorder.cancelRecording(settings, job.id);
-              AccessibilityInfo.announceForAccessibility(`${job.name} ${isPending ? 'supprimé' : 'arrêté'}`);
+              announce(`${job.name} ${isPending ? 'supprimé' : 'arrêté'}`);
               load();
             } catch (e) {
               Alert.alert('Erreur', e.message || 'Opération impossible.');
@@ -175,7 +187,7 @@ export default function RecordingsScreen({ navigation }) {
         onPress: async () => {
           try {
             await recorder.deleteRecording(settings, job.id);
-            AccessibilityInfo.announceForAccessibility(`${job.name} supprimé`);
+            announce(`${job.name} supprimé`);
             load();
           } catch (e) {
             Alert.alert('Erreur', e.message || 'Suppression impossible.');
@@ -189,7 +201,7 @@ export default function RecordingsScreen({ navigation }) {
     recorder
       .extendRecording(settings, job.id, deltaSec)
       .then((r) => {
-        AccessibilityInfo.announceForAccessibility(
+        announce(
           `Durée mise à jour : ${Math.round((r?.duration || 0) / 60)} minutes`
         );
         load();
@@ -261,7 +273,7 @@ export default function RecordingsScreen({ navigation }) {
       <ErrorView
         title="Service d'enregistrement injoignable"
         message={error}
-        onRetry={onRefresh}
+        onRetry={onRetry}
       />
     );
   }

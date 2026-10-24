@@ -5,7 +5,7 @@ import { imageUrl } from '../api/jellyfin';
 import { useAuth } from '../context/AuthContext';
 import { useActionMenu } from '../context/ActionMenuContext';
 import { useDownloads, useItemProgress } from '../context/DownloadContext';
-import { useEffectiveStatus } from '../hooks/useLocalProgress';
+import { useItemStatus } from '../hooks/useItemStatus';
 
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, libellé TalkBack riche.
 /**
@@ -68,11 +68,12 @@ function MediaCard({
     item.Type === 'Episode' ? 'Épisode' :
     item.Type === 'Season' ? 'Saison' : '';
 
-  // Statut effectif : serveur + position gardée sur le téléphone (lecture hors
-  // ligne, envoi en attente), suivi en direct dans tous les onglets.
-  const status = useEffectiveStatus(item);
+  // Statut effectif : changement fait à la main n'importe où (favori, vu),
+  // serveur, et position gardée sur le téléphone — suivi en direct dans tous
+  // les onglets.
+  const status = useItemStatus(item);
   const played = status.played;
-  const favorite = !!item.UserData?.IsFavorite;
+  const favorite = status.favorite;
   // Progression en cours : utile à entendre pour savoir où on en est.
   const pct = status.percent;
   const inProgress = !played && pct > 0;
