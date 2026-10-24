@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
+  AppState,
 } from 'react-native';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
@@ -1099,6 +1100,26 @@ export default function PlayerScreen({ route, navigation }) {
     else AccessibilityInfo.announceForAccessibility(dir > 0 ? 'Dernier chapitre' : 'Premier chapitre');
   }
 
+  // Copie de la position sur le téléphone, tout de suite, à la PAUSE et quand
+  // l'app passe en ARRIÈRE-PLAN : si Android ferme l'app ensuite, la position
+  // n'est pas perdue. Marquée « à envoyer » : le serveur la reçoit au prochain
+  // rapport, à l'arrêt, ou au retour du réseau.
+  const saveNowLocally = useCallback(() => {
+    const id = loadedItemIdRef.current;
+    if (!id) return;
+    const ticks = Math.floor(readPositionSec(id) * api.TICKS_PER_SECOND);
+    if (ticks > 0) saveLocalProgress(id, ticks, { pending: true, auth: authRef.current });
+  }, [readPositionSec]);
+  useEffect(() => {
+    if (!isPlaying && ready) saveNowLocally();
+  }, [isPlaying, ready, saveNowLocally]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') saveNowLocally();
+    });
+    return () => sub.remove();
+  }, [saveNowLocally]);
+
   // Rapport de progression au serveur toutes les ~15 s, pour UNE session de
   // lecture (session et méthode figées pour la durée de l'effet). Un changement
   // de session (`sessionTag` : bascule vers le fichier local, repli après une
@@ -1134,10 +1155,15 @@ export default function PlayerScreen({ route, navigation }) {
       try {
         paused = !player.playing;
       } catch {}
+      // Copie locale D'ABORD (« à envoyer »), sans attendre le réseau : hors
+      // ligne, la requête peut mettre du temps à échouer. Confirmée ensuite si
+      // le serveur l'a reçue.
+      saveLocalProgress(itemId, ticks, { pending: true, auth: a });
       api
         .reportProgress(a.server, a.token, itemId, ticks, paused, session, method, streamsNow())
-        // Toujours une copie locale ; « à envoyer » si le serveur ne l'a pas reçue.
-        .then((ok) => saveLocalProgress(itemId, ticks, { pending: !ok, auth: a }));
+        .then((ok) => {
+          if (ok) saveLocalProgress(itemId, ticks, { pending: false, auth: a });
+        });
     }, 15000);
     return () => {
       clearInterval(progressReportRef.current);

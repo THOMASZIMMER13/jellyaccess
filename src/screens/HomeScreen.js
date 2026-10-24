@@ -3,6 +3,7 @@ import {
   View,
   Text,
   SectionList,
+  Pressable,
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
@@ -22,12 +23,21 @@ import { useStatusVersion } from '../hooks/useItemStatus';
 import { statusOf, reconcileFromServer } from '../utils/statusStore';
 import { forgetLocalProgress } from '../utils/localProgress';
 import { shouldRefresh } from '../utils/freshness';
-import { colors, spacing } from '../theme';
+import { colors, spacing, ui } from '../theme';
+import { buildOfflineSections } from '../utils/offlineHome';
 import { announce } from '../utils/announce';
 
 export default function HomeScreen({ navigation }) {
   const { auth } = useAuth();
   const { downloads } = useDownloads();
+  const downloadsRef = useRef(downloads);
+  downloadsRef.current = downloads;
+  // Accueil hors ligne (serveur injoignable) : sections construites depuis
+  // les téléchargements ; remplacé par l'accueil du serveur dès qu'il répond.
+  const [offline, setOffline] = useState(false);
+  const offlineRef = useRef(false);
+  offlineRef.current = offline;
+  const offlineErrorRef = useRef(false); // dernière erreur : serveur injoignable
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -64,10 +74,23 @@ export default function HomeScreen({ navigation }) {
       views = await api.getViews(auth.server, auth.token, auth.userId, { signal });
     } catch (e) {
       if (signal.aborted) return 'aborted';
+      // Serveur injoignable au lancement (ou déjà en mode hors ligne) :
+      // l'accueil se construit depuis les téléchargements.
+      if (e?.offline && (!silent || offlineRef.current)) {
+        const offlineSecs = buildOfflineSections(downloadsRef.current);
+        if (offlineSecs) {
+          setSections(offlineSecs);
+          setOffline(true);
+          setStale(true);
+          setError(null);
+          return 'failed';
+        }
+      }
       if (silent) {
         setStale(true);
         return 'failed';
       }
+      offlineErrorRef.current = !!e?.offline;
       setError(e.message || 'Serveur injoignable.');
       setSections([]);
       return 'failed';
@@ -113,6 +136,8 @@ export default function HomeScreen({ navigation }) {
     if (playlists.length) secs.push({ key: 'playlists', title: 'Playlists', data: playlists, kind: 'folder' });
     secs.push({ key: 'library', title: 'Bibliothèques', data: api.orderViews(views), kind: 'library' });
     setSections(secs);
+    setOffline(false);
+    offlineErrorRef.current = false;
     lastOkRef.current = Date.now();
     setStale(false);
     return 'ok';
@@ -127,7 +152,7 @@ export default function HomeScreen({ navigation }) {
       sections
         .map((s) => {
           if (s.kind === 'favorites') return { ...s, data: s.data.filter((i) => statusOf(i).favorite) };
-          if (s.kind === 'resume' || s.kind === 'nextup') {
+          if (s.kind === 'resume' || s.kind === 'nextup' || s.kind === 'offlineResume' || s.kind === 'offlineNext') {
             return { ...s, data: s.data.filter((i) => !statusOf(i).played) };
           }
           return s;
@@ -137,6 +162,20 @@ export default function HomeScreen({ navigation }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sections, statusVersion]
   );
+
+  // Hors ligne : l'accueil suit les téléchargements et les positions du
+  // téléphone (retour du lecteur, suppression). Au lancement, la liste des
+  // téléchargements peut arriver APRÈS l'échec du serveur : l'écran d'erreur
+  // laisse alors la place à l'accueil hors ligne.
+  useEffect(() => {
+    if (!offlineRef.current && !(error && offlineErrorRef.current)) return;
+    const offlineSecs = buildOfflineSections(downloads);
+    if (!offlineSecs) return;
+    setSections(offlineSecs);
+    setOffline(true);
+    setStale(true);
+    setError(null);
+  }, [downloads, error, statusVersion]);
 
   // Après un favori ou un « vu », on recharge l'accueil pour que les statuts
   // annoncés restent justes. L'état de téléchargement, lui, est local et suivi
@@ -288,6 +327,26 @@ export default function HomeScreen({ navigation }) {
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
       }
       ListHeaderComponent={<StaleBanner visible={stale} />}
+      ListEmptyComponent={
+        offline ? <Text style={styles.offlineEmpty}>Rien en cours de lecture dans tes téléchargements.</Text> : null
+      }
+      ListFooterComponent={
+        offline ? (
+          <Pressable
+            style={({ pressed }) => [styles.offlineBtn, pressed && ui.pressed]}
+            onPress={() => navigation.navigate('Téléchargements')}
+            android_ripple={ui.ripple}
+            hitSlop={ui.hitSlop}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Voir tous les téléchargements"
+          >
+            <Text style={styles.offlineBtnText} accessible={false}>
+              Voir tous les téléchargements
+            </Text>
+          </Pressable>
+        ) : null
+      }
       renderSectionHeader={({ section }) => (
         <Text
           ref={section === shownSections[0] ? titleRef : undefined}
@@ -317,6 +376,19 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   loadingText: { color: colors.textDim, marginTop: spacing.md, fontSize: 15 },
+  offlineEmpty: { color: colors.textDim, fontSize: 16, marginTop: spacing.lg },
+  offlineBtn: {
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: 10,
+    padding: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    marginTop: spacing.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  offlineBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
   sectionHeader: {
     color: colors.text,
     fontSize: 22,
