@@ -120,6 +120,63 @@ function StatusButtons({ played, favorite, onToggleWatched, onToggleFavorite }) 
   );
 }
 
+// Note sur 10, une décimale, virgule française (8,0).
+function formatRating(r) {
+  return (Math.round(r * 10) / 10).toFixed(1).replace('.', ',');
+}
+
+// Ligne courte sous le titre : années, statut, classification, note. Lue
+// avec des virgules, affichée avec des points médians.
+function InfoHead({ item }) {
+  const bits = [];
+  const start = item.ProductionYear;
+  const end = item.EndDate ? new Date(item.EndDate).getFullYear() : null;
+  if (item.Type === 'Series' && start && end && end !== start) bits.push(`${start} – ${end}`);
+  else if (start) bits.push(String(start));
+  if (item.Type === 'Series' && item.Status === 'Ended') bits.push('série terminée');
+  if (item.Type === 'Series' && item.Status === 'Continuing') bits.push('en production');
+  if (item.OfficialRating) bits.push(`classification ${item.OfficialRating}`);
+  if (item.CommunityRating) bits.push(`note ${formatRating(item.CommunityRating)} sur 10`);
+  if (!bits.length) return null;
+  return (
+    <Text style={styles.info} accessibilityLabel={bits.join(', ').replace(' – ', ' à ')}>
+      {bits.join(' · ')}
+    </Text>
+  );
+}
+
+// Détails après les boutons : genres, chaîne ou studio, réalisation,
+// distribution (8 premiers acteurs, avec leur rôle).
+const MAX_ACTORS = 8;
+function InfoDetails({ item }) {
+  const lines = [];
+  if (item.Genres?.length) lines.push(`Genres : ${item.Genres.join(', ')}`);
+  const studios = (item.Studios || []).map((s) => s.Name).filter(Boolean);
+  if (studios.length) lines.push(`${item.Type === 'Series' ? 'Chaîne' : 'Studio'} : ${studios.join(', ')}`);
+  const people = item.People || [];
+  const directors = people.filter((p) => p.Type === 'Director').map((p) => p.Name);
+  if (directors.length) lines.push(`Réalisation : ${directors.join(', ')}`);
+  const actors = people.filter((p) => p.Type === 'Actor');
+  if (actors.length) {
+    const shown = actors
+      .slice(0, MAX_ACTORS)
+      .map((p) => (p.Role ? `${p.Name} (${p.Role})` : p.Name))
+      .join(', ');
+    const more = actors.length - MAX_ACTORS;
+    lines.push(`Avec : ${shown}${more > 0 ? `, et ${more} autre${more > 1 ? 's' : ''}` : ''}`);
+  }
+  if (!lines.length) return null;
+  return (
+    <View style={styles.infoBlock}>
+      {lines.map((l) => (
+        <Text key={l} style={styles.info}>
+          {l}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
 export default function DetailScreen({ route, navigation }) {
   const { auth } = useAuth();
   const { downloads, downloadMany, isDownloaded, removeDownload } = useDownloads();
@@ -130,7 +187,7 @@ export default function DetailScreen({ route, navigation }) {
   // Téléchargement unitaire (film, épisode) par le code partagé : annonce
   // « Téléchargement de … lancé » et annonce vocale en cas d'échec ; action à
   // 3 états des épisodes (télécharger / annuler / supprimer).
-  const { startDownload, downloadActionFor } = useItemActions();
+  const { startDownload, downloadActionFor, actionsFor, hintFor } = useItemActions();
   // Statuts partagés (changements faits à la main ailleurs, positions gardées
   // sur le téléphone) : la fiche se re-rend quand l'un change, pour que « vu »
   // et « favori » (boutons, actions des épisodes) disent la même chose que les
@@ -143,6 +200,8 @@ export default function DetailScreen({ route, navigation }) {
   const loadedRef = useRef(false); // la fiche a déjà été affichée une fois
 
   const [item, setItem] = useState(null);
+  // Titres similaires proposés par le serveur (films et séries).
+  const [similar, setSimilar] = useState([]);
   const [seasons, setSeasons] = useState([]);
   // Saisons en ACCORDÉON : chaque saison se déplie sur place (comme l'onglet
   // Téléchargements). Épisodes chargés à la première ouverture.
@@ -186,6 +245,17 @@ export default function DetailScreen({ route, navigation }) {
         reconcileFromServer([it]);
         setItem(it);
         setError(null);
+        if (it.Type === 'Movie' || it.Type === 'Series') {
+          // Sans bloquer la fiche ; un échec laisse simplement la section absente.
+          api
+            .getSimilar(auth.server, auth.token, auth.userId, it.Id)
+            .then((list) => {
+              if (!alive) return;
+              reconcileFromServer(list);
+              setSimilar(list);
+            })
+            .catch(() => {});
+        }
         // Un dossier ou une collection n'a pas de saisons : on renvoie vers
         // l'écran de liste, qui prend son nom comme en-tête.
         if (it.IsFolder && it.Type !== 'Series') {
@@ -451,6 +521,43 @@ export default function DetailScreen({ route, navigation }) {
   // saison téléchargée » ; une partie → télécharger le reste / supprimer ce qui
   // est là. Les épisodes en cours comptent comme restants (downloadMany ne les
   // relance pas).
+  // Bouton(s) de téléchargement de la série. Le serveur donne le nombre
+  // total d'épisodes (RecursiveItemCount) : série complète sur le téléphone →
+  // « Supprimer la série téléchargée » ; une partie → télécharger le reste /
+  // supprimer ce qui est là. Total inconnu : « Télécharger la série entière ».
+  function seriesDownloadButtons() {
+    const key = 'series-dl';
+    const n = seriesDownloadedIds.length;
+    const total = item?.RecursiveItemCount || 0;
+    const plural = (k) => `${k} épisode${k > 1 ? 's' : ''}`;
+    if (n === 0) {
+      return <DownloadButton ref={refFor(key)} label="Télécharger la série entière" onPress={downloadSeries} />;
+    }
+    if (total > 0 && n >= total) {
+      return (
+        <DownloadButton
+          ref={refFor(key)}
+          label={`Supprimer la série téléchargée (${plural(n)})`}
+          onPress={() => confirmRemoveMany(item.Name, seriesDownloadedIds, key)}
+        />
+      );
+    }
+    const rest = total > 0 ? total - n : 0;
+    return (
+      <>
+        <DownloadButton
+          ref={refFor(key)}
+          label={rest > 0 ? `Télécharger les ${plural(rest)} restant${rest > 1 ? 's' : ''}` : 'Télécharger la série entière'}
+          onPress={downloadSeries}
+        />
+        <DownloadButton
+          label={`Supprimer les ${plural(n)} téléchargé${n > 1 ? 's' : ''}${total > 0 ? ` sur ${total}` : ''}`}
+          onPress={() => confirmRemoveMany(item.Name, seriesDownloadedIds, key)}
+        />
+      </>
+    );
+  }
+
   function seasonDownloadButtons(season, eps, loadingEps) {
     const key = `season-dl:${season.Id}`;
     const doneIds = loadingEps ? [] : eps.filter((e) => isDownloaded(e.Id)).map((e) => e.Id);
@@ -537,12 +644,39 @@ export default function DetailScreen({ route, navigation }) {
     );
   }
 
+  // Titres similaires : film → lecture, série → sa fiche (empilée, retour
+  // à celle-ci).
+  function openSimilar(s) {
+    markOpened(`sim:${s.Id}`);
+    if (s.Type === 'Movie' || s.Type === 'Episode') navigation.navigate('Player', { itemId: s.Id });
+    else navigation.push('Detail', { itemId: s.Id, title: s.Name });
+  }
+  const similarSection = similar.length ? (
+    <>
+      <Text style={styles.subHeader} accessibilityRole="header">
+        Titres similaires
+      </Text>
+      {similar.map((s) => (
+        <MediaCard
+          key={`sim:${s.Id}`}
+          ref={refFor(`sim:${s.Id}`)}
+          item={s}
+          onPress={() => openSimilar(s)}
+          hint={hintFor(s)}
+          trackDownload
+          actions={actionsFor(s)}
+        />
+      ))}
+    </>
+  ) : null;
+
   // Film : bouton lecture + téléchargement directs.
   if (item.Type === 'Movie') {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
         <Text ref={titleRef} accessible={true} style={styles.title} accessibilityRole="header">{item.Name}</Text>
         <Text style={styles.meta}>{formatDuration(item.RunTimeTicks)}</Text>
+        <InfoHead item={item} />
         {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
         <Pressable
           style={({ pressed }) => [styles.playBtn, pressed && ui.pressed]}
@@ -570,6 +704,8 @@ export default function DetailScreen({ route, navigation }) {
           onToggleWatched={toggleWatched}
           onToggleFavorite={toggleFavorite}
         />
+        <InfoDetails item={item} />
+        {similarSection}
       </ScrollView>
     );
   }
@@ -578,15 +714,10 @@ export default function DetailScreen({ route, navigation }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <Text ref={titleRef} accessible={true} style={styles.title} accessibilityRole="header">{item.Name}</Text>
+      <InfoHead item={item} />
       {item.Overview ? <Text style={styles.overview}>{item.Overview}</Text> : null}
 
-      <DownloadButton ref={refFor('series-dl')} label="Télécharger la série entière" onPress={downloadSeries} />
-      {seriesDownloadedIds.length > 0 ? (
-        <DownloadButton
-          label={`Supprimer la série téléchargée (${seriesDownloadedIds.length} épisode${seriesDownloadedIds.length > 1 ? 's' : ''})`}
-          onPress={() => confirmRemoveMany(item.Name, seriesDownloadedIds, 'series-dl')}
-        />
-      ) : null}
+      {seriesDownloadButtons()}
       <StaleBanner visible={stale} />
       <StatusButtons
         played={playedNow(item)}
@@ -594,6 +725,7 @@ export default function DetailScreen({ route, navigation }) {
         onToggleWatched={toggleWatched}
         onToggleFavorite={toggleFavorite}
       />
+      <InfoDetails item={item} />
 
       <Text style={styles.subHeader} accessibilityRole="header">Saisons</Text>
       {seasons.map((s) => {
@@ -634,6 +766,7 @@ export default function DetailScreen({ route, navigation }) {
           </View>
         );
       })}
+      {similarSection}
     </ScrollView>
   );
 }
@@ -646,6 +779,8 @@ const styles = StyleSheet.create({
   epsLoading: { alignItems: 'center', marginVertical: spacing.md },
   title: { color: colors.text, fontSize: 28, fontWeight: '800', marginBottom: spacing.xs },
   meta: { color: colors.textDim, fontSize: 15, marginBottom: spacing.md },
+  info: { color: colors.textDim, fontSize: 15, lineHeight: 21, marginBottom: spacing.sm },
+  infoBlock: { marginTop: spacing.md },
   overview: { color: colors.textDim, fontSize: 15, lineHeight: 22, marginBottom: spacing.lg },
   subHeader: { color: colors.text, fontSize: 20, fontWeight: '700', marginTop: spacing.lg, marginBottom: spacing.sm },
   playBtn: {

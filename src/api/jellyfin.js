@@ -225,6 +225,42 @@ export function getNextUp(server, token, userId, { signal } = {}) {
   return request(server, `/Shows/NextUp?${q}`, { token, signal }).then((r) => r.Items || []);
 }
 
+// Ajouts récents d'une bibliothèque (comme l'accueil web de Jellyfin). Pour
+// les séries, le serveur regroupe : il renvoie la série, ou la saison quand
+// plusieurs épisodes d'une même saison viennent d'arriver.
+export function getLatest(server, token, userId, parentId, { signal } = {}) {
+  const q = new URLSearchParams({
+    ParentId: parentId,
+    Limit: 16,
+    Fields: 'PrimaryImageAspectRatio',
+    EnableUserData: 'true',
+  }).toString();
+  return request(server, `/Users/${userId}/Items/Latest?${q}`, { token, signal }).then((r) =>
+    Array.isArray(r) ? r : []
+  );
+}
+
+// Titres similaires à un film ou une série (proposés par le serveur).
+export function getSimilar(server, token, userId, itemId, { signal } = {}) {
+  const q = new URLSearchParams({
+    userId,
+    limit: 12,
+    Fields: 'PrimaryImageAspectRatio',
+  }).toString();
+  return request(server, `/Items/${itemId}/Similar?${q}`, { token, signal }).then((r) => r.Items || []);
+}
+
+// Genres présents dans un dossier (bibliothèque), triés par nom.
+export function getGenres(server, token, userId, parentId, { signal } = {}) {
+  const q = new URLSearchParams({
+    userId,
+    parentId,
+    SortBy: 'SortName',
+    SortOrder: 'Ascending',
+  }).toString();
+  return request(server, `/Genres?${q}`, { token, signal }).then((r) => r.Items || []);
+}
+
 // Playlists de l'utilisateur (dossiers navigables).
 export function getPlaylists(server, token, userId, { signal } = {}) {
   return getItems(

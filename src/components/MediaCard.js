@@ -76,7 +76,14 @@ function MediaCard({
   const favorite = status.favorite;
   // Progression en cours : utile à entendre pour savoir où on en est.
   const pct = status.percent;
-  const inProgress = !played && pct > 0;
+  // Série ou saison : le nombre d'épisodes non vus (donné par le serveur) dit
+  // mieux où on en est qu'un pourcentage.
+  const isShowFolder = item.Type === 'Series' || item.Type === 'Season';
+  const unplayedCount = isShowFolder && !played ? item.UserData?.UnplayedItemCount || 0 : 0;
+  const inProgress = !played && pct > 0 && !isShowFolder;
+  const unplayedText = unplayedCount
+    ? `${unplayedCount} épisode${unplayedCount > 1 ? 's' : ''} non vu${unplayedCount > 1 ? 's' : ''}`
+    : null;
 
   // Pour un épisode : saison + numéro — surtout utile dans « Reprendre la
   // lecture » pour savoir OÙ on en est (ex. « saison 1, épisode 3 »).
@@ -91,7 +98,9 @@ function MediaCard({
   const parts = [];
   if (typeLabel) parts.push(typeLabel);
   parts.push(item.Name);
-  if (item.Type === 'Episode' && item.SeriesName) parts.push(`de ${item.SeriesName}`);
+  if ((item.Type === 'Episode' || item.Type === 'Season') && item.SeriesName) {
+    parts.push(`de ${item.SeriesName}`);
+  }
   // Saison/épisode annoncés seulement si aucun sous-titre explicite (la fiche
   // série passe déjà « Épisode N » via subtitleOverride).
   if (!subtitleOverride && episodeBits.length) parts.push(...episodeBits);
@@ -101,6 +110,7 @@ function MediaCard({
   // Statuts annoncés : sans eux, impossible de savoir ce qu'on a déjà regardé.
   if (played) parts.push('vu');
   else if (inProgress) parts.push(`commencé, ${Math.round(pct)} pour cent`);
+  if (unplayedText) parts.push(unplayedText);
   if (favorite) parts.push('favori');
   if (badgeA11y) parts.push(badgeA11y);
   const a11yLabel = parts.join(', ');
@@ -109,9 +119,14 @@ function MediaCard({
     subtitleOverride ||
     (item.Type === 'Episode'
       ? [item.SeriesName, episodeBits.join(', ')].filter(Boolean).join(' — ')
-      : typeLabel);
+      : item.Type === 'Season'
+        ? [typeLabel, item.SeriesName].filter(Boolean).join(' — ')
+        : typeLabel);
 
-  const marks = [played ? 'Vu' : inProgress ? `${Math.round(pct)} %` : null, favorite ? 'Favori' : null]
+  const marks = [
+    played ? 'Vu' : inProgress ? `${Math.round(pct)} %` : unplayedText,
+    favorite ? 'Favori' : null,
+  ]
     .filter(Boolean)
     .join(' · ');
 

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
+import { useActionMenu } from '../context/ActionMenuContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
@@ -62,6 +63,10 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [filter, setFilter] = useState('');
   const [error, setError] = useState(null);
   const [sortKey, setSortKey] = useState('name');
+  // Filtre par genre : genres de CE dossier, lus sur le serveur ; null = tous.
+  const [genres, setGenres] = useState([]);
+  const [genre, setGenre] = useState(null); // { Id, Name }
+  const showActionMenu = useActionMenu();
   const loadingRef = useRef(false);
   const sort = SORTS.find((s) => s.key === sortKey) || SORTS[0];
   const { titleRef, refFor, markOpened, focusTitle } = useScreenFocus();
@@ -95,12 +100,44 @@ export default function LibraryItemsScreen({ route, navigation }) {
         Limit: limit,
       };
       if (sort.Filters) params.Filters = sort.Filters;
+      if (genre) params.GenreIds = genre.Id;
       return api.getItemsPage(auth.server, auth.token, auth.userId, params);
     },
-    [auth, parentId, sort]
+    [auth, parentId, sort, genre]
   );
 
-  const loadKey = `${parentId}|${sort.key}`;
+  const loadKey = `${parentId}|${sort.key}|${genre?.Id || ''}`;
+
+  // Genres du dossier (le bouton « Genre » n'apparaît que s'il y en a).
+  useEffect(() => {
+    let alive = true;
+    api
+      .getGenres(auth.server, auth.token, auth.userId, parentId)
+      .then((g) => {
+        if (alive) setGenres(g);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [auth, parentId]);
+
+  function applyGenre(g) {
+    setGenre(g ? { Id: g.Id, Name: g.Name } : null);
+    announce(g ? `Genre ${g.Name}` : 'Tous les genres');
+  }
+
+  // Choix du genre dans le menu d'actions (liste défilante, lue par TalkBack).
+  function chooseGenre() {
+    selectionFeedback();
+    showActionMenu('Choisir un genre', () => [
+      { name: genre ? 'Tous les genres' : 'Tous les genres, choisi', onPress: () => applyGenre(null) },
+      ...genres.map((g) => ({
+        name: genre?.Id === g.Id ? `${g.Name}, choisi` : g.Name,
+        onPress: () => applyGenre(g),
+      })),
+    ]);
+  }
 
   // Chargement complet (spinner) à l'ouverture, au changement de tri et sur
   // « Réessayer ». `silent` (retour sur l'écran, après un favori ou un « vu ») :
@@ -277,6 +314,26 @@ export default function LibraryItemsScreen({ route, navigation }) {
               </Pressable>
             ))}
           </View>
+          {genres.length ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.sortChip,
+                styles.genreBtn,
+                genre && styles.sortChipActive,
+                pressed && ui.pressed,
+              ]}
+              onPress={chooseGenre}
+              android_ripple={ui.ripple}
+              hitSlop={ui.hitSlop}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={genre ? `Genre : ${genre.Name}. Changer de genre` : 'Filtrer par genre : tous les genres'}
+            >
+              <Text style={[styles.sortChipText, genre && styles.sortChipTextActive]} accessible={false}>
+                {genre ? `Genre : ${genre.Name}` : 'Genre : tous'}
+              </Text>
+            </Pressable>
+          ) : null}
           <Text ref={titleRef} style={styles.count}>
             {filtered.length} élément{filtered.length > 1 ? 's' : ''}
             {total > items.length ? ` sur ${total}` : ''}
@@ -337,6 +394,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sortChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  genreBtn: { alignSelf: 'flex-start', marginBottom: spacing.sm },
   sortChipText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   sortChipTextActive: { color: colors.onAccent },
 });

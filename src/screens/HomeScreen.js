@@ -74,19 +74,29 @@ export default function HomeScreen({ navigation }) {
     }
     if (signal.aborted) return 'aborted';
     setError(null);
-    const [resume, nextUpAll, favorites, collections, playlists] = await Promise.all([
+    // Bibliothèques de films et de séries : une rangée « ajouts récents » par
+    // bibliothèque, comme l'accueil web de Jellyfin.
+    const libs = api
+      .orderViews(views)
+      .filter((v) => v.CollectionType === 'movies' || v.CollectionType === 'tvshows');
+    const [resume, nextUpAll, favorites, collections, playlists, latestLists] = await Promise.all([
       api.getResume(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getNextUp(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getFavorites(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getCollections(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getPlaylists(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
+      Promise.all(
+        libs.map((v) =>
+          api.getLatest(auth.server, auth.token, auth.userId, v.Id, { signal }).catch(() => [])
+        )
+      ),
     ]);
     if (signal.aborted) return 'aborted';
     // Le serveur confirme (ou contredit) les statuts changés à la main.
     // « À suivre » sans les épisodes déjà dans « Reprendre la lecture ».
     const resumeIds = new Set(resume.map((i) => i.Id));
     const nextUp = nextUpAll.filter((i) => !resumeIds.has(i.Id));
-    reconcileFromServer([...resume, ...nextUp, ...favorites]);
+    reconcileFromServer([...resume, ...nextUp, ...favorites, ...latestLists.flat()]);
     // `key` stable par section : SectionList préfixe la clé de chaque carte par
     // celle de sa section (son index sinon, qui se décale quand une section
     // apparaît ou disparaît).
@@ -94,6 +104,11 @@ export default function HomeScreen({ navigation }) {
     if (resume.length) secs.push({ key: 'resume', title: 'Reprendre la lecture', data: resume, kind: 'resume' });
     if (nextUp.length) secs.push({ key: 'nextup', title: 'À suivre', data: nextUp, kind: 'nextup' });
     if (favorites.length) secs.push({ key: 'favorites', title: 'Favoris', data: favorites, kind: 'favorites' });
+    libs.forEach((v, i) => {
+      if (latestLists[i]?.length) {
+        secs.push({ key: `latest:${v.Id}`, title: `${v.Name}, ajouts récents`, data: latestLists[i], kind: 'latest' });
+      }
+    });
     if (collections.length) secs.push({ key: 'collections', title: 'Collections', data: collections, kind: 'folder' });
     if (playlists.length) secs.push({ key: 'playlists', title: 'Playlists', data: playlists, kind: 'folder' });
     secs.push({ key: 'library', title: 'Bibliothèques', data: api.orderViews(views), kind: 'library' });
@@ -232,6 +247,9 @@ export default function HomeScreen({ navigation }) {
       navigation.navigate('LibraryItems', { parentId: item.Id, title: item.Name });
     } else if (item.Type === 'Episode' || item.Type === 'Movie') {
       navigation.navigate('Player', { itemId: item.Id });
+    } else if (item.Type === 'Season' && item.SeriesId) {
+      // Saison ajoutée récemment : on ouvre la fiche de sa série.
+      navigation.navigate('Detail', { itemId: item.SeriesId, title: item.SeriesName });
     } else {
       navigation.navigate('Detail', { itemId: item.Id, title: item.Name });
     }
