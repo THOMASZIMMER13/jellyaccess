@@ -20,6 +20,7 @@ import { useScreenFocus } from '../hooks/useA11yFocus';
 import { useBackOnline } from '../hooks/useBackOnline';
 import { useStatusVersion } from '../hooks/useItemStatus';
 import { statusOf, reconcileFromServer } from '../utils/statusStore';
+import { forgetLocalProgress } from '../utils/localProgress';
 import { shouldRefresh } from '../utils/freshness';
 import { colors, spacing } from '../theme';
 import { announce } from '../utils/announce';
@@ -189,6 +190,8 @@ export default function HomeScreen({ navigation }) {
             announce(`${item.Name} retiré de la liste`);
             try {
               await api.removeFromResume(auth.server, auth.token, auth.userId, item.Id);
+              // La copie du téléphone ne doit pas faire revenir la position retirée.
+              forgetLocalProgress(item.Id);
             } catch {
               announce('Le serveur a refusé, la liste est rétablie');
               reloadSilently();

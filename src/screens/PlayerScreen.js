@@ -31,6 +31,7 @@ import {
 import {
   getLocalProgress,
   saveLocalProgress,
+  verifyServerProgress,
   pickResumeTicks,
   flushPendingProgress,
 } from '../utils/localProgress';
@@ -1143,10 +1144,14 @@ export default function PlayerScreen({ route, navigation }) {
       // Déjà signalé par advanceTo avec la bonne position (avant le changement de média).
       if (stopReportedRef.current === itemId) return;
       const ticks = Math.floor(readPositionSec(itemId) * api.TICKS_PER_SECOND);
+      const runTimeTicks = item.RunTimeTicks;
       stopPromiseRef.current = api
         .reportStopped(a.server, a.token, itemId, ticks, session)
-        .then((ok) => {
-          if (ticks > 0) saveLocalProgress(itemId, ticks, { pending: !ok, auth: a });
+        .then(async (ok) => {
+          if (ticks <= 0) return;
+          await saveLocalProgress(itemId, ticks, { pending: !ok, auth: a });
+          // Filet de sécurité : le serveur a-t-il vraiment gardé la position ?
+          if (ok) verifyServerProgress(a, itemId, ticks, runTimeTicks).catch(() => {});
         });
     };
     // sessionTag n'est pas lu : c'est le DÉCLENCHEUR du changement de session.
@@ -1212,10 +1217,14 @@ export default function PlayerScreen({ route, navigation }) {
         const leavingId = leaving.Id;
         const ticks = Math.floor(readPositionSec(leavingId) * api.TICKS_PER_SECOND);
         // Le Start de l'épisode suivant attend ce Stopped (même ordre qu'ailleurs).
+        const leavingRunTime = leaving.RunTimeTicks;
         stopPromiseRef.current = api
           .reportStopped(a.server, a.token, leavingId, ticks, playSessionRef.current)
-          .then((ok) => {
-            if (ticks > 0) saveLocalProgress(leavingId, ticks, { pending: !ok, auth: a });
+          .then(async (ok) => {
+            if (ticks <= 0) return;
+            await saveLocalProgress(leavingId, ticks, { pending: !ok, auth: a });
+            // Filet de sécurité : le serveur a-t-il vraiment gardé la position ?
+            if (ok) verifyServerProgress(a, leavingId, ticks, leavingRunTime).catch(() => {});
           });
         stopReportedRef.current = leavingId;
       }

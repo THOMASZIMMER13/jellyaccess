@@ -85,20 +85,25 @@ function serverPlayedAt(userData) {
 
 /**
  * La position du téléphone doit-elle l'emporter sur celle du serveur ?
- * Règle reprise de Lissen (chooseProgress) : le serveur fait foi. Une position
- * locale déjà reçue par le serveur ne l'emporte JAMAIS, quelle que soit l'heure
- * du téléphone ; seule une position encore EN ATTENTE d'envoi (lecture hors
- * ligne, serveur injoignable) peut gagner, et seulement si elle est plus
- * récente que la dernière lecture connue du serveur (sinon : un autre appareil
- * a lu depuis). Sans données du serveur (hors ligne), la position locale reste.
+ * Règle reprise de Lissen (chooseProgress), avec un filet de sécurité :
+ *  - position EN ATTENTE d'envoi (hors ligne, serveur injoignable, ou serveur
+ *    qui n'a pas gardé la position reçue) : elle gagne si elle est au moins
+ *    aussi récente que la dernière lecture connue du serveur (marge de 2 min :
+ *    le propre rapport de fin de l'app ne compte pas comme une lecture
+ *    ailleurs) ;
+ *  - position déjà REÇUE par le serveur : elle ne gagne que si le serveur n'a
+ *    rien enregistré depuis (sa dernière lecture est nettement plus ANCIENNE
+ *    que la copie du téléphone). C'est le cas d'un serveur qui a répondu
+ *    « OK » sans garder la position. Si un autre appareil a lu après, le
+ *    serveur l'emporte.
+ * Sans données du serveur (hors ligne), la position locale reste.
  */
 function localWins(serverUserData, local) {
   if (!local) return false;
   if (!serverUserData) return true;
-  if (!local.pending) return false;
-  // Même marge que l'envoi : le serveur ne l'emporte que s'il a lu nettement
-  // plus tard (ailleurs), pas à cause du propre rapport de fin de l'app.
-  return serverPlayedAt(serverUserData) <= local.savedAt + CLOCK_MARGIN_MS;
+  const serverAt = serverPlayedAt(serverUserData);
+  if (local.pending) return serverAt <= local.savedAt + CLOCK_MARGIN_MS;
+  return serverAt + CLOCK_MARGIN_MS < local.savedAt;
 }
 
 /**
@@ -203,6 +208,55 @@ export function pickResumeTicks(serverUserData, local) {
   // Terminé (même si une position proche de la fin a été notée juste après) :
   // la prochaine lecture repart du début.
   return local.played ? 0 : local.ticks;
+}
+
+// Filet de sécurité après l'arrêt d'une lecture : délai avant de relire le
+// serveur, écart toléré entre la position envoyée et celle qu'il a gardée.
+const VERIFY_DELAY_MS = 3000;
+const VERIFY_TOLERANCE_TICKS = 30 * api.TICKS_PER_SECOND;
+// Seuils de reprise par défaut de Jellyfin : en dessous de 5 % lus, ou pour
+// une vidéo de moins de 5 minutes, le serveur remet volontairement la
+// position à zéro. On ne le contredit pas.
+const SERVER_MIN_RESUME_PCT = 0.05;
+const SERVER_MIN_RESUME_TICKS = 300 * api.TICKS_PER_SECOND;
+
+/**
+ * Vérifie, quelques secondes après l'arrêt d'une lecture, que le serveur a
+ * VRAIMENT gardé la position qu'il a acceptée. Sinon (écart de plus de 30 s,
+ * élément pas marqué vu), la copie du téléphone est marquée « à envoyer » et
+ * envoyée tout de suite par l'écriture directe de la position (comme une
+ * position prise hors ligne) : la reprise n'est plus perdue et l'élément
+ * apparaît dans « Reprendre la lecture » partout.
+ * Hors ligne au moment de vérifier : rien ; la copie locale reste.
+ */
+export async function verifyServerProgress(auth, itemId, ticks, runTimeTicks) {
+  if (!auth || !itemId || !(ticks > 0)) return;
+  if (runTimeTicks > 0) {
+    if (runTimeTicks < SERVER_MIN_RESUME_TICKS) return;
+    if (ticks < runTimeTicks * SERVER_MIN_RESUME_PCT) return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, VERIFY_DELAY_MS));
+  let sd;
+  try {
+    const items = await api.getItems(auth.server, auth.token, auth.userId, { Ids: itemId });
+    sd = items?.[0]?.UserData;
+  } catch {
+    return;
+  }
+  if (!sd || sd.Played) return; // terminé côté serveur : rien à reprendre
+  if (Math.abs((sd.PlaybackPositionTicks || 0) - ticks) <= VERIFY_TOLERANCE_TICKS) return;
+  const c = await load();
+  const e = c[itemId];
+  // Une position plus récente a été notée entre-temps (relecture) : elle
+  // suivra son propre chemin.
+  if (!e || e.ticks !== Math.floor(ticks)) return;
+  console.warn('[localProgress] position non gardée par le serveur, renvoi', itemId);
+  if (!e.pending) {
+    c[itemId] = { ...e, pending: true };
+    notify();
+    await persist();
+  }
+  await flushPendingProgress(auth);
 }
 
 /**
