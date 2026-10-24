@@ -74,20 +74,25 @@ export default function HomeScreen({ navigation }) {
     }
     if (signal.aborted) return 'aborted';
     setError(null);
-    const [resume, favorites, collections, playlists] = await Promise.all([
+    const [resume, nextUpAll, favorites, collections, playlists] = await Promise.all([
       api.getResume(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
+      api.getNextUp(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getFavorites(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getCollections(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
       api.getPlaylists(auth.server, auth.token, auth.userId, { signal }).catch(() => []),
     ]);
     if (signal.aborted) return 'aborted';
     // Le serveur confirme (ou contredit) les statuts changés à la main.
-    reconcileFromServer([...resume, ...favorites]);
+    // « À suivre » sans les épisodes déjà dans « Reprendre la lecture ».
+    const resumeIds = new Set(resume.map((i) => i.Id));
+    const nextUp = nextUpAll.filter((i) => !resumeIds.has(i.Id));
+    reconcileFromServer([...resume, ...nextUp, ...favorites]);
     // `key` stable par section : SectionList préfixe la clé de chaque carte par
     // celle de sa section (son index sinon, qui se décale quand une section
     // apparaît ou disparaît).
     const secs = [];
     if (resume.length) secs.push({ key: 'resume', title: 'Reprendre la lecture', data: resume, kind: 'resume' });
+    if (nextUp.length) secs.push({ key: 'nextup', title: 'À suivre', data: nextUp, kind: 'nextup' });
     if (favorites.length) secs.push({ key: 'favorites', title: 'Favoris', data: favorites, kind: 'favorites' });
     if (collections.length) secs.push({ key: 'collections', title: 'Collections', data: collections, kind: 'folder' });
     if (playlists.length) secs.push({ key: 'playlists', title: 'Playlists', data: playlists, kind: 'folder' });
@@ -100,14 +105,16 @@ export default function HomeScreen({ navigation }) {
 
   // Statuts partagés (vu, favori) appliqués tout de suite aux sections : un
   // favori retiré quitte « Favoris », un titre marqué vu quitte « Reprendre la
-  // lecture », sans attendre la réponse du serveur.
+  // lecture » et « À suivre », sans attendre la réponse du serveur.
   const statusVersion = useStatusVersion();
   const shownSections = useMemo(
     () =>
       sections
         .map((s) => {
           if (s.kind === 'favorites') return { ...s, data: s.data.filter((i) => statusOf(i).favorite) };
-          if (s.kind === 'resume') return { ...s, data: s.data.filter((i) => !statusOf(i).played) };
+          if (s.kind === 'resume' || s.kind === 'nextup') {
+            return { ...s, data: s.data.filter((i) => !statusOf(i).played) };
+          }
           return s;
         })
         .filter((s) => s.kind === 'library' || s.data.length > 0),

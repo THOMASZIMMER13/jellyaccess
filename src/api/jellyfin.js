@@ -210,6 +210,21 @@ export function getResume(server, token, userId, { signal } = {}) {
   );
 }
 
+// « À suivre » (Next Up de Jellyfin) : pour chaque série en cours, le
+// prochain épisode à regarder une fois le précédent terminé. Les épisodes
+// commencés sont exclus (EnableResumable=false) : ils sont déjà dans
+// « Reprendre la lecture ».
+export function getNextUp(server, token, userId, { signal } = {}) {
+  const q = new URLSearchParams({
+    UserId: userId,
+    Limit: 20,
+    Fields: 'PrimaryImageAspectRatio',
+    EnableUserData: 'true',
+    EnableResumable: 'false',
+  }).toString();
+  return request(server, `/Shows/NextUp?${q}`, { token, signal }).then((r) => r.Items || []);
+}
+
 // Playlists de l'utilisateur (dossiers navigables).
 export function getPlaylists(server, token, userId, { signal } = {}) {
   return getItems(
