@@ -1104,11 +1104,18 @@ export default function PlayerScreen({ route, navigation }) {
   // l'app passe en ARRIÈRE-PLAN : si Android ferme l'app ensuite, la position
   // n'est pas perdue. Marquée « à envoyer » : le serveur la reçoit au prochain
   // rapport, à l'arrêt, ou au retour du réseau.
+  // « À envoyer » seulement si le DERNIER rapport au serveur a échoué (hors
+  // ligne) : en ligne, le serveur reçoit déjà la position (rapports, arrêt),
+  // et une copie marquée « à envoyer » à tort serait ensuite écrite de force
+  // sur le serveur (épisodes vus qui revenaient avec quelques secondes).
+  const lastReportOkRef = useRef(null); // null : aucun rapport encore
   const saveNowLocally = useCallback(() => {
     const id = loadedItemIdRef.current;
     if (!id) return;
     const ticks = Math.floor(readPositionSec(id) * api.TICKS_PER_SECOND);
-    if (ticks > 0) saveLocalProgress(id, ticks, { pending: true, auth: authRef.current });
+    if (ticks > 0) {
+      saveLocalProgress(id, ticks, { pending: lastReportOkRef.current !== true, auth: authRef.current });
+    }
   }, [readPositionSec]);
   useEffect(() => {
     if (!isPlaying && ready) saveNowLocally();
@@ -1162,6 +1169,7 @@ export default function PlayerScreen({ route, navigation }) {
       api
         .reportProgress(a.server, a.token, itemId, ticks, paused, session, method, streamsNow())
         .then((ok) => {
+          lastReportOkRef.current = !!ok;
           if (ok) saveLocalProgress(itemId, ticks, { pending: false, auth: a });
         });
     }, 15000);
@@ -1174,6 +1182,7 @@ export default function PlayerScreen({ route, navigation }) {
       stopPromiseRef.current = api
         .reportStopped(a.server, a.token, itemId, ticks, session)
         .then(async (ok) => {
+          lastReportOkRef.current = !!ok;
           if (ticks <= 0) return;
           await saveLocalProgress(itemId, ticks, { pending: !ok, auth: a });
           // Filet de sécurité : le serveur a-t-il vraiment gardé la position ?

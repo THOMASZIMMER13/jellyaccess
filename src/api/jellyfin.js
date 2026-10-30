@@ -715,12 +715,38 @@ export async function resolvePlayback(
   };
 }
 
-// URL de téléchargement : fichier d'origine s'il est déjà en MP4/MOV, sinon
-// conversion en MP4 par le serveur (copie des flux compatibles → CPU léger).
+// Le fichier d'origine peut-il être gardé TEL QUEL au téléchargement ?
+// Oui si son conteneur (MKV, WebM…), sa vidéo et TOUTES ses pistes audio sont
+// lisibles par le téléphone (AC3 / E-AC3 seulement avec le réglage « Mon
+// téléphone décode le Dolby »). Le fichier garde alors son index de
+// navigation, toutes ses pistes audio (audiodescription comprise) et ses
+// sous-titres. Flux inconnus : non (conversion, sans risque).
+const DOWNLOAD_VIDEO_CODECS = /^(h264|hevc|h265|vp9)$/i;
+export function canKeepOriginalForDownload(item, { dolby = false } = {}) {
+  const ms = item?.MediaSources?.[0];
+  const container = ms?.Container || item?.Container;
+  if (!isDirectPlayContainer(container)) return false;
+  const streams = ms?.MediaStreams || item?.MediaStreams || [];
+  const videos = streams.filter((s) => s.Type === 'Video');
+  const audios = streams.filter((s) => s.Type === 'Audio');
+  if (!videos.length) return false;
+  const audioOk = new RegExp(`^(aac|mp3|flac|alac|opus|vorbis${dolby ? '|ac3|eac3' : ''})$`, 'i');
+  return (
+    videos.every((s) => DOWNLOAD_VIDEO_CODECS.test(s.Codec || '')) &&
+    audios.every((s) => audioOk.test(s.Codec || ''))
+  );
+}
+
+// URL de téléchargement : fichier d'origine s'il est déjà en MP4/MOV, ou si
+// `keepOriginal` (voir canKeepOriginalForDownload). Sinon conversion par le
+// serveur (vidéo copiée, audio converti en AAC si besoin) en MPEG-TS : un MP4
+// produit à la volée est « fragmenté » SANS index, et le lecteur Android ne
+// pouvait ni avancer ni reprendre à une position dans ces fichiers. Un TS
+// complet se parcourt sans index (recherche dans le fichier).
 // Sans jeton : la tâche de téléchargement envoie `mediaHeaders(token)`.
-export function downloadUrl(server, itemId, container) {
+export function downloadUrl(server, itemId, container, { keepOriginal = false } = {}) {
   const base = server.replace(/\/$/, '');
-  if (DOWNLOAD_AS_IS_CONTAINERS.test(container || '')) {
+  if (keepOriginal || DOWNLOAD_AS_IS_CONTAINERS.test(container || '')) {
     return `${base}/Videos/${itemId}/stream?static=true`;
   }
   const params = new URLSearchParams({
@@ -731,7 +757,7 @@ export function downloadUrl(server, itemId, container) {
     AllowAudioStreamCopy: 'true',
     static: 'false',
   });
-  return `${base}/Videos/${itemId}/stream.mp4?${params.toString()}`;
+  return `${base}/Videos/${itemId}/stream.ts?${params.toString()}`;
 }
 
 // Suivi de la progression côté serveur (reprendre plus tard, sur tous les appareils).

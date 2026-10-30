@@ -54,7 +54,11 @@ export default function DownloadsScreen({ navigation }) {
   // Retour du réseau : statuts relus aussitôt (positions envoyées juste avant).
   useBackOnline(refreshDownloadedUserData);
   const done = Object.values(downloads).filter((d) => d.status === 'done');
-  const pausedList = Object.values(paused || {});
+  // `paused` range l'ÉLÉMENT lui-même ({ Id, Name… }), pas une entrée
+  // { item } : lire p.item faisait planter l'écran dès qu'un téléchargement
+  // était en pause. Élément sans nom (tâche reprise sans ses informations) :
+  // libellé générique.
+  const pausedList = Object.values(paused || {}).filter((p) => p?.Id);
 
   // Films à part ; séries regroupées en DOSSIERS (une entrée par série ayant au
   // moins un épisode téléchargé). On descend ensuite Saison → épisodes.
@@ -221,18 +225,18 @@ export default function DownloadsScreen({ navigation }) {
                 En pause ({pausedList.length})
               </Text>
               {pausedList.map((p) => (
-                <View key={p.item.Id} style={styles.rowBtns}>
+                <View key={p.Id} style={styles.rowBtns}>
                   <Text style={styles.pausedName} numberOfLines={1}>
-                    {p.item.Name}
+                    {displayName(p) || 'Téléchargement en pause'}
                   </Text>
                   <Pressable
                     style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
                     android_ripple={ui.ripple}
                     hitSlop={ui.hitSlop}
-                    onPress={() => resumeDownload(p.item.Id)}
+                    onPress={() => resumeDownload(p.Id)}
                     accessible={true}
                     accessibilityRole="button"
-                    accessibilityLabel={`Reprendre le téléchargement de ${p.item.Name}`}
+                    accessibilityLabel={`Reprendre le téléchargement de ${displayName(p) || 'cet élément'}`}
                   >
                     <Text style={styles.smallBtnText} accessible={false}>
                       Reprendre
@@ -242,10 +246,10 @@ export default function DownloadsScreen({ navigation }) {
                     style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
                     android_ripple={ui.ripple}
                     hitSlop={ui.hitSlop}
-                    onPress={() => cancelDownload(p.item.Id)}
+                    onPress={() => cancelDownload(p.Id)}
                     accessible={true}
                     accessibilityRole="button"
-                    accessibilityLabel={`Annuler le téléchargement de ${p.item.Name}`}
+                    accessibilityLabel={`Annuler le téléchargement de ${displayName(p) || 'cet élément'}`}
                   >
                     <Text style={styles.cancelText} accessible={false}>
                       Annuler

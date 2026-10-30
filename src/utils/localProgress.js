@@ -103,6 +103,8 @@ function localWins(serverUserData, local) {
   if (!serverUserData) return true;
   const serverAt = serverPlayedAt(serverUserData);
   if (local.pending) return serverAt <= local.savedAt + CLOCK_MARGIN_MS;
+  // Une copie déjà reçue ne contredit jamais un « vu » du serveur.
+  if (serverUserData.Played) return false;
   return serverAt + CLOCK_MARGIN_MS < local.savedAt;
 }
 
@@ -218,7 +220,19 @@ const VERIFY_TOLERANCE_TICKS = 30 * api.TICKS_PER_SECOND;
 // une vidéo de moins de 5 minutes, le serveur remet volontairement la
 // position à zéro. On ne le contredit pas.
 const SERVER_MIN_RESUME_PCT = 0.05;
+const SERVER_MAX_RESUME_PCT = 0.9;
 const SERVER_MIN_RESUME_TICKS = 300 * api.TICKS_PER_SECOND;
+
+// Ce que Jellyfin ferait lui-même d'une position (seuils par défaut) :
+// 'none' (sous 5 %, ou vidéo de moins de 5 min : remise à zéro), 'played'
+// (au-delà de 90 % : marqué vu) ou 'resume'. Durée inconnue : 'resume'.
+function serverRuleFor(ticks, runTimeTicks) {
+  if (!(runTimeTicks > 0)) return 'resume';
+  if (runTimeTicks < SERVER_MIN_RESUME_TICKS) return 'none';
+  if (ticks < runTimeTicks * SERVER_MIN_RESUME_PCT) return 'none';
+  if (ticks >= runTimeTicks * SERVER_MAX_RESUME_PCT) return 'played';
+  return 'resume';
+}
 
 /**
  * Vérifie, quelques secondes après l'arrêt d'une lecture, que le serveur a
@@ -287,13 +301,18 @@ export async function flushPendingProgress(auth) {
 
     // Statut actuel du serveur pour tous les éléments en attente.
     const serverData = {};
+    const runTimes = {};
     try {
       const ids = pending.map(([id]) => id);
       for (let i = 0; i < ids.length; i += 50) {
         const items = await api.getItems(auth.server, auth.token, auth.userId, {
           Ids: ids.slice(i, i + 50).join(','),
         });
-        for (const it of items) if (it?.Id) serverData[it.Id] = it.UserData || null;
+        for (const it of items) {
+          if (!it?.Id) continue;
+          serverData[it.Id] = it.UserData || null;
+          runTimes[it.Id] = it.RunTimeTicks || 0;
+        }
       }
     } catch (err) {
       console.warn('[localProgress] statut serveur illisible, envoi reporté', err?.message);
@@ -309,13 +328,17 @@ export async function flushPendingProgress(auth) {
       // après le « vu » gardé ici) et un léger décalage d'horloge ne comptent
       // pas comme une lecture ailleurs.
       const serverNewer = serverPlayedAt(sd) > e.savedAt + CLOCK_MARGIN_MS;
-      if (alreadyThere || serverNewer) {
+      // Position : mêmes seuils que Jellyfin. Sous 5 % (ou vidéo courte) il
+      // l'aurait remise à zéro : on ne la force pas (c'est ce qui faisait
+      // revenir des épisodes vus avec quelques secondes). Au-delà de 90 % : vu.
+      const rule = e.played || e.unplayed ? null : serverRuleFor(e.ticks, runTimes[id]);
+      if (alreadyThere || serverNewer || rule === 'none') {
         if (c[id] && c[id].savedAt === e.savedAt) delete c[id];
         kept++;
         continue;
       }
       try {
-        if (e.played) {
+        if (e.played || rule === 'played') {
           await api.setPlayed(auth.server, auth.token, auth.userId, id, true);
         } else if (e.unplayed) {
           await api.setPlayed(auth.server, auth.token, auth.userId, id, false);

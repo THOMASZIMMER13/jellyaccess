@@ -38,6 +38,7 @@ import {
 } from '@kesha-antonov/react-native-background-downloader';
 import * as api from '../api/jellyfin';
 import { useAuth } from './AuthContext';
+import { useSettings } from './SettingsContext';
 import { reconcileFromServer } from '../utils/statusStore';
 import { shouldRefresh } from '../utils/freshness';
 import { announce } from '../utils/announce';
@@ -223,6 +224,11 @@ function itemFromTask(task) {
 
 export function DownloadProvider({ children }) {
   const { auth } = useAuth();
+  // Réglage « Mon téléphone décode le Dolby » : décide si un MKV peut être
+  // téléchargé tel quel (voir api.canKeepOriginalForDownload).
+  const { settings } = useSettings();
+  const dolbyRef = useRef(!!settings?.deviceDecodesDolby);
+  dolbyRef.current = !!settings?.deviceDecodesDolby;
   // downloads : liste COMPLÈTE, tous comptes confondus —
   // { [itemId]: { item, localUri, sizeBytes, status, owners: [{ server, userId }] } }.
   // Seules les entrées du compte actif sont exposées à l'app (voir `visible`).
@@ -547,11 +553,15 @@ export function DownloadProvider({ children }) {
       // taille du fichier (vérification de l'espace libre ci-dessous).
       let container = item.MediaSources?.[0]?.Container || item.Container || null;
       let size = item.MediaSources?.[0]?.Size || 0;
-      if (!container || !size) {
+      // Pistes de l'élément : nécessaires pour garder le fichier d'origine.
+      let source = item;
+      const hasStreams = !!(item.MediaSources?.[0]?.MediaStreams || item.MediaStreams);
+      if (!container || !size || !hasStreams) {
         try {
           const full = await api.getItem(auth.server, auth.token, auth.userId, item.Id);
           container = container || full?.MediaSources?.[0]?.Container || full?.Container || null;
           size = size || full?.MediaSources?.[0]?.Size || 0;
+          if (!hasStreams && full) source = full;
         } catch (e) {
           // Sans conteneur connu, le serveur convertit en MP4 : sans risque.
           logWarn('conteneur inconnu', e);
@@ -588,7 +598,9 @@ export function DownloadProvider({ children }) {
       // anti-doublon est LIBÉRÉE (sinon l'élément resterait bloqué jusqu'au
       // redémarrage de l'app), puis l'erreur remonte à l'appelant qui l'annonce.
       try {
-        const url = api.downloadUrl(auth.server, item.Id, container);
+        const url = api.downloadUrl(auth.server, item.Id, container, {
+          keepOriginal: api.canKeepOriginalForDownload(source, { dolby: dolbyRef.current }),
+        });
         const slim = slimItem(item);
         markActive(item.Id, 0, slim);
         const task = createDownloadTask({
