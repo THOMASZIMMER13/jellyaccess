@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
-import { useDownloads, useItemProgress } from '../context/DownloadContext';
+import { useDownloads, useItemProgress, useAllDownloadProgress } from '../context/DownloadContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
 import ErrorView from '../components/ErrorView';
@@ -33,11 +33,21 @@ import { announce } from '../utils/announce';
 
 // `ref` (React 19 : simple prop) : focus TalkBack replacé sur ce bouton après
 // une suppression groupée.
-function DownloadButton({ label, a11y, onPress, small, ref }) {
+// `progress` (comme dans Lissen) : pendant un téléchargement, le bouton LUI-MÊME
+// devient la barre de progression — il se remplit de gauche à droite (0..1,
+// < 0 = avancement inconnu : rempli atténué). null : bouton normal.
+function DownloadButton({ label, a11y, onPress, small, ref, progress = null }) {
+  const busy = progress != null;
+  const pct = busy && progress >= 0 ? Math.max(0, Math.min(1, progress)) : null;
   return (
     <Pressable
       ref={ref}
-      style={({ pressed }) => [styles.dlBtn, small && styles.dlBtnSmall, pressed && ui.pressed]}
+      style={({ pressed }) => [
+        styles.dlBtn,
+        small && styles.dlBtnSmall,
+        busy && styles.dlBtnBusy,
+        pressed && ui.pressed,
+      ]}
       onPress={() => {
         tapFeedback();
         onPress();
@@ -48,6 +58,17 @@ function DownloadButton({ label, a11y, onPress, small, ref }) {
       accessibilityRole="button"
       accessibilityLabel={a11y || label}
     >
+      {busy ? (
+        <View
+          style={[
+            styles.dlFill,
+            { width: pct != null ? `${Math.round(pct * 100)}%` : '100%' },
+            pct == null && styles.dlFillUnknown,
+          ]}
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+        />
+      ) : null}
       <Text style={[styles.dlBtnText, small && styles.dlBtnTextSmall]} accessible={false}>{label}</Text>
     </Pressable>
   );
@@ -69,10 +90,105 @@ function MovieDownloadButton({ itemId, downloaded, onDownload }) {
     <DownloadButton
       label={label}
       a11y={a11y}
+      progress={!downloaded && p !== undefined ? p : null}
       onPress={() => {
         if (!downloaded && p === undefined) onDownload();
+        else if (a11y) announce(a11y);
       }}
     />
+  );
+}
+
+// Bouton(s) de téléchargement d'un GROUPE d'épisodes : une saison dépliée
+// (`epIds` : ses épisodes) ou toute la série (`seriesId`). Seul ce composant
+// suit la progression (au plus une fois par seconde) : la fiche ne se re-rend
+// pas, le focus et le défilement restent en place.
+//  - en cours (au moins un épisode du groupe en cours ou en file) : le bouton
+//    principal devient la barre de progression, « Saison 1 : 3 sur 10
+//    épisodes, 37 % » (lu par paliers de 10 %) ; fin annoncée une fois ;
+//  - sinon : télécharger (tout / le reste), supprimer (tout / ce qui est là).
+// Clés fixes (main / second) : React garde le bouton principal monté d'un état
+// à l'autre, et le focus TalkBack avec lui.
+const plural = (k) => `${k} épisode${k > 1 ? 's' : ''}`;
+function GroupDownloadButtons({ kind, name, epIds, seriesId, total, loading, small, mainRef, onDownload, onRemove }) {
+  const { downloads, activeIds, activeItems, isDownloaded } = useDownloads();
+  const progress = useAllDownloadProgress();
+  const isSeason = kind === 'season';
+  const doneIds = isSeason
+    ? loading
+      ? []
+      : epIds.filter((id) => isDownloaded(id))
+    : Object.values(downloads || {})
+        .filter((d) => d.status === 'done' && d.item?.SeriesId === seriesId)
+        .map((d) => d.item.Id);
+  const activeInGroup = (activeIds || []).filter((id) =>
+    isSeason ? epIds.includes(id) : activeItems?.[id]?.SeriesId === seriesId
+  );
+  const what = isSeason ? name : 'Série';
+
+  // Fin du lot : annoncée une fois, seulement si tout ce qui était en cours est
+  // bien arrivé (pas après une annulation).
+  const prevActiveRef = useRef([]);
+  const activeKey = activeInGroup.join(',');
+  useEffect(() => {
+    const prev = prevActiveRef.current;
+    prevActiveRef.current = activeInGroup;
+    if (prev.length && !activeInGroup.length && prev.every((id) => isDownloaded(id))) {
+      announce(isSeason ? `${name} : téléchargement terminé` : `${name} : série téléchargée`);
+    }
+    // activeKey résume activeInGroup (nouveau tableau à chaque rendu).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey]);
+
+  if (activeInGroup.length) {
+    const batch = doneIds.length + activeInGroup.length;
+    const sum = activeInGroup.reduce((acc, id) => acc + (progress[id] > 0 ? progress[id] : 0), 0);
+    const frac = batch > 0 ? (doneIds.length + sum) / batch : 0;
+    const label = `${what} : ${doneIds.length} sur ${plural(batch)}, ${Math.round(frac * 100)} %`;
+    const a11y = `Téléchargement en cours. ${what} : ${doneIds.length} sur ${plural(batch)}, ${
+      Math.floor(frac * 10) * 10
+    } pour cent`;
+    return (
+      <>
+        <DownloadButton key="main" ref={mainRef} label={label} a11y={a11y} progress={frac} small={small} onPress={() => announce(a11y)} />
+      </>
+    );
+  }
+
+  const n = doneIds.length;
+  const downloadAll = isSeason ? 'Télécharger la saison' : 'Télécharger la série entière';
+  const removeAll = isSeason ? 'Supprimer la saison téléchargée' : 'Supprimer la série téléchargée';
+  if (n === 0) {
+    return (
+      <>
+        <DownloadButton key="main" ref={mainRef} label={downloadAll} onPress={onDownload} small={small} />
+      </>
+    );
+  }
+  if (total > 0 && n >= total) {
+    return (
+      <>
+        <DownloadButton key="main" ref={mainRef} label={`${removeAll} (${plural(n)})`} onPress={() => onRemove(doneIds)} small={small} />
+      </>
+    );
+  }
+  const rest = total > 0 ? total - n : 0;
+  return (
+    <>
+      <DownloadButton
+        key="main"
+        ref={mainRef}
+        label={rest > 0 ? `Télécharger les ${plural(rest)} restant${rest > 1 ? 's' : ''}` : downloadAll}
+        onPress={onDownload}
+        small={small}
+      />
+      <DownloadButton
+        key="second"
+        label={`Supprimer les ${plural(n)} téléchargé${n > 1 ? 's' : ''}${!isSeason && total > 0 ? ` sur ${total}` : ''}`}
+        onPress={() => onRemove(doneIds)}
+        small={small}
+      />
+    </>
   );
 }
 
@@ -508,90 +624,36 @@ export default function DetailScreen({ route, navigation }) {
     ]);
   }
 
-  // Épisodes de la série présents sur le téléphone (compte actif).
-  const seriesDownloadedIds =
-    item?.Type === 'Series'
-      ? Object.values(downloads || {})
-          .filter((d) => d.status === 'done' && d.item?.SeriesId === item.Id)
-          .map((d) => d.item.Id)
-      : [];
-
-  // Bouton(s) de téléchargement d'une saison dépliée, selon ses épisodes :
-  // rien sur le téléphone → « Télécharger la saison » ; tout → « Supprimer la
-  // saison téléchargée » ; une partie → télécharger le reste / supprimer ce qui
-  // est là. Les épisodes en cours comptent comme restants (downloadMany ne les
-  // relance pas).
-  // Bouton(s) de téléchargement de la série. Le serveur donne le nombre
-  // total d'épisodes (RecursiveItemCount) : série complète sur le téléphone →
-  // « Supprimer la série téléchargée » ; une partie → télécharger le reste /
-  // supprimer ce qui est là. Total inconnu : « Télécharger la série entière ».
+  // Bouton(s) de téléchargement de la série et des saisons : voir
+  // GroupDownloadButtons (progression en direct, état réel du téléphone).
   function seriesDownloadButtons() {
-    const key = 'series-dl';
-    const n = seriesDownloadedIds.length;
-    const total = item?.RecursiveItemCount || 0;
-    const plural = (k) => `${k} épisode${k > 1 ? 's' : ''}`;
-    if (n === 0) {
-      return <DownloadButton ref={refFor(key)} label="Télécharger la série entière" onPress={downloadSeries} />;
-    }
-    if (total > 0 && n >= total) {
-      return (
-        <DownloadButton
-          ref={refFor(key)}
-          label={`Supprimer la série téléchargée (${plural(n)})`}
-          onPress={() => confirmRemoveMany(item.Name, seriesDownloadedIds, key)}
-        />
-      );
-    }
-    const rest = total > 0 ? total - n : 0;
     return (
-      <>
-        <DownloadButton
-          ref={refFor(key)}
-          label={rest > 0 ? `Télécharger les ${plural(rest)} restant${rest > 1 ? 's' : ''}` : 'Télécharger la série entière'}
-          onPress={downloadSeries}
-        />
-        <DownloadButton
-          label={`Supprimer les ${plural(n)} téléchargé${n > 1 ? 's' : ''}${total > 0 ? ` sur ${total}` : ''}`}
-          onPress={() => confirmRemoveMany(item.Name, seriesDownloadedIds, key)}
-        />
-      </>
+      <GroupDownloadButtons
+        kind="series"
+        name={item.Name}
+        seriesId={item.Id}
+        total={item?.RecursiveItemCount || 0}
+        mainRef={refFor('series-dl')}
+        onDownload={downloadSeries}
+        onRemove={(ids) => confirmRemoveMany(item.Name, ids, 'series-dl')}
+      />
     );
   }
 
   function seasonDownloadButtons(season, eps, loadingEps) {
     const key = `season-dl:${season.Id}`;
-    const doneIds = loadingEps ? [] : eps.filter((e) => isDownloaded(e.Id)).map((e) => e.Id);
-    const rest = eps.length - doneIds.length;
-    if (doneIds.length === 0) {
-      return (
-        <DownloadButton ref={refFor(key)} label="Télécharger la saison" onPress={() => downloadSeason(season)} small />
-      );
-    }
-    const plural = (n) => `${n} épisode${n > 1 ? 's' : ''}`;
-    if (rest === 0) {
-      return (
-        <DownloadButton
-          ref={refFor(key)}
-          label={`Supprimer la saison téléchargée (${plural(doneIds.length)})`}
-          onPress={() => confirmRemoveMany(season.Name, doneIds, key)}
-          small
-        />
-      );
-    }
     return (
-      <>
-        <DownloadButton
-          ref={refFor(key)}
-          label={`Télécharger les ${plural(rest)} restant${rest > 1 ? 's' : ''}`}
-          onPress={() => downloadSeason(season)}
-          small
-        />
-        <DownloadButton
-          label={`Supprimer les ${plural(doneIds.length)} téléchargé${doneIds.length > 1 ? 's' : ''}`}
-          onPress={() => confirmRemoveMany(season.Name, doneIds, key)}
-          small
-        />
-      </>
+      <GroupDownloadButtons
+        kind="season"
+        name={season.Name}
+        epIds={eps.map((e) => e.Id)}
+        total={eps.length}
+        loading={loadingEps}
+        small
+        mainRef={refFor(key)}
+        onDownload={() => downloadSeason(season)}
+        onRemove={(ids) => confirmRemoveMany(season.Name, ids, key)}
+      />
     );
   }
 
@@ -808,6 +870,10 @@ const styles = StyleSheet.create({
   dlBtnSmall: { padding: spacing.sm, minHeight: 48, marginTop: 2, justifyContent: 'center' },
   dlBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
   dlBtnTextSmall: { fontSize: 14 },
+  dlBtnBusy: { overflow: 'hidden' },
+  // Remplissage du bouton pendant un téléchargement (sous le texte).
+  dlFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: colors.accent, opacity: 0.3 },
+  dlFillUnknown: { opacity: 0.15 },
   // Accordéon de saison (même logique que l'onglet Téléchargements).
   season: {
     flexDirection: 'row',

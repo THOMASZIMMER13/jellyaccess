@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useActionMenu } from '../context/ActionMenuContext';
 import { useDownloads, useItemProgress } from '../context/DownloadContext';
 import { useItemStatus } from '../hooks/useItemStatus';
+import ProgressBar from './ProgressBar';
 
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, libellé TalkBack riche.
 /**
@@ -177,6 +178,11 @@ function MediaCard({
         ) : null}
         {marks ? <Text style={styles.marks}>{marks}</Text> : null}
         {badge ? <Text style={styles.badge}>{badge}</Text> : null}
+        {/* Téléchargement en cours : fine barre sous le pourcentage (visuelle,
+            le pourcentage est déjà lu dans le libellé de la carte). */}
+        {!badgeProp && tracked && progress !== undefined && !isDownloaded(item.Id) ? (
+          <ProgressBar progress={progress} />
+        ) : null}
       </View>
     </Pressable>
   );
