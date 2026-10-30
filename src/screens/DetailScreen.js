@@ -76,11 +76,13 @@ function DownloadButton({ label, a11y, onPress, small, ref, progress = null }) {
 
 // Bouton de téléchargement du FILM : seul ce bouton s'abonne à la progression,
 // la fiche ne se re-rend pas à chaque avancée du téléchargement.
-function MovieDownloadButton({ itemId, downloaded, onDownload }) {
+// Téléchargé : le bouton devient « Supprimer le film téléchargé » (avec
+// confirmation), puis redevient « Télécharger ce film ».
+function MovieDownloadButton({ itemId, downloaded, onDownload, onRemove }) {
   const p = useItemProgress(itemId);
   let label = 'Télécharger ce film';
   let a11y;
-  if (downloaded) label = 'Déjà téléchargé';
+  if (downloaded) label = 'Supprimer le film téléchargé';
   else if (p !== undefined) {
     label = p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours…';
     // Lu par paliers de 10 % : le bouton focalisé n'est pas relu à chaque point.
@@ -92,8 +94,44 @@ function MovieDownloadButton({ itemId, downloaded, onDownload }) {
       a11y={a11y}
       progress={!downloaded && p !== undefined ? p : null}
       onPress={() => {
-        if (!downloaded && p === undefined) onDownload();
+        if (downloaded) onRemove();
+        else if (p === undefined) onDownload();
         else if (a11y) announce(a11y);
+      }}
+    />
+  );
+}
+
+// Bouton visible SOUS chaque épisode, qui suit son état : « Télécharger
+// l'épisode », puis le bouton se remplit (« Téléchargement 42 % »), puis
+// « Supprimer l'épisode » (avec confirmation). Seul ce bouton s'abonne à la
+// progression de l'épisode. Le libellé lu nomme l'épisode : TalkBack le
+// présente juste après la carte.
+function EpisodeDownloadButton({ ep, downloaded, onDownload, onRemove }) {
+  const p = useItemProgress(ep.Id);
+  const which = `épisode ${ep.IndexNumber ?? ''}`.trim();
+  let label;
+  let a11y;
+  if (downloaded) {
+    label = "Supprimer l'épisode";
+    a11y = `Supprimer l'${which} téléchargé, ${ep.Name}`;
+  } else if (p !== undefined) {
+    label = p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours…';
+    a11y = `Téléchargement de l'${which} en cours${p >= 0 ? `, ${Math.floor(p * 10) * 10} pour cent` : ''}`;
+  } else {
+    label = "Télécharger l'épisode";
+    a11y = `Télécharger l'${which}, ${ep.Name}`;
+  }
+  return (
+    <DownloadButton
+      label={label}
+      a11y={a11y}
+      small
+      progress={!downloaded && p !== undefined ? p : null}
+      onPress={() => {
+        if (downloaded) onRemove(ep);
+        else if (p === undefined) onDownload(ep);
+        else announce(a11y);
       }}
     />
   );
@@ -303,7 +341,7 @@ export default function DetailScreen({ route, navigation }) {
   // Téléchargement unitaire (film, épisode) par le code partagé : annonce
   // « Téléchargement de … lancé » et annonce vocale en cas d'échec ; action à
   // 3 états des épisodes (télécharger / annuler / supprimer).
-  const { startDownload, downloadActionFor, actionsFor, hintFor } = useItemActions();
+  const { startDownload, downloadActionFor, actionsFor, hintFor, confirmDeleteDownload } = useItemActions();
   // Statuts partagés (changements faits à la main ailleurs, positions gardées
   // sur le téléphone) : la fiche se re-rend quand l'un change, pour que « vu »
   // et « favori » (boutons, actions des épisodes) disent la même chose que les
@@ -524,7 +562,8 @@ export default function DetailScreen({ route, navigation }) {
   async function toggleSeason(season) {
     selectionFeedback();
     const willOpen = !openSeasons[season.Id];
-    setOpenSeasons((o) => ({ ...o, [season.Id]: willOpen }));
+    // Une seule saison dépliée à la fois : en ouvrir une replie les autres.
+    setOpenSeasons((o) => (willOpen ? { [season.Id]: true } : { ...o, [season.Id]: false }));
     if (!willOpen) {
       announce(`${season.Name} replié`);
       return;
@@ -675,18 +714,25 @@ export default function DetailScreen({ route, navigation }) {
     const dlAction = downloadActionFor(ep);
     if (dlAction) epActions.push(dlAction);
     return (
-      <MediaCard
-        key={ep.Id}
-        ref={refFor(ep.Id)}
-        item={ep}
-        subtitleOverride={`Épisode ${ep.IndexNumber ?? '?'}`}
-        trackDownload
-        onPress={() => {
-          markOpened(ep.Id);
-          navigation.navigate('Player', { itemId: ep.Id });
-        }}
-        actions={epActions}
-      />
+      <View key={ep.Id}>
+        <MediaCard
+          ref={refFor(ep.Id)}
+          item={ep}
+          subtitleOverride={`Épisode ${ep.IndexNumber ?? '?'}`}
+          trackDownload
+          onPress={() => {
+            markOpened(ep.Id);
+            navigation.navigate('Player', { itemId: ep.Id });
+          }}
+          actions={epActions}
+        />
+        <EpisodeDownloadButton
+          ep={ep}
+          downloaded={isDownloaded(ep.Id)}
+          onDownload={startDownload}
+          onRemove={confirmDeleteDownload}
+        />
+      </View>
     );
   }
 
@@ -758,6 +804,7 @@ export default function DetailScreen({ route, navigation }) {
           itemId={item.Id}
           downloaded={isDownloaded(item.Id)}
           onDownload={() => startDownload(item)}
+          onRemove={() => confirmDeleteDownload(item)}
         />
         <StaleBanner visible={stale} />
         <StatusButtons

@@ -190,5 +190,5 @@ export function useItemActions(onChanged) {
 
   // `startDownload` est aussi exposé pour les boutons hors menu (fiche détail) :
   // même annonce de lancement, même annonce d'échec.
-  return { actionsFor, hintFor, startDownload, downloadActionFor, playedActionFor };
+  return { actionsFor, hintFor, startDownload, downloadActionFor, playedActionFor, confirmDeleteDownload };
 }
