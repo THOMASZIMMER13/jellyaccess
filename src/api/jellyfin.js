@@ -533,6 +533,24 @@ function buildDeviceProfile({ dolby = false, fallback = 0 } = {}) {
 
 // --- Choix des pistes (langues préférées, audiodescription) ---
 
+// Seuils de reprise RÉGLÉS sur le serveur (Tableau de bord → Lecture →
+// Reprendre) : pourcentage minimal / maximal, durée minimale d'une vidéo.
+// Lisible par un compte administrateur seulement : null sinon (l'app garde
+// alors les valeurs par défaut de Jellyfin).
+export function getServerResumeRules(server, token) {
+  return request(server, '/System/Configuration', { token, timeoutMs: 8000 }).then((c) =>
+    c && typeof c.MinResumePct === 'number'
+      ? {
+          minPct: c.MinResumePct / 100,
+          maxPct: (typeof c.MaxResumePct === 'number' ? c.MaxResumePct : 90) / 100,
+          minTicks:
+            (typeof c.MinResumeDurationSeconds === 'number' ? c.MinResumeDurationSeconds : 300) *
+            TICKS_PER_SECOND,
+        }
+      : null
+  );
+}
+
 // Préférences de lecture du compte Jellyfin (langues audio / sous-titres, mode
 // des sous-titres). Une seule requête par jeton ; null si le serveur ne répond pas.
 const userConfigCache = new Map(); // token -> Promise<Configuration | null>

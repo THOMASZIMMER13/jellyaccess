@@ -17,6 +17,7 @@ import * as Network from 'expo-network';
 import { useAuth } from '../context/AuthContext';
 import { useDownloads } from '../context/DownloadContext';
 import { useSettings } from '../context/SettingsContext';
+import { unhideSeriesFromNextUp } from '../utils/hiddenNextUp';
 import * as api from '../api/jellyfin';
 import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
@@ -111,6 +112,13 @@ function buildMetadata(it) {
 // Hors ligne : épisode TÉLÉCHARGÉ qui suit `current` — le suivant de la même
 // saison parmi les fichiers présents, sinon le premier épisode téléchargé de la
 // saison suivante. Repli quand le serveur ne peut pas donner la liste.
+// Traces de l'enchaînement automatique, lisibles dans `adb logcat -s
+// ReactNativeJS:*` : pour comprendre un épisode suivant qui ne démarre pas
+// (écran verrouillé). Discrètes, sans effet sur la lecture.
+function traceNext(msg) {
+  console.log(`[enchaînement] ${msg}`);
+}
+
 function findNextDownloaded(downloads, current) {
   if (!current || current.Type !== 'Episode' || current.IndexNumber == null) return null;
   // Le résumé enregistré au téléchargement n'a pas de numéro de saison : on le
@@ -316,8 +324,19 @@ export default function PlayerScreen({ route, navigation }) {
       wantsPlayRef.current = true;
       return;
     }
-    if (statusRef.current === 'readyToPlay' && !advancingRef.current) wantsPlayRef.current = false;
-  }, [isPlaying]);
+    // Arrêt à la TOUTE FIN d'un épisode : ce n'est pas une pause voulue.
+    // Android signale l'arrêt AVANT la fin de l'épisode ; le prendre pour une
+    // pause empêchait l'épisode suivant de démarrer (surtout écran verrouillé).
+    let atEnd = false;
+    try {
+      const pl = player;
+      const d = (pl && pl.duration) || 0;
+      atEnd = d > 0 && d - ((pl && pl.currentTime) || 0) < 2;
+    } catch {}
+    if (statusRef.current === 'readyToPlay' && !advancingRef.current && !atEnd) {
+      wantsPlayRef.current = false;
+    }
+  }, [isPlaying, player]);
   // Dernière position connue de l'élément chargé : sert de repli quand le
   // lecteur natif n'est plus interrogeable (écran en cours de fermeture).
   const lastPosRef = useRef({ itemId: null, sec: 0 });
@@ -556,6 +575,7 @@ export default function PlayerScreen({ route, navigation }) {
         } else {
           next = findNextDownloaded(dlRef.current.downloads, it);
         }
+        traceNext(next ? `épisode suivant connu : ${next.Id}` : 'aucun épisode suivant trouvé');
         if (alive && next) setNextEpisode(next);
       }
     })().catch((e) => {
@@ -564,6 +584,7 @@ export default function PlayerScreen({ route, navigation }) {
       if (!alive) return;
       advancingRef.current = false;
       const msg = e?.message || 'élément introuvable';
+      traceNext(`chargement de l'épisode impossible : ${msg}`);
       setLoadError(`Impossible de charger cet épisode : ${msg}`);
       AccessibilityInfo.announceForAccessibility(`Erreur de chargement : ${msg}`);
     });
@@ -630,6 +651,7 @@ export default function PlayerScreen({ route, navigation }) {
     // re-buffering, une pause (app, notification, casque, minuteur) est respectée.
     if (autoPlayPendingRef.current) {
       autoPlayPendingRef.current = false;
+      traceNext(`épisode prêt (${currentItemIdRef.current}), lecture voulue ${wantsPlayRef.current}`);
       if (wantsPlayRef.current) {
         try {
           player.play();
@@ -704,7 +726,10 @@ export default function PlayerScreen({ route, navigation }) {
         const local = await getLocalProgress(it.Id);
         prepared.startSeconds = pickResumeTicks(it.UserData, local) / api.TICKS_PER_SECOND;
         if (alive) prefetchRef.current = { itemId: it.Id, item: it, ...prepared };
-      } catch {}
+        traceNext(`épisode suivant préparé : ${it.Id} (${prepared.playMethod})`);
+      } catch (e) {
+        traceNext(`préparation de l'épisode suivant impossible : ${e?.message}`);
+      }
     })();
     return () => {
       alive = false;
@@ -1120,6 +1145,21 @@ export default function PlayerScreen({ route, navigation }) {
   useEffect(() => {
     if (!isPlaying && ready) saveNowLocally();
   }, [isPlaying, ready, saveNowLocally]);
+  // Copie sur le téléphone dès la PREMIÈRE seconde de lecture, puis toutes les
+  // 5 s (le serveur, lui, reçoit un rapport toutes les 15 s).
+  useEffect(() => {
+    if (!ready || !isPlaying) return undefined;
+    const first = setTimeout(saveNowLocally, 1000);
+    const every = setInterval(saveNowLocally, 5000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }, [ready, isPlaying, saveNowLocally]);
+  // Un épisode d'une série retirée de « À suivre » est relancé : elle y revient.
+  useEffect(() => {
+    if (ready && item?.SeriesId) unhideSeriesFromNextUp(authRef.current, item.SeriesId);
+  }, [ready, item]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') saveNowLocally();
@@ -1242,6 +1282,14 @@ export default function PlayerScreen({ route, navigation }) {
     async (nextEp) => {
       if (!nextEp || advancingRef.current) return;
       advancingRef.current = true;
+      // Enchaînement : l'épisode suivant doit DÉMARRER, quelle que soit la
+      // voie de chargement (préparé ou non).
+      wantsPlayRef.current = true;
+      traceNext(
+        `passage à ${nextEp.Id} (${
+          prefetchRef.current?.itemId === nextEp.Id ? 'préparé' : 'chargement classique'
+        })`
+      );
       // L'épisode quitté est clos : un signal de fin tardif ne doit plus le relancer.
       endedItemIdRef.current = currentItemIdRef.current;
       clearInterval(progressReportRef.current);
@@ -1290,8 +1338,9 @@ export default function PlayerScreen({ route, navigation }) {
           await player.replaceAsync(pre.source);
           startPlayback(pre.startSeconds);
           preloadedRef.current = pre;
-        } catch {
+        } catch (e) {
           // Échec : l'effet de chargement reprendra la voie classique.
+          traceNext(`épisode préparé non chargé : ${e?.message}, voie classique`);
           loadedSourceRef.current = null;
           preloadedRef.current = null;
         }
@@ -1306,6 +1355,13 @@ export default function PlayerScreen({ route, navigation }) {
   // courant (pas pendant un changement d'épisode).
   const handleEnd = useCallback(() => {
     const curId = currentItemIdRef.current;
+    traceNext(
+      `fin détectée (${curId}) : changement en cours ${advancingRef.current}, chargé ${
+        loadedItemIdRef.current === curId
+      }, déjà traité ${endedItemIdRef.current === curId}, suivant ${
+        nextEpisodeRef.current?.Id || 'aucun'
+      }, auto ${!!settingsRef.current.autoPlayNext}`
+    );
     if (advancingRef.current) return;
     if (loadedItemIdRef.current !== curId) return;
     if (endedItemIdRef.current === curId) return;

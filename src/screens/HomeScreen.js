@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   View,
   Text,
@@ -25,6 +25,12 @@ import { forgetLocalProgress } from '../utils/localProgress';
 import { shouldRefresh } from '../utils/freshness';
 import { colors, spacing, ui } from '../theme';
 import { buildOfflineSections } from '../utils/offlineHome';
+import {
+  subscribeHiddenNextUp,
+  getHiddenNextUpVersion,
+  isSeriesHiddenFromNextUp,
+  hideSeriesFromNextUp,
+} from '../utils/hiddenNextUp';
 import { announce } from '../utils/announce';
 
 export default function HomeScreen({ navigation }) {
@@ -147,12 +153,20 @@ export default function HomeScreen({ navigation }) {
   // favori retiré quitte « Favoris », un titre marqué vu quitte « Reprendre la
   // lecture » et « À suivre », sans attendre la réponse du serveur.
   const statusVersion = useStatusVersion();
+  // Séries retirées de « À suivre » sur ce téléphone.
+  const hiddenVersion = useSyncExternalStore(subscribeHiddenNextUp, getHiddenNextUpVersion);
   const shownSections = useMemo(
     () =>
       sections
         .map((s) => {
           if (s.kind === 'favorites') return { ...s, data: s.data.filter((i) => statusOf(i).favorite) };
-          if (s.kind === 'resume' || s.kind === 'nextup' || s.kind === 'offlineResume' || s.kind === 'offlineNext') {
+          if (s.kind === 'nextup' || s.kind === 'offlineNext') {
+            return {
+              ...s,
+              data: s.data.filter((i) => !statusOf(i).played && !isSeriesHiddenFromNextUp(auth, i.SeriesId)),
+            };
+          }
+          if (s.kind === 'resume' || s.kind === 'offlineResume') {
             return { ...s, data: s.data.filter((i) => !statusOf(i).played) };
           }
           return s;
@@ -160,7 +174,7 @@ export default function HomeScreen({ navigation }) {
         .filter((s) => s.kind === 'library' || s.data.length > 0),
     // statusVersion : recalcul à chaque changement de statut partagé.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sections, statusVersion]
+    [sections, statusVersion, hiddenVersion, auth]
   );
 
   // Hors ligne : l'accueil suit les téléchargements et les positions du
@@ -271,6 +285,17 @@ export default function HomeScreen({ navigation }) {
     const extra = [];
     if (kind === 'resume') {
       extra.push({ name: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) });
+    }
+    // Jellyfin ne sait pas retirer une série de « À suivre » : masquée sur ce
+    // téléphone, elle revient dès qu'un de ses épisodes est relancé.
+    if ((kind === 'nextup' || kind === 'offlineNext') && item.SeriesId) {
+      extra.push({
+        name: 'Retirer de À suivre',
+        onPress: () => {
+          hideSeriesFromNextUp(auth, item.SeriesId);
+          announce(`${item.SeriesName || item.Name} retiré de À suivre`);
+        },
+      });
     }
     return actionsFor(item, extra);
   }

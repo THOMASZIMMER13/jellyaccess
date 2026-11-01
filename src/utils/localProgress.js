@@ -216,21 +216,39 @@ export function pickResumeTicks(serverUserData, local) {
 // serveur, écart toléré entre la position envoyée et celle qu'il a gardée.
 const VERIFY_DELAY_MS = 3000;
 const VERIFY_TOLERANCE_TICKS = 30 * api.TICKS_PER_SECOND;
-// Seuils de reprise par défaut de Jellyfin : en dessous de 5 % lus, ou pour
-// une vidéo de moins de 5 minutes, le serveur remet volontairement la
-// position à zéro. On ne le contredit pas.
-const SERVER_MIN_RESUME_PCT = 0.05;
-const SERVER_MAX_RESUME_PCT = 0.9;
-const SERVER_MIN_RESUME_TICKS = 300 * api.TICKS_PER_SECOND;
+// Seuils de reprise du serveur : sous `minPct` lus, ou pour une vidéo de moins
+// de `minTicks`, il remet volontairement la position à zéro ; au-delà de
+// `maxPct`, il marque l'élément vu. On ne le contredit pas. Lus sur le serveur
+// (réglage « Reprendre » du tableau de bord, compte administrateur), sinon
+// valeurs par défaut de Jellyfin (5 %, 90 %, 5 min).
+let resumeRules = { minPct: 0.05, maxPct: 0.9, minTicks: 300 * api.TICKS_PER_SECOND };
+const rulesByServer = new Map(); // serveur -> Promise (une lecture par serveur et par lancement)
+function loadResumeRules(auth) {
+  if (!auth?.server) return Promise.resolve();
+  if (!rulesByServer.has(auth.server)) {
+    rulesByServer.set(
+      auth.server,
+      api
+        .getServerResumeRules(auth.server, auth.token)
+        .then((r) => {
+          if (r) resumeRules = r;
+        })
+        .catch(() => {
+          rulesByServer.delete(auth.server); // réessai au prochain envoi
+        })
+    );
+  }
+  return rulesByServer.get(auth.server);
+}
 
 // Ce que Jellyfin ferait lui-même d'une position (seuils par défaut) :
 // 'none' (sous 5 %, ou vidéo de moins de 5 min : remise à zéro), 'played'
 // (au-delà de 90 % : marqué vu) ou 'resume'. Durée inconnue : 'resume'.
 function serverRuleFor(ticks, runTimeTicks) {
   if (!(runTimeTicks > 0)) return 'resume';
-  if (runTimeTicks < SERVER_MIN_RESUME_TICKS) return 'none';
-  if (ticks < runTimeTicks * SERVER_MIN_RESUME_PCT) return 'none';
-  if (ticks >= runTimeTicks * SERVER_MAX_RESUME_PCT) return 'played';
+  if (runTimeTicks < resumeRules.minTicks) return 'none';
+  if (ticks < runTimeTicks * resumeRules.minPct) return 'none';
+  if (ticks >= runTimeTicks * resumeRules.maxPct) return 'played';
   return 'resume';
 }
 
@@ -245,9 +263,10 @@ function serverRuleFor(ticks, runTimeTicks) {
  */
 export async function verifyServerProgress(auth, itemId, ticks, runTimeTicks) {
   if (!auth || !itemId || !(ticks > 0)) return;
+  await loadResumeRules(auth);
   if (runTimeTicks > 0) {
-    if (runTimeTicks < SERVER_MIN_RESUME_TICKS) return;
-    if (ticks < runTimeTicks * SERVER_MIN_RESUME_PCT) return;
+    if (runTimeTicks < resumeRules.minTicks) return;
+    if (ticks < runTimeTicks * resumeRules.minPct) return;
   }
   await new Promise((resolve) => setTimeout(resolve, VERIFY_DELAY_MS));
   let sd;
@@ -292,6 +311,7 @@ export async function flushPendingProgress(auth) {
   let sent = 0;
   let kept = 0;
   try {
+    await loadResumeRules(auth);
     const c = await load();
     const pending = Object.entries(c).filter(
       ([, e]) =>
