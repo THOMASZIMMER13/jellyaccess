@@ -627,10 +627,12 @@ export function DownloadProvider({ children }) {
     [auth, downloads, wireTask, markActive, clearActive, updateDownloads]
   );
 
+  // `quiet` : pas d'annonce (actions groupées, annoncées une seule fois).
+  // Renvoie vrai si la tâche est bien en pause.
   const pauseDownload = useCallback(
-    async (itemId) => {
+    async (itemId, { quiet = false } = {}) => {
       const task = tasksRef.current.get(itemId);
-      if (!task) return;
+      if (!task) return false;
       const item = task.metadata?.item || { Id: itemId, Name: '' };
       try {
         await task.pause();
@@ -640,17 +642,18 @@ export function DownloadProvider({ children }) {
         announce(
           `Impossible de mettre en pause ${item.Name || 'ce téléchargement'}`
         );
-        return;
+        return false;
       }
       setPaused((p) => ({ ...p, [itemId]: item }));
       unmarkActive(itemId);
-      announce(`${item.Name || 'Téléchargement'} mis en pause`);
+      if (!quiet) announce(`${item.Name || 'Téléchargement'} mis en pause`);
+      return true;
     },
     [unmarkActive]
   );
 
   const resumeDownload = useCallback(
-    async (itemId) => {
+    async (itemId, { quiet = false } = {}) => {
       const item = paused[itemId];
       setPaused((p) => {
         const np = { ...p };
@@ -672,7 +675,7 @@ export function DownloadProvider({ children }) {
           );
           return;
         }
-        announce(`Reprise du téléchargement de ${item?.Name || ''}`.trim());
+        if (!quiet) announce(`Reprise du téléchargement de ${item?.Name || ''}`.trim());
       } else if (item) {
         // Tâche perdue (app fermée) : on relance depuis le début.
         activeRef.current.delete(itemId);
@@ -703,6 +706,32 @@ export function DownloadProvider({ children }) {
       });
     },
     [clearActive]
+  );
+
+  // Actions sur un GROUPE (une série, ou tout) : une seule annonce à la fin,
+  // au lieu d'une par épisode. `label` : ce qui est concerné (« Young Sheldon »).
+  const plural = (n) => `${n} téléchargement${n > 1 ? 's' : ''}`;
+  const pauseMany = useCallback(
+    async (ids, label) => {
+      let n = 0;
+      for (const id of ids) if (await pauseDownload(id, { quiet: true })) n++;
+      announce(`${label ? `${label} : ` : ''}${plural(n)} mis en pause`);
+    },
+    [pauseDownload]
+  );
+  const resumeMany = useCallback(
+    async (ids, label) => {
+      for (const id of ids) await resumeDownload(id, { quiet: true });
+      announce(`${label ? `${label} : ` : ''}reprise de ${plural(ids.length)}`);
+    },
+    [resumeDownload]
+  );
+  const cancelMany = useCallback(
+    async (ids, label) => {
+      for (const id of ids) await cancelDownload(id);
+      announce(`${label ? `${label} : ` : ''}${plural(ids.length)} annulé${ids.length > 1 ? 's' : ''}`);
+    },
+    [cancelDownload]
   );
 
   // Démarre tout un lot ; la lib les enchaîne en arrière-plan (file sérielle).
@@ -883,6 +912,9 @@ export function DownloadProvider({ children }) {
       resumeDownload,
       cancelDownload,
       removeDownload,
+      pauseMany,
+      resumeMany,
+      cancelMany,
       refreshDownloadedUserData,
       isDownloaded,
       isActive,
@@ -902,6 +934,9 @@ export function DownloadProvider({ children }) {
       resumeDownload,
       cancelDownload,
       removeDownload,
+      pauseMany,
+      resumeMany,
+      cancelMany,
       isDownloaded,
       isActive,
       localUriFor,

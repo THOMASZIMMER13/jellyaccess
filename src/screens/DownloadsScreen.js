@@ -1,8 +1,9 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useDownloads, useAllDownloadProgress } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';
+import { useActionMenu } from '../context/ActionMenuContext';
 import MediaCard from '../components/MediaCard';
 import FolderCard from '../components/FolderCard';
 import ProgressBar from '../components/ProgressBar';
@@ -21,6 +22,27 @@ function displayName(item) {
     return `${item.SeriesName} — ${ep}${item.Name}`;
   }
   return item.Name;
+}
+
+// Petit bouton texte des blocs « en cours » / « en pause ». `expanded` : bouton
+// qui déplie une liste (état lu par TalkBack).
+function SmallButton({ label, a11y, onPress, danger, expanded }) {
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
+      android_ripple={ui.ripple}
+      hitSlop={ui.hitSlop}
+      onPress={onPress}
+      accessible={true}
+      accessibilityRole="button"
+      accessibilityLabel={a11y || label}
+      accessibilityState={expanded != null ? { expanded } : undefined}
+    >
+      <Text style={danger ? styles.cancelText : styles.smallBtnText} accessible={false}>
+        {label}
+      </Text>
+    </Pressable>
+  );
 }
 
 export default function DownloadsScreen({ navigation }) {
@@ -59,6 +81,194 @@ export default function DownloadsScreen({ navigation }) {
   // était en pause. Élément sans nom (tâche reprise sans ses informations) :
   // libellé générique.
   const pausedList = Object.values(paused || {}).filter((p) => p?.Id);
+
+  // ---- Téléchargements en cours / en pause, REGROUPÉS PAR SÉRIE ----
+  // Un épisode par ligne (3 arrêts TalkBack chacun) rendait l'onglet très
+  // lourd dès qu'une saison ou une série était en file. Une série = un bloc :
+  // un texte, la barre de l'épisode en cours, « Tout mettre en pause » /
+  // « Tout annuler », et le détail des épisodes seulement sur demande (un
+  // arrêt par épisode, actions dans le menu). Un film reste sur sa ligne.
+  const { pauseMany, resumeMany, cancelMany } = useDownloads();
+  const showActionMenu = useActionMenu();
+  const [openGroups, setOpenGroups] = useState({});
+
+  function groupsOf(ids, itemOf) {
+    const map = new Map();
+    for (const id of ids) {
+      const it = itemOf(id) || {};
+      const sKey = it.Type === 'Episode' ? it.SeriesId || it.SeriesName : null;
+      const key = sKey ? `s:${sKey}` : `i:${id}`;
+      if (!map.has(key)) map.set(key, { key, series: sKey ? it.SeriesName || 'Série' : null, items: [] });
+      map.get(key).items.push({ id, item: it });
+    }
+    for (const g of map.values()) {
+      g.items.sort(
+        (x, y) =>
+          (x.item.ParentIndexNumber ?? 0) - (y.item.ParentIndexNumber ?? 0) ||
+          (x.item.IndexNumber ?? 0) - (y.item.IndexNumber ?? 0)
+      );
+    }
+    return [...map.values()];
+  }
+  const activeGroups = groupsOf(activeIds, (id) => activeItems[id]);
+  const pausedGroups = groupsOf(
+    pausedList.map((p) => p.Id),
+    (id) => paused[id]
+  );
+
+  const epLabel = (it) =>
+    [it.ParentIndexNumber != null ? `saison ${it.ParentIndexNumber}` : null, it.IndexNumber != null ? `épisode ${it.IndexNumber}` : null]
+      .filter(Boolean)
+      .join(', ') || it.Name || 'épisode';
+  const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+
+  function confirmCancel(what, ids, label) {
+    Alert.alert('Annuler les téléchargements', `Annuler ${what} (${plural(ids.length, 'téléchargement')}) ?`, [
+      { text: 'Non', style: 'cancel' },
+      { text: 'Annuler les téléchargements', style: 'destructive', onPress: () => cancelMany(ids, label) },
+    ]);
+  }
+
+  function renderActiveSingle(id) {
+    const p = progress[id] ?? -1;
+    const pctText = p >= 0 ? `${Math.round(p * 100)} %` : 'En cours…';
+    const name = displayName(activeItems[id]);
+    return (
+      <View key={id} style={styles.activeItem}>
+        {name ? (
+          <Text style={styles.activeName} numberOfLines={2} accessible={false}>
+            {name}
+          </Text>
+        ) : null}
+        <Text
+          style={styles.activePct}
+          // Version LUE par paliers de 10 % (comme les cartes) : TalkBack ne
+          // relit pas la ligne focalisée à chaque point.
+          accessibilityLabel={`${name || 'Téléchargement'} : ${
+            p >= 0 ? `${Math.floor(p * 10) * 10} pour cent` : 'en cours'
+          }`}
+        >
+          {pctText}
+        </Text>
+        <ProgressBar progress={p} />
+        <View style={styles.rowBtns}>
+          <SmallButton label="Pause" a11y={`Mettre en pause ${name || 'ce téléchargement'}`} onPress={() => pauseDownload(id)} />
+          <SmallButton label="Annuler" a11y={`Annuler ${name || 'ce téléchargement'}`} danger onPress={() => cancelDownload(id)} />
+        </View>
+      </View>
+    );
+  }
+
+  function renderActiveSeries(g) {
+    const ids = g.items.map((x) => x.id);
+    const current = g.items.find((x) => (progress[x.id] ?? -1) >= 0) || g.items[0];
+    const p = progress[current.id] ?? -1;
+    const n = g.items.length;
+    const restants = `${plural(n, 'épisode')} restant${n > 1 ? 's' : ''}`;
+    const visible = `${g.series} : ${restants}\nEn cours : ${epLabel(current.item)}${p >= 0 ? `, ${Math.round(p * 100)} %` : ''}`;
+    const a11y = `${g.series} : ${restants}. En cours : ${epLabel(current.item)}${
+      p >= 0 ? `, ${Math.floor(p * 10) * 10} pour cent` : ''
+    }`;
+    const open = !!openGroups[g.key];
+    return (
+      <View key={g.key} style={styles.activeItem}>
+        <Text style={styles.activeName} accessibilityLabel={a11y}>
+          {visible}
+        </Text>
+        <ProgressBar progress={p} />
+        <View style={styles.rowBtns}>
+          <SmallButton
+            label="Tout mettre en pause"
+            a11y={`Mettre en pause les ${plural(n, 'épisode')} de ${g.series}`}
+            onPress={() => pauseMany(ids, g.series)}
+          />
+          <SmallButton
+            label="Tout annuler"
+            a11y={`Annuler les ${plural(n, 'épisode')} de ${g.series}`}
+            danger
+            onPress={() => confirmCancel(`les épisodes de ${g.series}`, ids, g.series)}
+          />
+        </View>
+        <SmallButton
+          label={open ? 'Masquer les épisodes' : `Voir les ${plural(n, 'épisode')}`}
+          expanded={open}
+          onPress={() => setOpenGroups((o) => ({ ...o, [g.key]: !open }))}
+        />
+        {open
+          ? g.items.map(({ id, item }) => {
+              const ep = progress[id] ?? -1;
+              const state = ep >= 0 ? `${Math.round(ep * 100)} %` : 'en attente';
+              const name = `${epLabel(item)}${item.Name ? `, ${item.Name}` : ''}`;
+              return (
+                <Pressable
+                  key={id}
+                  style={({ pressed }) => [styles.epRow, pressed && ui.pressed]}
+                  android_ripple={ui.ripple}
+                  onPress={() =>
+                    showActionMenu(name, () => [
+                      { name: 'Mettre en pause', onPress: () => pauseDownload(id) },
+                      { name: 'Annuler le téléchargement', onPress: () => cancelDownload(id) },
+                    ])
+                  }
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${name}, ${ep >= 0 ? `${Math.floor(ep * 10) * 10} pour cent` : 'en attente'}`}
+                  accessibilityHint="Toucher deux fois pour mettre en pause ou annuler"
+                >
+                  <Text style={styles.pausedName} accessible={false}>
+                    {name} — {state}
+                  </Text>
+                </Pressable>
+              );
+            })
+          : null}
+      </View>
+    );
+  }
+
+  function renderPausedSingle(p) {
+    return (
+      <View key={p.Id} style={styles.rowBtns}>
+        <Text style={styles.pausedName} numberOfLines={1}>
+          {displayName(p) || 'Téléchargement en pause'}
+        </Text>
+        <SmallButton
+          label="Reprendre"
+          a11y={`Reprendre le téléchargement de ${displayName(p) || 'cet élément'}`}
+          onPress={() => resumeDownload(p.Id)}
+        />
+        <SmallButton
+          label="Annuler"
+          a11y={`Annuler le téléchargement de ${displayName(p) || 'cet élément'}`}
+          danger
+          onPress={() => cancelDownload(p.Id)}
+        />
+      </View>
+    );
+  }
+
+  function renderPausedSeries(g) {
+    const ids = g.items.map((x) => x.id);
+    const n = g.items.length;
+    return (
+      <View key={g.key} style={styles.activeItem}>
+        <Text style={styles.activeName}>{`${g.series} : ${plural(n, 'épisode')} en pause`}</Text>
+        <View style={styles.rowBtns}>
+          <SmallButton
+            label="Tout reprendre"
+            a11y={`Reprendre les ${plural(n, 'épisode')} de ${g.series}`}
+            onPress={() => resumeMany(ids, g.series)}
+          />
+          <SmallButton
+            label="Tout annuler"
+            a11y={`Annuler les ${plural(n, 'épisode')} en pause de ${g.series}`}
+            danger
+            onPress={() => confirmCancel(`les épisodes en pause de ${g.series}`, ids, g.series)}
+          />
+        </View>
+      </View>
+    );
+  }
 
   // Films à part ; séries regroupées en DOSSIERS (une entrée par série ayant au
   // moins un épisode téléchargé). On descend ensuite Saison → épisodes.
@@ -163,60 +373,22 @@ export default function DownloadsScreen({ navigation }) {
               <Text style={styles.activeTitle} accessibilityRole="header">
                 Téléchargements en cours ({activeIds.length})
               </Text>
-              {activeIds.map((id) => {
-                const p = progress[id] ?? -1;
-                const pctText = p >= 0 ? `${Math.round(p * 100)} %` : 'En cours…';
-                const name = displayName(activeItems[id]);
-                return (
-                  <View key={id} style={styles.activeItem}>
-                    {name ? (
-                      <Text style={styles.activeName} numberOfLines={2} accessible={false}>
-                        {name}
-                      </Text>
-                    ) : null}
-                    <Text
-                      style={styles.activePct}
-                      // Version LUE par paliers de 10 % (comme les cartes) :
-                      // TalkBack ne relit pas la ligne focalisée à chaque point.
-                      // Le texte affiché reste au pourcentage exact.
-                      accessibilityLabel={`${name || 'Téléchargement'} : ${
-                        p >= 0 ? `${Math.floor(p * 10) * 10} pour cent` : 'en cours'
-                      }`}
-                    >
-                      {pctText}
-                    </Text>
-                    <ProgressBar progress={p} />
-                    <View style={styles.rowBtns}>
-                      <Pressable
-                        style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
-                        android_ripple={ui.ripple}
-                        hitSlop={ui.hitSlop}
-                        onPress={() => pauseDownload(id)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Mettre en pause ${name || 'ce téléchargement'}`}
-                      >
-                        <Text style={styles.smallBtnText} accessible={false}>
-                          Pause
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
-                        android_ripple={ui.ripple}
-                        hitSlop={ui.hitSlop}
-                        onPress={() => cancelDownload(id)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Annuler ${name || 'ce téléchargement'}`}
-                      >
-                        <Text style={styles.cancelText} accessible={false}>
-                          Annuler
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
+              {activeGroups.length > 1 ? (
+                <View style={styles.rowBtns}>
+                  <SmallButton
+                    label="Tout mettre en pause"
+                    a11y={`Tout mettre en pause, ${activeIds.length} téléchargements`}
+                    onPress={() => pauseMany(activeIds, null)}
+                  />
+                  <SmallButton
+                    label="Tout annuler"
+                    a11y={`Tout annuler, ${activeIds.length} téléchargements`}
+                    danger
+                    onPress={() => confirmCancel('tous les téléchargements en cours', activeIds, null)}
+                  />
+                </View>
+              ) : null}
+              {activeGroups.map((g) => (g.series ? renderActiveSeries(g) : renderActiveSingle(g.items[0].id)))}
             </View>
           ) : null}
           {pausedList.length > 0 ? (
@@ -224,39 +396,24 @@ export default function DownloadsScreen({ navigation }) {
               <Text style={styles.activeTitle} accessibilityRole="header">
                 En pause ({pausedList.length})
               </Text>
-              {pausedList.map((p) => (
-                <View key={p.Id} style={styles.rowBtns}>
-                  <Text style={styles.pausedName} numberOfLines={1}>
-                    {displayName(p) || 'Téléchargement en pause'}
-                  </Text>
-                  <Pressable
-                    style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
-                    android_ripple={ui.ripple}
-                    hitSlop={ui.hitSlop}
-                    onPress={() => resumeDownload(p.Id)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Reprendre le téléchargement de ${displayName(p) || 'cet élément'}`}
-                  >
-                    <Text style={styles.smallBtnText} accessible={false}>
-                      Reprendre
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={({ pressed }) => [styles.smallBtn, pressed && ui.pressed]}
-                    android_ripple={ui.ripple}
-                    hitSlop={ui.hitSlop}
-                    onPress={() => cancelDownload(p.Id)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Annuler le téléchargement de ${displayName(p) || 'cet élément'}`}
-                  >
-                    <Text style={styles.cancelText} accessible={false}>
-                      Annuler
-                    </Text>
-                  </Pressable>
+              {pausedGroups.length > 1 ? (
+                <View style={styles.rowBtns}>
+                  <SmallButton
+                    label="Tout reprendre"
+                    a11y={`Tout reprendre, ${pausedList.length} téléchargements`}
+                    onPress={() => resumeMany(pausedList.map((p) => p.Id), null)}
+                  />
+                  <SmallButton
+                    label="Tout annuler"
+                    a11y={`Tout annuler, ${pausedList.length} téléchargements en pause`}
+                    danger
+                    onPress={() =>
+                      confirmCancel('tous les téléchargements en pause', pausedList.map((p) => p.Id), null)
+                    }
+                  />
                 </View>
-              ))}
+              ) : null}
+              {pausedGroups.map((g) => (g.series ? renderPausedSeries(g) : renderPausedSingle(g.items[0].item)))}
             </View>
           ) : null}
         </View>
@@ -334,4 +491,5 @@ const styles = StyleSheet.create({
   smallBtn: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, minHeight: 48, justifyContent: 'center' },
   smallBtnText: { color: colors.accent, fontSize: 15, fontWeight: '600' },
   pausedName: { color: colors.text, fontSize: 15, flexShrink: 1 },
+  epRow: { paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center' },
 });
