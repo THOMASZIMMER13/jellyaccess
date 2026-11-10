@@ -449,9 +449,14 @@ export function search(server, token, userId, term, { signal } = {}) {
   );
 }
 
-export function imageUrl(server, itemId, tag, type = 'Primary') {
+// Image demandée À LA TAILLE DE LA VIGNETTE (64 × 90 points, soit 192 × 270
+// pixels sur un écran dense), et non en taille d'origine : une affiche pèse
+// alors une dizaine de Ko au lieu de plusieurs centaines. Le serveur fabrique
+// la vignette une fois, puis la ressert depuis son cache.
+export function imageUrl(server, itemId, tag, type = 'Primary', { width = 192, height = 270 } = {}) {
   const base = `${server.replace(/\/$/, '')}/Items/${itemId}/Images/${type}`;
-  return tag ? `${base}?tag=${tag}&quality=90` : base;
+  const size = `fillWidth=${width}&fillHeight=${height}&quality=80`;
+  return tag ? `${base}?tag=${tag}&${size}` : `${base}?${size}`;
 }
 
 // Conteneurs qu'ExoPlayer (lecteur Android) ouvre directement : MKV et WebM
