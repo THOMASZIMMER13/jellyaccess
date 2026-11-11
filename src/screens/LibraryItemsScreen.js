@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
+import { useDownloads } from '../context/DownloadContext';
 import { useActionMenu } from '../context/ActionMenuContext';
 import * as api from '../api/jellyfin';
 import MediaCard from '../components/MediaCard';
@@ -62,6 +63,9 @@ export default function LibraryItemsScreen({ route, navigation }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState(null);
+  // Dernière erreur : serveur injoignable (hors ligne), pas une autre panne.
+  const [offlineError, setOfflineError] = useState(false);
+  const { downloads } = useDownloads();
   const [sortKey, setSortKey] = useState('name');
   // Filtre par genre : genres de CE dossier, lus sur le serveur ; null = tous.
   const [genres, setGenres] = useState([]);
@@ -163,8 +167,10 @@ export default function LibraryItemsScreen({ route, navigation }) {
         setStale(false);
       } catch (e) {
         if (req !== requestRef.current) return;
-        if (!silent) setError(e.message || 'Serveur injoignable.');
-        else setStale(true); // l'affichage reste, l'échec est signalé
+        if (!silent) {
+          setOfflineError(!!e?.offline);
+          setError(e.message || 'Serveur injoignable.');
+        } else setStale(true); // l'affichage reste, l'échec est signalé
       } finally {
         if (!silent && req === requestRef.current) {
           setLoading(false);
@@ -258,6 +264,17 @@ export default function LibraryItemsScreen({ route, navigation }) {
   }
 
   if (error) {
+    if (offlineError) {
+      return (
+        <ErrorView
+          title="Hors ligne"
+          message="Le serveur ne répond pas. Cette liste reviendra dès que le réseau sera de retour."
+          onRetry={() => load()}
+          hasLocalContent={Object.keys(downloads || {}).length > 0}
+          onViewDownloads={() => navigation.navigate('Téléchargements')}
+        />
+      );
+    }
     return <ErrorView message={error} onRetry={() => load()} />;
   }
 

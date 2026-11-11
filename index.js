@@ -1,3 +1,6 @@
+// Journal de l'app (Réglages, Diagnostic) : importé EN PREMIER pour noter
+// tout ce qui suit, y compris les erreurs du démarrage.
+import './src/utils/logBuffer';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

@@ -165,6 +165,14 @@ function gigas(bytes) {
   return `${Math.max(1, Math.round(bytes / 1024 ** 2))} Mo`;
 }
 
+// Résumé gardé avec le téléchargement (fiche hors ligne), borné pour ne pas
+// alourdir la liste enregistrée.
+const OVERVIEW_MAX = 1000;
+function slimOverview(text) {
+  if (typeof text !== 'string') return '';
+  return text.length > OVERVIEW_MAX ? `${text.slice(0, OVERVIEW_MAX - 1)}…` : text;
+}
+
 function slimItem(item) {
   return {
     Id: item.Id,
@@ -177,6 +185,7 @@ function slimItem(item) {
     IndexNumber: item.IndexNumber,
     RunTimeTicks: item.RunTimeTicks,
     ImageTags: item.ImageTags,
+    Overview: slimOverview(item.Overview),
     UserData: slimUserData(item.UserData),
   };
 }
@@ -851,13 +860,20 @@ export function DownloadProvider({ children }) {
       (id) => visibleRef.current[id]?.status === 'done'
     );
     const fresh = {};
+    // Téléchargements d'avant le lot 11, sans résumé : il est récupéré au passage.
+    const overviews = {};
     try {
       for (let i = 0; i < ids.length; i += 50) {
         const batch = ids.slice(i, i + 50);
-        const items = await api.getItems(a.server, a.token, a.userId, { Ids: batch.join(',') });
+        const items = await api.getItems(a.server, a.token, a.userId, {
+          Ids: batch.join(','),
+          Fields: 'Overview',
+        });
         reconcileFromServer(items);
         for (const it of items) {
           if (it?.Id && it.UserData) fresh[it.Id] = slimUserData(it.UserData);
+          const stored = visibleRef.current[it?.Id]?.item;
+          if (stored && !('Overview' in stored)) overviews[it.Id] = slimOverview(it.Overview);
         }
       }
     } catch (e) {
@@ -868,12 +884,16 @@ export function DownloadProvider({ children }) {
     const changed = Object.keys(fresh).filter(
       (id) => JSON.stringify(visibleRef.current[id]?.item?.UserData) !== JSON.stringify(fresh[id])
     );
-    if (!changed.length) return;
+    if (!changed.length && !Object.keys(overviews).length) return;
     updateDownloads((prev) => {
       const next = { ...prev };
       for (const id of changed) {
         if (!next[id]) continue;
         next[id] = { ...next[id], userData: { ...(next[id].userData || {}), [key]: fresh[id] } };
+      }
+      for (const id of Object.keys(overviews)) {
+        if (!next[id]?.item) continue;
+        next[id] = { ...next[id], item: { ...next[id].item, Overview: overviews[id] } };
       }
       return next;
     });

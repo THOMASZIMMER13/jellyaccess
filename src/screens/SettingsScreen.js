@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo, Platform } from 'react-native';
+import { View, Text, Switch, Pressable, ScrollView, StyleSheet, Alert, TextInput, AccessibilityInfo, Platform, Share } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
@@ -7,6 +7,7 @@ import { useA11yFocus } from '../hooks/useA11yFocus';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
 import { isInsecureRemote } from '../utils/network';
+import { getLogText, getLogLineCount, clearLog } from '../utils/logBuffer';
 import { colors, spacing, isLight, ui } from '../theme';
 
 // Champs texte du service d'enregistrement, enregistrés en fin de saisie.
@@ -42,6 +43,30 @@ function Section({ title, k, open, onToggle, children }) {
     </View>
   );
 }
+
+// Bouton du réglage « Diagnostic » (même aspect que « Tester la connexion »).
+function DiagButton({ label, a11y, onPress }) {
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.testBtn, styles.diagBtn, pressed && ui.pressed]}
+      onPress={() => {
+        tapFeedback();
+        onPress();
+      }}
+      android_ripple={ui.ripple}
+      hitSlop={ui.hitSlop}
+      accessible={true}
+      accessibilityRole="button"
+      accessibilityLabel={a11y || label}
+    >
+      <Text style={styles.testBtnText} accessible={false}>{label}</Text>
+    </Pressable>
+  );
+}
+
+// Lignes du journal affichées à l'écran (les plus récentes) ; le partage
+// envoie tout le journal.
+const LOG_SHOWN = 80;
 
 function Row({ label, hint, children }) {
   return (
@@ -117,6 +142,35 @@ export default function SettingsScreen() {
   const titleRef = useA11yFocus();
   const [open, setOpen] = useState(null); // catégorie dépliée
   const [testResult, setTestResult] = useState(null);
+  const [logShown, setLogShown] = useState(null); // texte du journal affiché, ou null
+
+  const shareLog = async () => {
+    const text = getLogText();
+    if (!text) {
+      AccessibilityInfo.announceForAccessibility('Le journal est vide');
+      return;
+    }
+    try {
+      await Share.share({ title: 'Journal JellyAccess', message: text });
+    } catch (e) {
+      console.warn('[réglages] partage du journal impossible', e?.message);
+    }
+  };
+
+  const confirmClearLog = () => {
+    Alert.alert('Effacer le journal', 'Effacer toutes les lignes du journal ?', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Effacer',
+        style: 'destructive',
+        onPress: async () => {
+          await clearLog();
+          setLogShown(null);
+          AccessibilityInfo.announceForAccessibility('Journal effacé');
+        },
+      },
+    ]);
+  };
 
   // Replier une catégorie démonte ses champs : la saisie en cours est
   // enregistrée avant (onEndEditing n'est pas garanti dans ce cas).
@@ -465,6 +519,33 @@ export default function SettingsScreen() {
         ) : null}
       </Section>
 
+      {/* ------- DIAGNOSTIC ------- */}
+      <Section title="Diagnostic" k="diagnostic" open={open} onToggle={toggle}>
+        <Text style={styles.displayInfo}>
+          Le journal garde les derniers messages de l'application (jetons masqués), même après une
+          fermeture inattendue. Partage-le pour signaler un problème.
+        </Text>
+        <DiagButton
+          label="Partager le journal"
+          a11y={`Partager le journal, ${getLogLineCount()} lignes`}
+          onPress={shareLog}
+        />
+        <DiagButton
+          label={logShown != null ? 'Masquer le journal' : 'Voir le journal'}
+          onPress={() =>
+            setLogShown((v) =>
+              v != null ? null : getLogText().split('\n').slice(-LOG_SHOWN).join('\n') || 'Journal vide.'
+            )
+          }
+        />
+        <DiagButton label="Effacer le journal" onPress={confirmClearLog} />
+        {logShown != null ? (
+          <Text style={styles.logText} selectable>
+            {logShown}
+          </Text>
+        ) : null}
+      </Section>
+
       {/* ------- AFFICHAGE ------- */}
       <Section title="Affichage et accessibilité" k="affichage" open={open} onToggle={toggle}>
         <Text style={styles.displayInfo}>
@@ -580,4 +661,12 @@ const styles = StyleSheet.create({
   testResult: { color: colors.danger, fontSize: 14, marginTop: spacing.sm, fontWeight: '600' },
   warn: { color: colors.danger, fontSize: 14, lineHeight: 20, marginTop: spacing.sm, fontWeight: '600' },
   testOk: { color: colors.success },
+  diagBtn: { marginTop: spacing.sm },
+  logText: {
+    color: colors.text,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: spacing.md,
+    fontFamily: 'monospace',
+  },
 });

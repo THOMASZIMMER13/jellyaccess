@@ -15,6 +15,24 @@ module.exports = defineConfig([
     },
   },
   {
+    // Tests Jest (npm test) : globales de Jest et de Node.
+    files: ["__tests__/**", "jest.setup.js"],
+    languageOptions: {
+      globals: {
+        jest: "readonly",
+        describe: "readonly",
+        it: "readonly",
+        test: "readonly",
+        expect: "readonly",
+        beforeEach: "readonly",
+        afterEach: "readonly",
+        beforeAll: "readonly",
+        afterAll: "readonly",
+        require: "readonly",
+      },
+    },
+  },
+  {
     // Scripts de build exécutés par Node (ex. génération d'icône) : ils
     // utilisent les globales Node, absentes de l'environnement React Native.
     files: ["scripts/**"],

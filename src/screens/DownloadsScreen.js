@@ -98,7 +98,8 @@ export default function DownloadsScreen({ navigation }) {
       const it = itemOf(id) || {};
       const sKey = it.Type === 'Episode' ? it.SeriesId || it.SeriesName : null;
       const key = sKey ? `s:${sKey}` : `i:${id}`;
-      if (!map.has(key)) map.set(key, { key, series: sKey ? it.SeriesName || 'Série' : null, items: [] });
+      if (!map.has(key))
+        map.set(key, { key, sKey, series: sKey ? it.SeriesName || 'Série' : null, items: [] });
       map.get(key).items.push({ id, item: it });
     }
     for (const g of map.values()) {
@@ -164,7 +165,14 @@ export default function DownloadsScreen({ navigation }) {
     const current = g.items.find((x) => (progress[x.id] ?? -1) >= 0) || g.items[0];
     const p = progress[current.id] ?? -1;
     const n = g.items.length;
-    const restants = `${plural(n, 'épisode')} restant${n > 1 ? 's' : ''}`;
+    // « 3 sur 15 épisodes téléchargés » : déjà là + encore en file.
+    const doneN = done.filter(
+      (d) => d.item.Type === 'Episode' && (d.item.SeriesId || d.item.SeriesName) === g.sKey
+    ).length;
+    const tot = doneN + n;
+    const restants = `${doneN} sur ${plural(tot, 'épisode')} téléchargé${tot > 1 ? 's' : ''}, ${n} restant${
+      n > 1 ? 's' : ''
+    }`;
     const visible = `${g.series} : ${restants}\nEn cours : ${epLabel(current.item)}${p >= 0 ? `, ${Math.round(p * 100)} %` : ''}`;
     const a11y = `${g.series} : ${restants}. En cours : ${epLabel(current.item)}${
       p >= 0 ? `, ${Math.floor(p * 10) * 10} pour cent` : ''

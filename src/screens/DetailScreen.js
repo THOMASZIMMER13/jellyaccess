@@ -452,8 +452,8 @@ export default function DetailScreen({ route, navigation }) {
             );
             const movie = local.find((d) => d.item?.Id === itemId);
             if (movie) {
-              // Film téléchargé : nom, durée, lecture du fichier local. Pas de
-              // résumé (il n'est pas gardé avec le téléchargement).
+              // Film téléchargé : nom, durée, résumé (gardé avec le
+              // téléchargement) et lecture du fichier local.
               setItem(movie.item);
               setError(null);
               setStale(true);
