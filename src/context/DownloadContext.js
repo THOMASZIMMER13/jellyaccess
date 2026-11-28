@@ -238,6 +238,9 @@ export function DownloadProvider({ children }) {
   const { settings } = useSettings();
   const dolbyRef = useRef(!!settings?.deviceDecodesDolby);
   dolbyRef.current = !!settings?.deviceDecodesDolby;
+  // Réglage « audiodescription » : piste gardée quand le serveur convertit.
+  const adRef = useRef(!!settings?.preferAudioDescription);
+  adRef.current = !!settings?.preferAudioDescription;
   // downloads : liste COMPLÈTE, tous comptes confondus —
   // { [itemId]: { item, localUri, sizeBytes, status, owners: [{ server, userId }] } }.
   // Seules les entrées du compte actif sont exposées à l'app (voir `visible`).
@@ -607,9 +610,19 @@ export function DownloadProvider({ children }) {
       // anti-doublon est LIBÉRÉE (sinon l'élément resterait bloqué jusqu'au
       // redémarrage de l'app), puis l'erreur remonte à l'appelant qui l'annonce.
       try {
-        const url = api.downloadUrl(auth.server, item.Id, container, {
-          keepOriginal: api.canKeepOriginalForDownload(source, { dolby: dolbyRef.current }),
-        });
+        const keepOriginal = api.canKeepOriginalForDownload(source, { dolby: dolbyRef.current });
+        // Conversion : une seule piste audio gardée, choisie comme en lecture
+        // (sinon le serveur prend la piste par défaut, souvent l'anglais).
+        let audioStreamIndex = null;
+        if (!keepOriginal) {
+          const config = await api.getUserConfiguration(auth.server, auth.token);
+          const streams = source.MediaSources?.[0]?.MediaStreams || source.MediaStreams || [];
+          audioStreamIndex = api.pickDownloadAudio(streams, config, {
+            preferAudioDescription: adRef.current,
+          });
+          console.log('[téléchargement] conversion, piste audio', item.Id, audioStreamIndex);
+        }
+        const url = api.downloadUrl(auth.server, item.Id, container, { keepOriginal, audioStreamIndex });
         const slim = slimItem(item);
         markActive(item.Id, 0, slim);
         const task = createDownloadTask({

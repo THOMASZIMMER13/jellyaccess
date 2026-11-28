@@ -760,14 +760,35 @@ export function canKeepOriginalForDownload(item, { dolby = false } = {}) {
   );
 }
 
+/**
+ * Piste audio à garder quand le serveur CONVERTIT un téléchargement : la
+ * conversion n'en garde qu'une, celle marquée « par défaut » si on ne précise
+ * rien (souvent l'anglais). Même choix qu'en lecture (pickStreams : piste
+ * audiodescription si le réglage est actif, sinon langue audio préférée du
+ * compte Jellyfin), puis, à défaut, une piste française (langue de l'app).
+ * @returns Index du flux, ou null (piste par défaut du serveur)
+ */
+export function pickDownloadAudio(streams, config, { preferAudioDescription } = {}) {
+  const { audio } = pickStreams(streams, config, { preferAudioDescription });
+  if (audio != null) return audio;
+  const fr = (streams || []).find((s) => s.Type === 'Audio' && sameLanguage(s.Language, 'fre'));
+  return fr ? fr.Index : null;
+}
+
 // URL de téléchargement : fichier d'origine s'il est déjà en MP4/MOV, ou si
 // `keepOriginal` (voir canKeepOriginalForDownload). Sinon conversion par le
 // serveur (vidéo copiée, audio converti en AAC si besoin) en MPEG-TS : un MP4
 // produit à la volée est « fragmenté » SANS index, et le lecteur Android ne
 // pouvait ni avancer ni reprendre à une position dans ces fichiers. Un TS
 // complet se parcourt sans index (recherche dans le fichier).
+// `audioStreamIndex` : piste audio gardée par la conversion (pickDownloadAudio).
 // Sans jeton : la tâche de téléchargement envoie `mediaHeaders(token)`.
-export function downloadUrl(server, itemId, container, { keepOriginal = false } = {}) {
+export function downloadUrl(
+  server,
+  itemId,
+  container,
+  { keepOriginal = false, audioStreamIndex = null } = {}
+) {
   const base = server.replace(/\/$/, '');
   if (keepOriginal || DOWNLOAD_AS_IS_CONTAINERS.test(container || '')) {
     return `${base}/Videos/${itemId}/stream?static=true`;
@@ -780,6 +801,7 @@ export function downloadUrl(server, itemId, container, { keepOriginal = false } 
     AllowAudioStreamCopy: 'true',
     static: 'false',
   });
+  if (audioStreamIndex != null) params.set('AudioStreamIndex', String(audioStreamIndex));
   return `${base}/Videos/${itemId}/stream.ts?${params.toString()}`;
 }
 
