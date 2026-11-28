@@ -22,10 +22,10 @@ let installed = false;
 
 /** Masque jetons et clés (en-tête MediaBrowser, api_key=, JSON…). */
 export function maskSecrets(text) {
-  return String(text).replace(
-    /((?:api_?key|access_?token|token|password|pw)"?\s*[=:]\s*"?)[^"&\s,}]+/gi,
-    '$1***'
-  );
+  return String(text)
+    .replace(/((?:api_?key|access_?token|token|password|pw)"?\s*[=:]\s*"?)[^"&\s,}]+/gi, '$1***')
+    .replace(/\b(Bearer\s+)\S+/gi, '$1***')
+    .replace(/\b(?:github_pat|gh[pousr])_[A-Za-z0-9_]+/g, '***');
 }
 
 function stringify(arg) {

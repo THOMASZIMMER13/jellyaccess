@@ -8,6 +8,15 @@ import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
 import { isInsecureRemote } from '../utils/network';
 import { getLogText, getLogLineCount, clearLog } from '../utils/logBuffer';
+import {
+  installedBuild,
+  getGithubToken,
+  setGithubToken,
+  checkForUpdate,
+  downloadUpdate,
+  installUpdate,
+} from '../utils/updater';
+import { announce } from '../utils/announce';
 import { colors, spacing, isLight, ui } from '../theme';
 
 // Champs texte du service d'enregistrement, enregistrés en fin de saisie.
@@ -62,6 +71,14 @@ function DiagButton({ label, a11y, onPress }) {
       <Text style={styles.testBtnText} accessible={false}>{label}</Text>
     </Pressable>
   );
+}
+
+// Date lisible : « 28/11/2026 à 10 h 32 » (sans dépendre d'Intl).
+function frenchDate(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return 'à une date inconnue';
+  const p = (n) => String(n).padStart(2, '0');
+  return `le ${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} à ${d.getHours()} h ${p(d.getMinutes())}`;
 }
 
 // Lignes du journal affichées à l'écran (les plus récentes) ; le partage
@@ -143,6 +160,109 @@ export default function SettingsScreen() {
   const [open, setOpen] = useState(null); // catégorie dépliée
   const [testResult, setTestResult] = useState(null);
   const [logShown, setLogShown] = useState(null); // texte du journal affiché, ou null
+
+  // --- Mise à jour de l'app (voir src/utils/updater.js) ---
+  const [hasGithubToken, setHasGithubToken] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [updateInfo, setUpdateInfo] = useState(null); // résultat de checkForUpdate
+  const [updateBusy, setUpdateBusy] = useState(null); // 'check' | 'download' | null
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [updateMessage, setUpdateMessage] = useState('');
+  const [updateError, setUpdateError] = useState(false);
+  const lastProgressAnnounce = useRef(0);
+
+  useEffect(() => {
+    getGithubToken().then((t) => setHasGithubToken(!!t));
+  }, []);
+
+  const build = installedBuild();
+  const buildLabel = build.shortCommit
+    ? `Version installée : build ${build.versionCode ?? '?'}, ${frenchDate(build.builtAt)} (commit ${build.shortCommit}).`
+    : 'Version installée : build local (sans numéro de commit).';
+
+  const showUpdateMessage = (text, isError = false) => {
+    setUpdateMessage(text);
+    setUpdateError(isError);
+  };
+
+  const saveGithubToken = async () => {
+    const t = tokenDraft.trim();
+    if (!t) {
+      AccessibilityInfo.announceForAccessibility('Colle d’abord le jeton');
+      return;
+    }
+    try {
+      await setGithubToken(t);
+      setTokenDraft('');
+      setHasGithubToken(true);
+      AccessibilityInfo.announceForAccessibility('Jeton GitHub enregistré');
+    } catch (e) {
+      showUpdateMessage('Jeton impossible à enregistrer.', true);
+      console.warn('[mise à jour] enregistrement du jeton impossible', e?.message);
+    }
+  };
+
+  const confirmClearGithubToken = () => {
+    Alert.alert('Effacer le jeton GitHub', 'La recherche de mise à jour ne fonctionnera plus sans jeton.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Effacer',
+        style: 'destructive',
+        onPress: async () => {
+          await setGithubToken('').catch(() => {});
+          setHasGithubToken(false);
+          setUpdateInfo(null);
+          AccessibilityInfo.announceForAccessibility('Jeton GitHub effacé');
+        },
+      },
+    ]);
+  };
+
+  const runUpdateCheck = async () => {
+    if (updateBusy) return;
+    setUpdateBusy('check');
+    showUpdateMessage('');
+    try {
+      const r = await checkForUpdate();
+      setUpdateInfo(r);
+      showUpdateMessage(
+        r.available
+          ? `Nouvelle version disponible, publiée ${frenchDate(r.publishedAt)} (commit ${r.shortCommit}).`
+          : 'Tu as déjà la dernière version.'
+      );
+    } catch (e) {
+      setUpdateInfo(null);
+      showUpdateMessage(e.message, true);
+    } finally {
+      setUpdateBusy(null);
+    }
+  };
+
+  const runUpdateInstall = async () => {
+    if (updateBusy || !updateInfo?.available) return;
+    setUpdateBusy('download');
+    setUpdateProgress(0);
+    lastProgressAnnounce.current = 0;
+    showUpdateMessage('Téléchargement de la mise à jour…');
+    try {
+      const uri = await downloadUpdate(updateInfo.asset, (f) => {
+        setUpdateProgress(f);
+        // Annonce tous les 25 % (pas à chaque octet).
+        const step = Math.floor(f * 4);
+        if (step > lastProgressAnnounce.current && step < 4) {
+          lastProgressAnnounce.current = step;
+          announce(`Mise à jour : ${step * 25} %`);
+        }
+      });
+      showUpdateMessage('Téléchargement terminé : touche Installer dans la fenêtre d’Android.');
+      await installUpdate(uri);
+    } catch (e) {
+      showUpdateMessage(e.message || 'Mise à jour impossible.', true);
+      console.warn('[mise à jour] échec', e?.message);
+    } finally {
+      setUpdateBusy(null);
+    }
+  };
 
   const shareLog = async () => {
     const text = getLogText();
@@ -515,6 +635,64 @@ export default function SettingsScreen() {
           // Résultat annoncé par testRecorder : pas de liveRegion (doublon).
           <Text style={[styles.testResult, testResult.startsWith('✓') && styles.testOk]}>
             {testResult}
+          </Text>
+        ) : null}
+      </Section>
+
+      {/* ------- MISE À JOUR ------- */}
+      <Section title="Mise à jour" k="miseajour" open={open} onToggle={toggle}>
+        <Text style={styles.displayInfo}>{buildLabel}</Text>
+        {hasGithubToken ? (
+          <>
+            <Text style={styles.displayInfo}>Jeton GitHub enregistré.</Text>
+            <DiagButton label="Effacer le jeton GitHub" onPress={confirmClearGithubToken} />
+          </>
+        ) : (
+          <>
+            <Text style={styles.displayInfo}>
+              Le dépôt de l'app est privé : colle ici un jeton GitHub en lecture seule, limité au dépôt
+              jellyaccess. Il reste chiffré sur ce téléphone.
+            </Text>
+            <Text style={styles.rowLabel}>Jeton GitHub</Text>
+            <TextInput
+              style={styles.input}
+              value={tokenDraft}
+              onChangeText={setTokenDraft}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              accessibilityLabel="Jeton GitHub"
+              placeholder="github_pat_…"
+              placeholderTextColor={colors.textDim}
+            />
+            <DiagButton label="Enregistrer le jeton" onPress={saveGithubToken} />
+          </>
+        )}
+        <Toggle
+          label="Vérifier au lancement"
+          hint="Une fois par jour au plus, annonce une nouvelle version"
+          value={settings.autoCheckUpdates}
+          onValueChange={(v) => update({ autoCheckUpdates: v })}
+        />
+        <DiagButton
+          label={updateBusy === 'check' ? 'Recherche…' : 'Rechercher une mise à jour'}
+          onPress={runUpdateCheck}
+        />
+        {updateInfo?.available ? (
+          <DiagButton
+            label={
+              updateBusy === 'download'
+                ? `Téléchargement : ${Math.round((updateProgress || 0) * 100)} %`
+                : `Télécharger et installer${
+                    updateInfo.asset.size ? ` (${Math.round(updateInfo.asset.size / 1e6)} Mo)` : ''
+                  }`
+            }
+            onPress={runUpdateInstall}
+          />
+        ) : null}
+        {updateMessage ? (
+          <Text style={[styles.displayInfo, updateError && styles.warn]} accessibilityLiveRegion="polite">
+            {updateMessage}
           </Text>
         ) : null}
       </Section>

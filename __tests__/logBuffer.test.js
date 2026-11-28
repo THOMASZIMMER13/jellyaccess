@@ -18,6 +18,9 @@ describe('logBuffer', () => {
     expect(maskSecrets('MediaBrowser Client="J", Token="secret"')).toBe('MediaBrowser Client="J", Token="***"');
     expect(maskSecrets('{"AccessToken":"zzz","Name":"Tom"}')).toBe('{"AccessToken":"***","Name":"Tom"}');
     expect(maskSecrets('recorderToken: tok')).toBe('recorderToken: ***');
+    expect(maskSecrets('Authorization: Bearer abc.def')).toBe('Authorization: Bearer ***');
+    expect(maskSecrets('jeton github_pat_11AAbb_cc collé')).toBe('jeton *** collé');
+    expect(maskSecrets('ghp_XYZ123')).toBe('***');
   });
 
   it('recopie console.warn dans le journal, jetons masqués', () => {

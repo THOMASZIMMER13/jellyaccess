@@ -35,6 +35,7 @@ const DEFAULTS = {
   recorderUrl: '', // adresse locale du service d'enregistrement (à renseigner)
   recorderUrlRemote: '', // adresse distante du service (proxy inversé), optionnelle
   recorderToken: '', // jeton du service d'enregistrement
+  autoCheckUpdates: true, // chercher une nouvelle version au lancement (une fois par jour)
 };
 
 // Plafonds de débit proposés, en bits par seconde.

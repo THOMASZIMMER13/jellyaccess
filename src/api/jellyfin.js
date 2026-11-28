@@ -899,6 +899,7 @@ const NON_SYNCED_KEYS = [
   'maxBitrate',
   'syncSettings',
   'deviceDecodesDolby', // dépend du téléphone, pas du compte
+  'autoCheckUpdates', // mise à jour de l'app : propre à ce téléphone
 ];
 
 function stripNonSynced(obj) {

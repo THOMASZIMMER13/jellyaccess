@@ -19,7 +19,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from './src/context/AuthContext';
-import { SettingsProvider } from './src/context/SettingsContext';
+import { SettingsProvider, useSettings } from './src/context/SettingsContext';
 import { DownloadProvider } from './src/context/DownloadContext';
 import { LiveTVProvider, useLiveTV } from './src/context/LiveTVContext';
 import { PromptProvider } from './src/context/PromptContext';
@@ -44,6 +44,7 @@ import { flushPendingProgress } from './src/utils/localProgress';
 import { onReconnect, notifyBackOnline } from './src/utils/connectivity';
 import { colors, isLight } from './src/theme';
 import { announce } from './src/utils/announce';
+import { getGithubToken, autoCheckDue, checkForUpdate } from './src/utils/updater';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -215,6 +216,28 @@ function Tabs() {
 // Aiguille entre l'écran de connexion et l'application, selon l'état de session.
 function Root() {
   const { auth, showLogin, loading, handleExpiredSession } = useAuth();
+  const { settings } = useSettings();
+  const autoUpdateRef = useRef(settings.autoCheckUpdates);
+  autoUpdateRef.current = settings.autoCheckUpdates;
+
+  // Nouvelle version de l'app : cherchée peu après le lancement (réglages
+  // chargés), une fois par jour au plus, seulement si un jeton GitHub est
+  // enregistré. Annoncée ; l'installation se fait depuis Réglages.
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      if (!autoUpdateRef.current) return;
+      try {
+        if (!(await getGithubToken()) || !(await autoCheckDue())) return;
+        const r = await checkForUpdate();
+        if (r.available) {
+          announce('Nouvelle version de JellyAccess disponible : Réglages, section Mise à jour');
+        }
+      } catch (e) {
+        console.warn('[mise à jour] vérification au lancement impossible', e?.message);
+      }
+    }, 8000);
+    return () => clearTimeout(t);
+  }, []);
 
   // Un 401 sur une requête authentifiée : AuthContext vérifie le jeton, puis
   // marque le compte « expiré » si besoin (écran de connexion pré-rempli).
