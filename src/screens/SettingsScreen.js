@@ -195,7 +195,12 @@ export default function SettingsScreen() {
       await setGithubToken(t);
       setTokenDraft('');
       setHasGithubToken(true);
-      AccessibilityInfo.announceForAccessibility('Jeton GitHub enregistré');
+      // Longueur et début seulement : de quoi vérifier que le collage est
+      // complet, sans relire le jeton entier.
+      const prefix = t.startsWith('github_pat_') ? ', commence par github_pat' : '';
+      AccessibilityInfo.announceForAccessibility(
+        `Jeton GitHub enregistré, ${t.length} caractères${prefix}`
+      );
     } catch (e) {
       showUpdateMessage('Jeton impossible à enregistrer.', true);
       console.warn('[mise à jour] enregistrement du jeton impossible', e?.message);
@@ -660,7 +665,7 @@ export default function SettingsScreen() {
               onChangeText={setTokenDraft}
               autoCapitalize="none"
               autoCorrect={false}
-              secureTextEntry
+              // Texte visible (pas de masque) : TalkBack lit ce qui a été collé.
               accessibilityLabel="Jeton GitHub"
               placeholder="github_pat_…"
               placeholderTextColor={colors.textDim}
