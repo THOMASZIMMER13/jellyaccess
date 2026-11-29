@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { tapFeedback } from '../utils/haptics';
 import { isInsecureRemote } from '../utils/network';
+import * as api from '../api/jellyfin';
 import { colors, spacing, ui } from '../theme';
 
 // Nom d'hôte lisible pour les annonces (« jellyfin.maison » plutôt que l'URL).
@@ -33,6 +34,8 @@ export default function LoginScreen() {
   // Session expirée (et pas un ajout de compte volontaire) : champs pré-remplis.
   const expired = !addingAccount ? expiredAccount : null;
   const [server, setServer] = useState(expired?.server || '');
+  // Adresse de secours facultative (souvent l'adresse locale).
+  const [altServer, setAltServer] = useState(expired?.altServer || '');
   const [username, setUsername] = useState(expired?.userName || '');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -49,6 +52,7 @@ export default function LoginScreen() {
   useEffect(() => {
     if (!expired) return;
     setServer(expired.server || '');
+    setAltServer(expired.altServer || '');
     setUsername(expired.userName || '');
     AccessibilityInfo.announceForAccessibility(
       `Session expirée, reconnecte-toi. Compte ${expired.userName || ''} sur ${hostOf(expired.server)}.`
@@ -101,8 +105,22 @@ export default function LoginScreen() {
     setError(null);
     setBusy(true);
     try {
-      await login(target, username.trim(), password);
-      AccessibilityInfo.announceForAccessibility('Connexion réussie');
+      // Adresse de secours : enregistrée seulement si elle mène au MÊME
+      // serveur. Sinon la connexion se fait quand même, sans elle.
+      const alt = api.normalizeServer(altServer);
+      let altOpts = {};
+      let altProblem = null;
+      if (alt) {
+        const r = await api.checkSameServer(target, alt);
+        if (r.ok) altOpts = { altServer: alt, serverId: r.serverId };
+        else altProblem = r.reason;
+      }
+      await login(target, username.trim(), password, altOpts);
+      AccessibilityInfo.announceForAccessibility(
+        altProblem
+          ? `Connexion réussie. Adresse de secours non enregistrée : ${altProblem}`
+          : 'Connexion réussie'
+      );
     } catch (e) {
       const msg = e.message || 'Échec de la connexion.';
       setError(msg);
@@ -150,6 +168,21 @@ export default function LoginScreen() {
         keyboardType="url"
         accessibilityLabel="Adresse du serveur"
         placeholder="https://..."
+        placeholderTextColor={colors.textDim}
+      />
+
+      <Text style={styles.label} nativeID="lbl-alt">
+        Adresse de secours (facultatif)
+      </Text>
+      <TextInput
+        style={styles.input}
+        value={altServer}
+        onChangeText={setAltServer}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        accessibilityLabel="Adresse de secours, facultatif, par exemple l'adresse locale"
+        placeholder="http://192.168.1.10:8096"
         placeholderTextColor={colors.textDim}
       />
 

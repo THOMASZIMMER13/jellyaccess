@@ -1,6 +1,7 @@
 // Client API Jellyfin — toutes les requêtes réseau passent par ici.
 import { Platform } from 'react-native';
 import { sameLanguage } from '../utils/mediaUtils';
+import { hostOf, isPrivateHost } from '../utils/network';
 import appConfig from '../../app.json';
 
 const CLIENT = 'JellyAccess';
@@ -62,12 +63,12 @@ function stripApiKey(url) {
 // `signal` (facultatif) : annulation demandée par l'écran (démontage, nouvelle
 // recherche…). Une requête ainsi annulée lève une erreur `aborted: true`, que
 // les écrans ignorent (aucun message d'erreur affiché).
-async function request(
-  server,
+async function requestAt(
+  base,
   path,
   { method = 'GET', token, body, timeoutMs = 20000, noAuthHook = false, signal } = {}
 ) {
-  const url = `${server.replace(/\/$/, '')}${path}`;
+  const url = `${base}${path}`;
   const headers = {
     'Content-Type': 'application/json',
     // En-tête standard des clients Jellyfin modernes (schéma MediaBrowser).
@@ -105,6 +106,7 @@ async function request(
         `Délai dépassé (${Math.round(timeoutMs / 1000)} s). Le serveur met trop de temps à répondre.`
       );
       err.offline = true;
+      err.timeout = true;
       throw err;
     }
     const err = new Error(
@@ -142,6 +144,165 @@ async function request(
     signal?.removeEventListener('abort', onExternalAbort);
   }
   return text ? JSON.parse(text) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Adresses du serveur. L'adresse PRINCIPALE est l'identité du compte (clé des
+// téléchargements, positions, caches) et ne change jamais. Une adresse de
+// SECOURS facultative (souvent l'adresse locale) peut s'y ajouter. Les
+// requêtes partent vers l'adresse « choisie » ; si le réseau ne joint pas le
+// serveur, l'autre adresse est essayée aussitôt (après avoir vérifié que c'est
+// bien le même serveur Jellyfin) et devient la choisie.
+// ---------------------------------------------------------------------------
+const addressBook = {}; // principale → { list: [principale, secours?], serverId }
+const chosenAddress = {}; // principale → adresse utilisée
+const addressListeners = new Set();
+
+export function normalizeServer(url) {
+  return String(url || '').trim().replace(/\/+$/, '');
+}
+
+function notifyAddress() {
+  addressListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // un abonné en erreur ne bloque pas les autres
+    }
+  });
+}
+
+/** Prévenu quand l'adresse utilisée change. Renvoie le désabonnement. */
+export function subscribeServerAddress(cb) {
+  addressListeners.add(cb);
+  return () => addressListeners.delete(cb);
+}
+
+/** Enregistre les adresses d'un compte (appelé par AuthContext). */
+export function setServerAddresses(server, altServer, serverId) {
+  const main = normalizeServer(server);
+  if (!main) return;
+  const alt = normalizeServer(altServer);
+  const list = alt && alt !== main ? [main, alt] : [main];
+  addressBook[main] = { list, serverId: serverId || addressBook[main]?.serverId || null };
+  if (!list.includes(chosenAddress[main])) {
+    chosenAddress[main] = main;
+    notifyAddress();
+  }
+}
+
+export function serverAddresses(server) {
+  const main = normalizeServer(server);
+  return addressBook[main]?.list || [main];
+}
+
+/** Adresse à utiliser pour joindre ce serveur (principale ou secours). */
+export function baseFor(server) {
+  const main = normalizeServer(server);
+  return chosenAddress[main] || main;
+}
+
+function chooseAddress(main, url) {
+  if (chosenAddress[main] === url) return;
+  chosenAddress[main] = url;
+  console.log(`[serveur] adresse utilisée : ${url === main ? 'principale' : 'secours'}`);
+  notifyAddress();
+}
+
+/** Infos publiques d'un serveur (sans jeton) : { Id, ServerName, LocalAddress… }. */
+export async function fetchPublicInfo(url, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${normalizeServer(url)}/System/Info/Public`, { signal: controller.signal });
+    if (!res.ok) throw new Error(`Serveur a répondu ${res.status}.`);
+    const info = await res.json();
+    if (!info?.Id) throw new Error('Ce n’est pas un serveur Jellyfin.');
+    return info;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Vérifie qu'une adresse de secours mène au MÊME serveur Jellyfin que
+ * l'adresse principale (le jeton n'est jamais envoyé à un autre serveur).
+ * @returns {{ ok: true, serverId } | { ok: false, reason }}
+ */
+export async function checkSameServer(main, alt) {
+  const [a, b] = await Promise.allSettled([fetchPublicInfo(main), fetchPublicInfo(alt)]);
+  if (b.status !== 'fulfilled') {
+    return { ok: false, reason: 'L’adresse de secours ne répond pas (ou ce n’est pas un serveur Jellyfin).' };
+  }
+  if (a.status !== 'fulfilled') {
+    return {
+      ok: false,
+      reason: 'L’adresse principale ne répond pas : impossible de vérifier que c’est le même serveur.',
+    };
+  }
+  if (a.value.Id !== b.value.Id) {
+    return { ok: false, reason: 'Cette adresse mène à un autre serveur Jellyfin.' };
+  }
+  return { ok: true, serverId: a.value.Id };
+}
+
+/** Adresse locale annoncée par le serveur, si elle diffère de la principale. */
+export async function suggestLocalAddress(server) {
+  try {
+    const info = await fetchPublicInfo(baseFor(server), 5000);
+    const local = normalizeServer(info?.LocalAddress);
+    return local && local !== normalizeServer(server) ? local : null;
+  } catch {
+    return null;
+  }
+}
+
+// Une adresse qui répond ET qui est le bon serveur (même identifiant).
+async function answers(main, url, timeoutMs) {
+  try {
+    const info = await fetchPublicInfo(url, timeoutMs);
+    const id = addressBook[main]?.serverId;
+    return !id || info.Id === id;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Teste toutes les adresses en même temps (lancement, retour dans l'app,
+ * changement de réseau) et choisit : l'adresse locale si elle répond, sinon
+ * la première qui répond. Rien ne change si aucune ne répond.
+ */
+export async function probeServer(server) {
+  const main = normalizeServer(server);
+  const list = serverAddresses(main);
+  if (list.length < 2) return baseFor(main);
+  const ok = await Promise.all(list.map((u) => answers(main, u, 4000)));
+  const alive = list.filter((_, i) => ok[i]);
+  if (alive.length) chooseAddress(main, alive.find((u) => isPrivateHost(hostOf(u))) || alive[0]);
+  return baseFor(main);
+}
+
+async function request(server, path, opts = {}) {
+  const main = normalizeServer(server);
+  const base = baseFor(main);
+  try {
+    return await requestAt(base, path, opts);
+  } catch (e) {
+    // Bascule seulement si le serveur n'a PAS été joint (réseau, délai).
+    if (!e.offline || e.aborted || serverAddresses(main).length < 2) throw e;
+    // Délai dépassé sur un envoi (POST…) : il a pu arriver, on ne le rejoue pas.
+    const method = String(opts.method || 'GET').toUpperCase();
+    if (e.timeout && method !== 'GET') throw e;
+    for (const other of serverAddresses(main)) {
+      if (other === base) continue;
+      if (await answers(main, other, 5000)) {
+        chooseAddress(main, other);
+        return requestAt(other, path, opts);
+      }
+    }
+    throw e;
+  }
 }
 
 export async function authenticate(server, username, password) {
@@ -337,7 +498,7 @@ export function getItem(server, token, userId, itemId, opts = {}) {
 // Renvoie null si le serveur n'en fournit pas. Sinon une fonction qui, pour une
 // position en secondes, donne l'image et le décalage de la planche à découper.
 export function makeTrickplay(server, token, item) {
-  const base = server.replace(/\/$/, '');
+  const base = baseFor(server);
   const perSource = item?.Trickplay && Object.values(item.Trickplay)[0];
   if (!perSource) return null;
   // On prend la plus grande résolution disponible.
@@ -454,7 +615,7 @@ export function search(server, token, userId, term, { signal } = {}) {
 // alors une dizaine de Ko au lieu de plusieurs centaines. Le serveur fabrique
 // la vignette une fois, puis la ressert depuis son cache.
 export function imageUrl(server, itemId, tag, type = 'Primary', { width = 192, height = 270 } = {}) {
-  const base = `${server.replace(/\/$/, '')}/Items/${itemId}/Images/${type}`;
+  const base = `${baseFor(server)}/Items/${itemId}/Images/${type}`;
   const size = `fillWidth=${width}&fillHeight=${height}&quality=80`;
   return tag ? `${base}?tag=${tag}&${size}` : `${base}?${size}`;
 }
@@ -684,7 +845,7 @@ export async function resolvePlayback(
   itemId,
   { audioStreamIndex, subtitleStreamIndex, maxBitrate, dolby = false, fallback = 0 } = {}
 ) {
-  const base = server.replace(/\/$/, '');
+  const base = baseFor(server);
   const bitrate = maxBitrate > 0 ? maxBitrate : MAX_STREAMING_BITRATE;
   const profile = { ...buildDeviceProfile({ dolby, fallback }), MaxStreamingBitrate: bitrate };
   // Un plafond de débit impose un vrai transcodage : on retire la lecture
@@ -789,7 +950,7 @@ export function downloadUrl(
   container,
   { keepOriginal = false, audioStreamIndex = null } = {}
 ) {
-  const base = server.replace(/\/$/, '');
+  const base = baseFor(server);
   if (keepOriginal || DOWNLOAD_AS_IS_CONTAINERS.test(container || '')) {
     return `${base}/Videos/${itemId}/stream?static=true`;
   }

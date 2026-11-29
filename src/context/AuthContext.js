@@ -92,6 +92,12 @@ export function AuthProvider({ children }) {
     [accounts, activeId]
   );
   const auth = activeAccount && !activeAccount.expired && activeAccount.token ? activeAccount : null;
+
+  // Adresses de chaque compte (principale + secours) connues de l'API AVANT
+  // le premier rendu des écrans (useMemo : pendant le rendu, pas après).
+  useMemo(() => {
+    for (const a of accounts) api.setServerAddresses(a.server, a.altServer, a.serverId);
+  }, [accounts]);
   const expiredAccount = activeAccount && (activeAccount.expired || !activeAccount.token) ? activeAccount : null;
   const authRef = useRef(auth);
   authRef.current = auth;
@@ -104,10 +110,17 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = useCallback(
-    async (server, username, password) => {
+    async (server, username, password, { altServer, serverId } = {}) => {
       const result = await api.authenticate(server, username, password);
       // Nouveau compte, ou reconnexion d'un compte expiré (la marque disparaît).
       const next = { server: server.replace(/\/$/, ''), ...result };
+      // Adresse de secours : la nouvelle, sinon celle déjà connue du compte.
+      const previous = accountsRef.current.find((a) => accountKey(a) === accountKey(next));
+      const alt = altServer || previous?.altServer;
+      if (alt) {
+        next.altServer = alt;
+        next.serverId = serverId || previous?.serverId || null;
+      }
       const others = accountsRef.current.filter((a) => accountKey(a) !== accountKey(next));
       await persist([...others, next], next.userId);
       setAddingAccount(false);
@@ -140,6 +153,22 @@ export function AuthProvider({ children }) {
       await persist(remaining, nextActive);
     },
     [accounts, activeId, persist]
+  );
+
+  // Adresse de secours d'un compte (vide = retirée). `serverId` : identifiant
+  // du serveur vérifié (checkSameServer).
+  const setAltServer = useCallback(
+    async (userId, altServer, serverId) => {
+      const next = accountsRef.current.map((a) => {
+        if (a.userId !== userId) return a;
+        const rest = { ...a };
+        delete rest.altServer;
+        delete rest.serverId;
+        return altServer ? { ...rest, altServer, serverId: serverId || a.serverId || null } : rest;
+      });
+      await persist(next, activeIdRef.current);
+    },
+    [persist]
   );
 
   // « Se déconnecter » = retirer le compte actif.
@@ -188,6 +217,7 @@ export function AuthProvider({ children }) {
       beginAddAccount,
       cancelAddAccount,
       removeAccount,
+      setAltServer,
       handleExpiredSession,
     }),
     [
@@ -203,6 +233,7 @@ export function AuthProvider({ children }) {
       beginAddAccount,
       cancelAddAccount,
       removeAccount,
+      setAltServer,
       handleExpiredSession,
     ]
   );

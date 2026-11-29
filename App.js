@@ -41,7 +41,7 @@ import RecordingsScreen from './src/screens/RecordingsScreen';
 import RecordingPlayerScreen from './src/screens/RecordingPlayerScreen';
 import * as api from './src/api/jellyfin';
 import { flushPendingProgress } from './src/utils/localProgress';
-import { onReconnect, notifyBackOnline } from './src/utils/connectivity';
+import { onReconnect, notifyBackOnline, onNetworkChange } from './src/utils/connectivity';
 import { colors, isLight } from './src/theme';
 import { announce } from './src/utils/announce';
 import { getGithubToken, autoCheckDue, checkForUpdate } from './src/utils/updater';
@@ -265,6 +265,25 @@ function Root() {
       routes: state.routeNames.map((name) => ({ name })),
     });
   }, [accountKey, showLogin]);
+
+  // Adresse du serveur (principale ou secours) : choisie au lancement, au
+  // retour dans l'app et à chaque changement de réseau (Wi-Fi ↔ mobile).
+  // Sans adresse de secours, probeServer ne fait rien.
+  useEffect(() => {
+    if (!auth) return undefined;
+    const probe = () => {
+      api.probeServer(auth.server).catch(() => {});
+    };
+    probe();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') probe();
+    });
+    const offChange = onNetworkChange(probe);
+    return () => {
+      sub.remove();
+      offChange();
+    };
+  }, [auth]);
 
   // Positions de lecture prises hors ligne : renvoyées au serveur au démarrage
   // et à chaque retour de l'app au premier plan (si le serveur répond).

@@ -10,6 +10,8 @@ import * as Network from 'expo-network';
 const listeners = new Set();
 let subscription = null;
 let online = null; // inconnu au départ : le premier état ne compte pas comme un retour
+let lastType = null; // Wi-Fi, données mobiles… (changement de réseau)
+const changeListeners = new Set();
 
 // En ligne : connecté, et Internet joignable (ou pas encore déterminé).
 function isOnline(state) {
@@ -23,6 +25,18 @@ function start() {
       const now = isOnline(state);
       const wasOffline = online === false;
       online = now;
+      // Changement de réseau (Wi-Fi ↔ données mobiles) ou retour du réseau.
+      const typeChanged = lastType !== null && state?.type !== lastType;
+      lastType = state?.type ?? lastType;
+      if (now && (typeChanged || wasOffline)) {
+        changeListeners.forEach((cb) => {
+          try {
+            cb();
+          } catch (e) {
+            console.warn('[connectivity] abonné en erreur', e?.message);
+          }
+        });
+      }
       if (now && wasOffline) {
         listeners.forEach((cb) => {
           try {
@@ -40,6 +54,7 @@ function start() {
   Network.getNetworkStateAsync()
     .then((s) => {
       if (online === null) online = isOnline(s);
+      if (lastType === null) lastType = s?.type ?? null;
     })
     .catch(() => {});
 }
@@ -54,6 +69,17 @@ export function onReconnect(callback) {
   start();
   listeners.add(callback);
   return () => listeners.delete(callback);
+}
+
+/**
+ * Appelle `callback` quand le téléphone change de réseau (Wi-Fi ↔ données
+ * mobiles) ou retrouve le réseau. Sert à choisir l'adresse du serveur
+ * (principale ou secours). Renvoie la fonction de désabonnement.
+ */
+export function onNetworkChange(callback) {
+  start();
+  changeListeners.add(callback);
+  return () => changeListeners.delete(callback);
 }
 
 // Écrans à rafraîchir après le retour du réseau.

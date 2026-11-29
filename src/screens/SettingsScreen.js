@@ -6,7 +6,8 @@ import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
-import { isInsecureRemote } from '../utils/network';
+import { isInsecureRemote, hostOf } from '../utils/network';
+import * as api from '../api/jellyfin';
 import { getLogText, getLogLineCount, clearLog } from '../utils/logBuffer';
 import {
   installedBuild,
@@ -154,11 +155,81 @@ function Chips({ options, selected, onSelect, labelFor, a11yFor }) {
 }
 
 export default function SettingsScreen() {
-  const { auth, accounts, logout, switchAccount, beginAddAccount, removeAccount } = useAuth();
+  const { auth, accounts, logout, switchAccount, beginAddAccount, removeAccount, setAltServer } = useAuth();
   const { settings, update } = useSettings();
   const titleRef = useA11yFocus();
   const [open, setOpen] = useState(null); // catégorie dépliée
   const [testResult, setTestResult] = useState(null);
+  // --- Adresse de secours du serveur (compte actif) ---
+  const [altDraft, setAltDraft] = useState(auth?.altServer || '');
+  const [altBusy, setAltBusy] = useState(false);
+  const [altMessage, setAltMessage] = useState('');
+  const [altError, setAltError] = useState(false);
+  const [altSuggestion, setAltSuggestion] = useState(null);
+  const [usingAlt, setUsingAlt] = useState(false);
+  const authServer = auth?.server;
+  const authAlt = auth?.altServer;
+
+  // Compte changé : champ remis à son adresse de secours, adresse locale
+  // annoncée par le serveur proposée s'il n'y en a pas encore.
+  useEffect(() => {
+    setAltDraft(authAlt || '');
+    setAltMessage('');
+    setAltSuggestion(null);
+    if (!authServer || authAlt) return undefined;
+    let alive = true;
+    api.suggestLocalAddress(authServer).then((u) => alive && setAltSuggestion(u));
+    return () => {
+      alive = false;
+    };
+  }, [authServer, authAlt]);
+
+  // Adresse utilisée (principale ou secours), tenue à jour.
+  useEffect(() => {
+    if (!authServer) return undefined;
+    const refresh = () => setUsingAlt(api.baseFor(authServer) !== api.normalizeServer(authServer));
+    refresh();
+    return api.subscribeServerAddress(refresh);
+  }, [authServer]);
+
+  const saveAltServer = async () => {
+    if (altBusy || !auth) return;
+    const target = api.normalizeServer(altDraft);
+    if (!target) {
+      AccessibilityInfo.announceForAccessibility('Saisis d’abord une adresse');
+      return;
+    }
+    setAltBusy(true);
+    setAltMessage('Vérification…');
+    setAltError(false);
+    try {
+      const r = await api.checkSameServer(auth.server, target);
+      if (!r.ok) {
+        setAltMessage(r.reason);
+        setAltError(true);
+        AccessibilityInfo.announceForAccessibility(r.reason);
+        return;
+      }
+      await setAltServer(auth.userId, target, r.serverId);
+      await api.probeServer(auth.server);
+      setAltMessage('Adresse de secours enregistrée.');
+      AccessibilityInfo.announceForAccessibility('Adresse de secours enregistrée');
+    } catch (e) {
+      setAltMessage('Enregistrement impossible.');
+      setAltError(true);
+      console.warn('[réglages] adresse de secours', e?.message);
+    } finally {
+      setAltBusy(false);
+    }
+  };
+
+  const removeAltServer = async () => {
+    if (!auth) return;
+    await setAltServer(auth.userId, '');
+    setAltMessage('');
+    AccessibilityInfo.announceForAccessibility('Adresse de secours retirée');
+  };
+
   const [logShown, setLogShown] = useState(null); // texte du journal affiché, ou null
 
   // --- Mise à jour de l'app (voir src/utils/updater.js) ---
@@ -477,6 +548,58 @@ export default function SettingsScreen() {
         >
           <Text style={styles.addAccText} accessible={false}>+ Ajouter un compte</Text>
         </Pressable>
+
+        {/* Adresse de secours du compte actif (souvent l'adresse locale). */}
+        {auth ? (
+          <>
+            <Text style={styles.rowLabel}>Adresse de secours (facultatif)</Text>
+            <Text style={styles.rowHint}>
+              Utilisée quand l'adresse principale ne répond pas. Chez toi, l'adresse locale est
+              préférée si elle répond.
+            </Text>
+            <Text style={styles.displayInfo}>
+              Adresse utilisée : {usingAlt ? 'secours' : 'principale'} ({hostOf(api.baseFor(auth.server))})
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={altDraft}
+              onChangeText={setAltDraft}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              accessibilityLabel="Adresse de secours du serveur"
+              placeholder="http://192.168.1.10:8096"
+              placeholderTextColor={colors.textDim}
+            />
+            {altSuggestion && altSuggestion !== api.normalizeServer(altDraft) ? (
+              <>
+                <Text style={styles.displayInfo}>Adresse locale trouvée : {altSuggestion}</Text>
+                <DiagButton
+                  label="Utiliser cette adresse"
+                  a11y={`Utiliser l'adresse locale trouvée, ${altSuggestion}`}
+                  onPress={() => setAltDraft(altSuggestion)}
+                />
+              </>
+            ) : null}
+            {isInsecureRemote(altDraft) ? (
+              <Text style={styles.warn}>
+                Attention : cette adresse est en http:// et passe par Internet. Ta session y
+                circulerait en clair. Utilise une adresse en https://.
+              </Text>
+            ) : null}
+            <DiagButton
+              label={altBusy ? 'Vérification…' : 'Tester et enregistrer'}
+              a11y="Tester et enregistrer l'adresse de secours"
+              onPress={saveAltServer}
+            />
+            {auth.altServer ? (
+              <DiagButton label="Retirer l'adresse de secours" onPress={removeAltServer} />
+            ) : null}
+            {altMessage ? (
+              <Text style={[styles.displayInfo, altError && styles.warn]}>{altMessage}</Text>
+            ) : null}
+          </>
+        ) : null}
 
         <Toggle
           label="Synchroniser mes réglages"
