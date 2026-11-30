@@ -182,16 +182,16 @@ export default function PlayerScreen({ route, navigation }) {
   dlRef.current = { downloads, isDownloaded, localUriFor, removeDownload, downloadItem };
 
   // Lecture immersive : paysage forcé LE TEMPS DE LA LECTURE uniquement, et
-  // masquage de la barre d'onglets. En quittant, on RELÂCHE l'orientation
-  // (unlockAsync) : l'app suit de nouveau le réglage de rotation du téléphone,
-  // sans lui imposer le portrait ni toucher à aucun réglage système.
+  // masquage de la barre d'onglets. En quittant, retour au PORTRAIT (le reste
+  // de l'app est en portrait ; relâcher l'orientation la laissait parfois en
+  // paysage). Aucun réglage système n'est touché.
   useFocusEffect(
     useCallback(() => {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
       const tabNav = navigation.getParent();
       tabNav?.setOptions({ tabBarStyle: { display: 'none' } });
       return () => {
-        ScreenOrientation.unlockAsync().catch(() => {});
+        ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
         tabNav?.setOptions({
           tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
         });

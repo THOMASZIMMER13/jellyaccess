@@ -12,7 +12,7 @@ import { useDownloads } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';
 import { useActionMenu } from '../context/ActionMenuContext';
 import MediaCard from '../components/MediaCard';
-import { seasonNumber } from '../utils/mediaUtils';
+import { seasonNumber, frenchSeasonName } from '../utils/mediaUtils';
 import { useScreenFocus } from '../hooks/useA11yFocus';
 import { useBackOnline } from '../hooks/useBackOnline';
 import { selectionFeedback } from '../utils/haptics';
@@ -61,7 +61,8 @@ export default function DownloadFolderScreen({ route, navigation }) {
   // Regroupe par saison, triées par numéro, épisodes triés par index.
   const map = {};
   episodes.forEach((d) => {
-    const s = d.item.SeasonName || 'Saison';
+    // « Season 5 » (anciens téléchargements) et « Saison 5 » : même saison.
+    const s = frenchSeasonName(d.item.SeasonName) || 'Saison';
     if (!map[s]) map[s] = { name: s, num: seasonNumber(s), items: [] };
     map[s].items.push(d);
   });
@@ -121,7 +122,7 @@ export default function DownloadFolderScreen({ route, navigation }) {
 
   // Supprime d'un coup tous les épisodes téléchargés d'une saison.
   function confirmRemoveSeason(seasonName) {
-    const eps = episodes.filter((d) => (d.item.SeasonName || 'Saison') === seasonName);
+    const eps = episodes.filter((d) => (frenchSeasonName(d.item.SeasonName) || 'Saison') === seasonName);
     Alert.alert(
       'Supprimer la saison',
       `Supprimer les ${eps.length} épisode${eps.length > 1 ? 's' : ''} téléchargé${

@@ -223,7 +223,13 @@ function GroupDownloadButtons({ kind, name, epIds, seriesId, total, loading, sma
       <DownloadButton
         key="main"
         ref={mainRef}
-        label={rest > 0 ? `Télécharger les ${plural(rest)} restant${rest > 1 ? 's' : ''}` : downloadAll}
+        label={
+          rest === 1
+            ? "Télécharger l'épisode restant"
+            : rest > 0
+              ? `Télécharger les ${plural(rest)} restants`
+              : downloadAll
+        }
         onPress={onDownload}
         small={small}
       />

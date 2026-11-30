@@ -28,6 +28,14 @@ export function shortTime(sec) {
   return `${m}:${ss}`;
 }
 
+// Nom de saison en français : « Season 5 » (nom anglais fourni par certaines
+// sources de métadonnées) devient « Saison 5 ». Un vrai titre (« Spéciaux »,
+// « Saison 1 : les débuts ») reste tel quel.
+export function frenchSeasonName(name) {
+  const m = String(name ?? '').trim().match(/^season\s+(\d+)$/i);
+  return m ? `Saison ${parseInt(m[1], 10)}` : name;
+}
+
 // Extrait le numéro d'une saison (« Season 1 », « Saison 12 ») pour l'ordonner.
 export function seasonNumber(name) {
   const m = String(name || '').match(/(\d+)/);

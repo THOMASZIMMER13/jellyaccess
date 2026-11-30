@@ -1,6 +1,6 @@
 // Client API Jellyfin — toutes les requêtes réseau passent par ici.
 import { Platform } from 'react-native';
-import { sameLanguage } from '../utils/mediaUtils';
+import { sameLanguage, frenchSeasonName } from '../utils/mediaUtils';
 import { hostOf, isPrivateHost } from '../utils/network';
 import appConfig from '../../app.json';
 
@@ -479,12 +479,17 @@ export function getFavorites(server, token, userId, { signal } = {}) {
 
 export function getSeasons(server, token, userId, seriesId) {
   const q = new URLSearchParams({ UserId: userId }).toString();
-  return request(server, `/Shows/${seriesId}/Seasons?${q}`, { token }).then((r) => r.Items || []);
+  // Noms de saisons en français (« Season 5 » → « Saison 5 »).
+  return request(server, `/Shows/${seriesId}/Seasons?${q}`, { token }).then((r) =>
+    (r.Items || []).map((s) => ({ ...s, Name: frenchSeasonName(s.Name) }))
+  );
 }
 
 export function getEpisodes(server, token, userId, seriesId, seasonId) {
   const q = new URLSearchParams({ UserId: userId, SeasonId: seasonId, Fields: 'Overview,MediaSources' }).toString();
-  return request(server, `/Shows/${seriesId}/Episodes?${q}`, { token }).then((r) => r.Items || []);
+  return request(server, `/Shows/${seriesId}/Episodes?${q}`, { token }).then((r) =>
+    (r.Items || []).map((e) => (e.SeasonName ? { ...e, SeasonName: frenchSeasonName(e.SeasonName) } : e))
+  );
 }
 
 // `opts.timeoutMs` : délai maximal (ex. 3 s quand un fichier local peut servir de repli).
