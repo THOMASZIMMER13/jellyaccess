@@ -471,6 +471,7 @@ export default function SettingsScreen() {
 
   const skipBack = [10, 15, 30].map((v) => ({ value: v }));
   const skipFwd = [15, 30, 60].map((v) => ({ value: v }));
+  const parallelChoices = [1, 2, 3, 4].map((v) => ({ value: v }));
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -662,6 +663,15 @@ export default function SettingsScreen() {
           onValueChange={(v) => update({ autoDownloadNext: v })}
           a11y="Télécharger automatiquement le prochain épisode en Wi-Fi"
         />
+        <Row label="Téléchargements simultanés">
+          <Chips
+            options={parallelChoices}
+            selected={settings.maxParallelDownloads ?? 2}
+            onSelect={(v) => update({ maxParallelDownloads: v })}
+            labelFor={(o) => `${o.value}`}
+            a11yFor={(o) => `${o.value} téléchargement${o.value > 1 ? 's' : ''} à la fois`}
+          />
+        </Row>
         <Row label="Reculer de">
           <Chips
             options={skipBack}

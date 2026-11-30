@@ -7,6 +7,7 @@ import { useActionMenu } from '../context/ActionMenuContext';
 import { useDownloads, useItemProgress } from '../context/DownloadContext';
 import { useItemStatus } from '../hooks/useItemStatus';
 import ProgressBar from './ProgressBar';
+import { QUEUED } from '../utils/downloadQueue';
 
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, libellé TalkBack riche.
 /**
@@ -47,6 +48,9 @@ function MediaCard({
     if (isDownloaded(item.Id)) {
       badge = '✓ Téléchargé';
       badgeA11y = 'téléchargé';
+    } else if (progress === QUEUED) {
+      badge = 'Téléchargement en attente';
+      badgeA11y = 'téléchargement en attente';
     } else if (progress !== undefined) {
       badge = progress >= 0 ? `Téléchargement ${Math.round(progress * 100)} %` : 'Téléchargement en cours';
       badgeA11y =

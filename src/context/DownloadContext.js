@@ -42,10 +42,22 @@ import { useSettings } from './SettingsContext';
 import { reconcileFromServer } from '../utils/statusStore';
 import { shouldRefresh } from '../utils/freshness';
 import { announce } from '../utils/announce';
+import {
+  pickNext,
+  isRetryable,
+  rebase,
+  clampParallel,
+  DEFAULT_MAX_PARALLEL,
+  RETRY_DELAY_MS,
+  MAX_RETRIES,
+  QUEUED,
+} from '../utils/downloadQueue';
 
 const DownloadContext = createContext(null);
 const DownloadProgressContext = createContext(null);
 const KEY = 'jellyaccess.downloads';
+// File d'attente des téléchargements pas encore démarrés (sans jeton).
+const QUEUE_KEY = 'jellyaccess.downloadQueue';
 
 // Bridage de la progression publiée vers l'interface.
 const MIN_STEP = 0.01; // 1 %
@@ -271,6 +283,29 @@ export function DownloadProvider({ children }) {
   const store = storeRef.current;
   const lastPubRef = useRef(new Map()); // itemId -> { v, at } (bridage)
 
+  // ---- File d'attente gérée par l'app (voir utils/downloadQueue.js) ----
+  // Travaux en attente (pas encore confiés au système), dans l'ordre.
+  const queueRef = useRef([]);
+  // Travail de chaque téléchargement lancé par l'app (file, en cours, en
+  // pause) : sert au nouvel essai automatique et à la reprise.
+  const jobsRef = useRef(new Map()); // itemId -> job
+  // Tâches natives en cours de transfert (hors pause).
+  const runningRef = useRef(new Set());
+  const lastStartRef = useRef(0);
+  const pumpTimerRef = useRef(null);
+  const authRef = useRef(auth);
+  authRef.current = auth;
+  const limitRef = useRef(DEFAULT_MAX_PARALLEL);
+  limitRef.current = clampParallel(settings?.maxParallelDownloads ?? DEFAULT_MAX_PARALLEL);
+  const pumpRef = useRef(() => {});
+
+  // File enregistrée SANS jeton (il est relu sur le compte au démarrage).
+  const persistQueue = useCallback(() => {
+    AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queueRef.current)).catch((e) =>
+      logWarn('enregistrement de la file impossible', e)
+    );
+  }, []);
+
   // Mise à jour FONCTIONNELLE obligatoire : pendant un téléchargement de saison,
   // les finalisations s'enchaînent ; fusionner à partir d'une copie figée
   // écraserait les épisodes déjà enregistrés. On part toujours de l'état récent.
@@ -379,7 +414,10 @@ export function DownloadProvider({ children }) {
         })
         .done(({ location }) => {
           finalizeDone(id, item, location, task.metadata?.owner || null);
+          runningRef.current.delete(id);
+          jobsRef.current.delete(id);
           clearActive(id);
+          pumpRef.current();
           announce(`${item.Name || 'Téléchargement'} terminé`);
           try {
             completeHandler(id);
@@ -388,10 +426,27 @@ export function DownloadProvider({ children }) {
           }
         })
         .error(({ error, errorCode } = {}) => {
-          clearActive(id);
+          runningRef.current.delete(id);
           // Fichier partiel inutile : effacé tout de suite (.mp4 et .mp4.tmp).
           deletePartialFiles(id);
           logWarn(`téléchargement en échec (${id}, code ${errorCode})`, { message: error });
+          // Échec passager (serveur, réseau) : un nouvel essai dans 30 s, sans
+          // annoncer d'échec. Le téléchargement reste affiché « en attente ».
+          const job = jobsRef.current.get(id);
+          if (job && (job.attempts || 0) < MAX_RETRIES && isRetryable(errorCode, error)) {
+            job.attempts = (job.attempts || 0) + 1;
+            job.notBefore = Date.now() + RETRY_DELAY_MS;
+            tasksRef.current.delete(id);
+            queueRef.current.unshift(job);
+            persistQueue();
+            store.set(id, QUEUED);
+            console.log(`[downloads] nouvel essai dans 30 s (${id})`);
+            pumpRef.current();
+            return;
+          }
+          jobsRef.current.delete(id);
+          clearActive(id);
+          pumpRef.current();
           // Disque plein : 1006 = DownloadManager.ERROR_INSUFFICIENT_SPACE ;
           // téléchargeur interne : message ENOSPC / « No space left on device ».
           const noSpace =
@@ -403,15 +458,87 @@ export function DownloadProvider({ children }) {
           );
         });
     },
-    [finalizeDone, clearActive, store]
+    [finalizeDone, clearActive, store, persistQueue]
   );
+
+  // Un travail ne démarre qu'avec le jeton de SON compte (compte actif).
+  const canStartJob = useCallback((job) => {
+    const a = authRef.current;
+    if (!a?.token) return false;
+    return !job.owner || sameOwner(ownerOf(a), job.owner);
+  }, []);
+
+  // Confie un travail de la file au système (tâche native) et le démarre.
+  const startJob = useCallback(
+    (job) => {
+      const a = authRef.current;
+      const url = rebase(job.url, job.base, api.baseFor(job.server || a.server));
+      const task = createDownloadTask({
+        id: job.id,
+        url,
+        // Jeton en en-tête (gardé par la lib pour les reprises après pause).
+        headers: api.mediaHeaders(a.token),
+        destination: job.destination,
+        // notificationTitle : lu par la lib Android pour titrer la notification.
+        // owner : compte qui LANCE le téléchargement (reste le propriétaire même
+        // si l'on change de compte avant la fin, ou après un redémarrage).
+        metadata: { item: job.item, notificationTitle: job.notificationTitle, owner: job.owner },
+      });
+      wireTask(task, job.item);
+      runningRef.current.add(job.id);
+      store.set(job.id, -1);
+      task.start();
+    },
+    [wireTask, store]
+  );
+
+  // Démarre ce qui peut l'être (places libres, 3 s entre deux démarrages).
+  pumpRef.current = () => {
+    clearTimeout(pumpTimerRef.current);
+    pumpTimerRef.current = null;
+    for (;;) {
+      const r = pickNext(queueRef.current, {
+        running: runningRef.current.size,
+        limit: limitRef.current,
+        now: Date.now(),
+        lastStart: lastStartRef.current,
+        canStart: canStartJob,
+      });
+      if (r.wait != null) {
+        pumpTimerRef.current = setTimeout(() => pumpRef.current(), r.wait + 50);
+        return;
+      }
+      if (r.index == null) return;
+      const [job] = queueRef.current.splice(r.index, 1);
+      persistQueue();
+      lastStartRef.current = Date.now();
+      try {
+        startJob(job);
+      } catch (e) {
+        logWarn(`démarrage du téléchargement impossible (${job.id})`, e);
+        jobsRef.current.delete(job.id);
+        runningRef.current.delete(job.id);
+        clearActive(job.id);
+        announce(`Échec du téléchargement de ${job.item?.Name || ''}`.trim());
+      }
+    }
+  };
+
+  // Compte changé, nombre simultané modifié : la file repart.
+  const maxParallel = limitRef.current;
+  useEffect(() => {
+    pumpRef.current();
+  }, [auth, maxParallel]);
+
+  useEffect(() => () => clearTimeout(pumpTimerRef.current), []);
 
   useEffect(() => {
     // Réglages globaux : file d'attente sérielle (un transcodage ffmpeg à la fois
     // sur le NAS) + notification système Android pour garder le service vivant.
     try {
       setConfig({
-        maxParallelDownloads: 1,
+        // La file de l'app décide ; la lib n'est qu'un garde-fou.
+        maxParallelDownloads: 4,
         showNotificationsEnabled: true,
         showCompletionNotification: false,
         // Textes de la notification système en français (la lib les passe par
@@ -460,6 +587,7 @@ export function DownloadProvider({ children }) {
           } else {
             markActive(task.id, 0, item);
             wireTask(task, item);
+            runningRef.current.add(task.id);
           }
         });
         return existing;
@@ -472,6 +600,25 @@ export function DownloadProvider({ children }) {
 
     (async () => {
       const [saved, existing] = await Promise.all([readSaved(), reattachTasks()]);
+      // File d'attente d'avant la fermeture : reprise (sauf ce qui est déjà
+      // terminé ou déjà confié au système).
+      try {
+        const raw = await AsyncStorage.getItem(QUEUE_KEY);
+        const jobs = raw ? JSON.parse(raw) : [];
+        const native = new Set((existing || []).map((t) => t.id));
+        for (const job of Array.isArray(jobs) ? jobs : []) {
+          if (cancelled || !job?.id || native.has(job.id) || saved?.[job.id]?.status === 'done') continue;
+          if (jobsRef.current.has(job.id)) continue;
+          jobsRef.current.set(job.id, job);
+          activeRef.current.add(job.id);
+          queueRef.current.push(job);
+          markActive(job.id, QUEUED, job.item);
+        }
+        persistQueue();
+        pumpRef.current();
+      } catch (e) {
+        logWarn('lecture de la file impossible', e);
+      }
       // Nettoyage des orphelins SEULEMENT si les deux sources ont été lues avec
       // succès, et après un délai de grâce.
       if (cancelled || !saved || !existing) return;
@@ -533,7 +680,7 @@ export function DownloadProvider({ children }) {
       cancelled = true;
       clearTimeout(purgeTimer);
     };
-  }, [wireTask, markActive]);
+  }, [wireTask, markActive, persistQueue]);
 
   // Lance le téléchargement d'un élément. Renvoie 'started' (tâche créée),
   // 'skipped' (déjà téléchargé, ou déjà en cours / en pause) ou 'nospace'
@@ -624,21 +771,25 @@ export function DownloadProvider({ children }) {
         }
         const url = api.downloadUrl(auth.server, item.Id, container, { keepOriginal, audioStreamIndex });
         const slim = slimItem(item);
-        markActive(item.Id, 0, slim);
-        const task = createDownloadTask({
+        // Mis en FILE : la file de l'app le démarre quand une place se libère.
+        const job = {
           id: item.Id,
+          item: slim,
           url,
-          // Jeton en en-tête (gardé par la lib pour les reprises après pause).
-          headers: api.mediaHeaders(auth.token),
+          base: api.baseFor(auth.server),
+          server: auth.server,
+          owner: me,
           destination: destForId(item.Id),
-          // notificationTitle : lu par la lib Android pour titrer la notification.
-          // owner : compte qui LANCE le téléchargement (reste le propriétaire même
-          // si l'on change de compte avant la fin, ou après un redémarrage).
-          metadata: { item: slim, notificationTitle: notificationTitleFor(item), owner: me },
-        });
-        wireTask(task, slim);
-        task.start();
+          notificationTitle: notificationTitleFor(item),
+          attempts: 0,
+          notBefore: 0,
+        };
+        jobsRef.current.set(item.Id, job);
+        queueRef.current.push(job);
+        persistQueue();
+        markActive(item.Id, QUEUED, slim);
         if (size > 0) estimatesRef.current.set(item.Id, Math.ceil(size * 1.05));
+        pumpRef.current();
         return 'started';
       } catch (e) {
         logWarn(`création du téléchargement impossible (${item.Id})`, e);
@@ -646,13 +797,23 @@ export function DownloadProvider({ children }) {
         throw e;
       }
     },
-    [auth, downloads, wireTask, markActive, clearActive, updateDownloads]
+    [auth, downloads, markActive, clearActive, updateDownloads, persistQueue]
   );
 
   // `quiet` : pas d'annonce (actions groupées, annoncées une seule fois).
   // Renvoie vrai si la tâche est bien en pause.
   const pauseDownload = useCallback(
     async (itemId, { quiet = false } = {}) => {
+      // Encore dans la file (pas démarré) : retiré de la file, gardé en pause.
+      const qi = queueRef.current.findIndex((j) => j.id === itemId);
+      if (qi >= 0) {
+        const [job] = queueRef.current.splice(qi, 1);
+        persistQueue();
+        setPaused((p) => ({ ...p, [itemId]: job.item }));
+        unmarkActive(itemId);
+        if (!quiet) announce(`${job.item?.Name || 'Téléchargement'} mis en pause`);
+        return true;
+      }
       const task = tasksRef.current.get(itemId);
       if (!task) return false;
       const item = task.metadata?.item || { Id: itemId, Name: '' };
@@ -668,10 +829,13 @@ export function DownloadProvider({ children }) {
       }
       setPaused((p) => ({ ...p, [itemId]: item }));
       unmarkActive(itemId);
+      // Place libérée : le suivant de la file peut démarrer.
+      runningRef.current.delete(itemId);
+      pumpRef.current();
       if (!quiet) announce(`${item.Name || 'Téléchargement'} mis en pause`);
       return true;
     },
-    [unmarkActive]
+    [unmarkActive, persistQueue]
   );
 
   const resumeDownload = useCallback(
@@ -683,13 +847,26 @@ export function DownloadProvider({ children }) {
         return np;
       });
       const task = tasksRef.current.get(itemId);
+      const job = jobsRef.current.get(itemId);
+      if (!task && job) {
+        // Mis en pause avant de démarrer : il retourne dans la file.
+        job.notBefore = 0;
+        queueRef.current.push(job);
+        persistQueue();
+        markActive(itemId, QUEUED, item || job.item);
+        pumpRef.current();
+        if (!quiet) announce(`${item?.Name || 'Téléchargement'} remis en file`);
+        return;
+      }
       if (task) {
         markActive(itemId, -1, item || itemFromTask(task));
+        runningRef.current.add(itemId);
         try {
           await task.resume();
         } catch (e) {
           // Échec : la tâche revient dans « En pause », et on le dit.
           logWarn('reprise impossible', e);
+          runningRef.current.delete(itemId);
           unmarkActive(itemId);
           if (item) setPaused((p) => ({ ...p, [itemId]: item }));
           announce(
@@ -704,11 +881,17 @@ export function DownloadProvider({ children }) {
         downloadItem(item);
       }
     },
-    [paused, downloadItem, markActive, unmarkActive]
+    [paused, downloadItem, markActive, unmarkActive, persistQueue]
   );
 
   const cancelDownload = useCallback(
     async (itemId) => {
+      const qi = queueRef.current.findIndex((j) => j.id === itemId);
+      if (qi >= 0) {
+        queueRef.current.splice(qi, 1);
+        persistQueue();
+      }
+      jobsRef.current.delete(itemId);
       const task = tasksRef.current.get(itemId);
       if (task) {
         try {
@@ -719,6 +902,7 @@ export function DownloadProvider({ children }) {
       }
       // Fichier partiel : .mp4 ET .mp4.tmp (écrit par la lib pendant le transfert).
       await deletePartialFiles(itemId);
+      runningRef.current.delete(itemId);
       clearActive(itemId);
       setPaused((p) => {
         if (!p[itemId]) return p;
@@ -726,8 +910,9 @@ export function DownloadProvider({ children }) {
         delete np[itemId];
         return np;
       });
+      pumpRef.current();
     },
-    [clearActive]
+    [clearActive, persistQueue]
   );
 
   // Actions sur un GROUPE (une série, ou tout) : une seule annonce à la fin,

@@ -31,6 +31,7 @@ const DEFAULTS = {
   deviceDecodesDolby: false, // ce téléphone lit l'AC3 / E-AC3 (sinon le serveur convertit l'audio)
   autoDeleteWatched: false, // supprimer un téléchargement une fois l'épisode terminé
   autoDownloadNext: false, // pré-télécharger l'épisode suivant en Wi-Fi
+  maxParallelDownloads: 2, // téléchargements simultanés (1 à 4), démarrages espacés de 3 s
   syncSettings: true, // synchroniser les réglages entre appareils via le serveur
   recorderUrl: '', // adresse locale du service d'enregistrement (à renseigner)
   recorderUrlRemote: '', // adresse distante du service (proxy inversé), optionnelle

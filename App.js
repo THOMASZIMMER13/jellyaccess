@@ -17,6 +17,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { SettingsProvider, useSettings } from './src/context/SettingsContext';
@@ -47,6 +48,30 @@ import { announce } from './src/utils/announce';
 import { getGithubToken, autoCheckDue, checkForUpdate } from './src/utils/updater';
 
 const Tab = createBottomTabNavigator();
+
+// Icônes des onglets (pleines quand l'onglet est actif). Purement visuelles :
+// TalkBack lit le nom de l'onglet, pas l'icône.
+const TAB_ICONS = {
+  Accueil: 'home',
+  Bibliothèque: 'library',
+  Recherche: 'search',
+  Téléchargements: 'download',
+  'TV en direct': 'tv',
+  Réglages: 'settings',
+};
+
+function TabIcon({ routeName, focused, color, size }) {
+  const base = TAB_ICONS[routeName] || 'ellipse';
+  return (
+    <Ionicons
+      name={focused ? base : `${base}-outline`}
+      size={size}
+      color={color}
+      accessible={false}
+      importantForAccessibility="no"
+    />
+  );
+}
 const Stack = createNativeStackNavigator();
 const navigationRef = createNavigationContainerRef();
 
@@ -174,12 +199,15 @@ function LiveTVStack() {
 function Tabs() {
   return (
     <Tab.Navigator
-      screenOptions={{
+      screenOptions={({ route }) => ({
         headerShown: false,
         tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textDim,
-      }}
+        tabBarIcon: ({ focused, color, size }) => (
+          <TabIcon routeName={route.name} focused={focused} color={color} size={size} />
+        ),
+      })}
     >
       {/* Libellés sans « , onglet » : sur Android, le rôle natif `tab` des
           onglets le fait déjà dire à TalkBack. */}

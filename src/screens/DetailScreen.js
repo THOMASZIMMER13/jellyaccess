@@ -30,6 +30,7 @@ import {
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import { colors, spacing, formatDuration, ui } from '../theme';
 import { announce } from '../utils/announce';
+import { QUEUED } from '../utils/downloadQueue';
 
 // `ref` (React 19 : simple prop) : focus TalkBack replacé sur ce bouton après
 // une suppression groupée.
@@ -83,7 +84,10 @@ function MovieDownloadButton({ itemId, downloaded, onDownload, onRemove }) {
   let label = 'Télécharger ce film';
   let a11y;
   if (downloaded) label = 'Supprimer le film téléchargé';
-  else if (p !== undefined) {
+  else if (p === QUEUED) {
+    label = 'Téléchargement en attente';
+    a11y = 'Téléchargement en attente';
+  } else if (p !== undefined) {
     label = p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours…';
     // Lu par paliers de 10 % : le bouton focalisé n'est pas relu à chaque point.
     a11y = p >= 0 ? `Téléchargement ${Math.floor(p * 10) * 10} pour cent` : 'Téléchargement en cours';
@@ -115,6 +119,9 @@ function EpisodeDownloadButton({ ep, downloaded, onDownload, onRemove }) {
   if (downloaded) {
     label = "Supprimer l'épisode";
     a11y = `Supprimer l'${which} téléchargé, ${ep.Name}`;
+  } else if (p === QUEUED) {
+    label = 'Téléchargement en attente';
+    a11y = `Téléchargement de l'${which} en attente`;
   } else if (p !== undefined) {
     label = p >= 0 ? `Téléchargement ${Math.round(p * 100)} %` : 'Téléchargement en cours…';
     a11y = `Téléchargement de l'${which} en cours${p >= 0 ? `, ${Math.floor(p * 10) * 10} pour cent` : ''}`;

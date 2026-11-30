@@ -5,6 +5,7 @@ import { useDownloads, useAllDownloadProgress } from '../context/DownloadContext
 import { useItemActions } from '../hooks/useItemActions';
 import { useActionMenu } from '../context/ActionMenuContext';
 import MediaCard from '../components/MediaCard';
+import { QUEUED } from '../utils/downloadQueue';
 import FolderCard from '../components/FolderCard';
 import ProgressBar from '../components/ProgressBar';
 import { useScreenFocus } from '../hooks/useA11yFocus';
@@ -132,7 +133,8 @@ export default function DownloadsScreen({ navigation }) {
 
   function renderActiveSingle(id) {
     const p = progress[id] ?? -1;
-    const pctText = p >= 0 ? `${Math.round(p * 100)} %` : 'En cours…';
+    const waiting = p === QUEUED;
+    const pctText = p >= 0 ? `${Math.round(p * 100)} %` : waiting ? 'En attente' : 'En cours…';
     const name = displayName(activeItems[id]);
     return (
       <View key={id} style={styles.activeItem}>
@@ -146,12 +148,12 @@ export default function DownloadsScreen({ navigation }) {
           // Version LUE par paliers de 10 % (comme les cartes) : TalkBack ne
           // relit pas la ligne focalisée à chaque point.
           accessibilityLabel={`${name || 'Téléchargement'} : ${
-            p >= 0 ? `${Math.floor(p * 10) * 10} pour cent` : 'en cours'
+            p >= 0 ? `${Math.floor(p * 10) * 10} pour cent` : waiting ? 'en attente' : 'en cours'
           }`}
         >
           {pctText}
         </Text>
-        <ProgressBar progress={p} />
+        <ProgressBar progress={waiting ? 0 : p} />
         <View style={styles.rowBtns}>
           <SmallButton label="Pause" a11y={`Mettre en pause ${name || 'ce téléchargement'}`} onPress={() => pauseDownload(id)} />
           <SmallButton label="Annuler" a11y={`Annuler ${name || 'ce téléchargement'}`} danger onPress={() => cancelDownload(id)} />
@@ -162,7 +164,12 @@ export default function DownloadsScreen({ navigation }) {
 
   function renderActiveSeries(g) {
     const ids = g.items.map((x) => x.id);
-    const current = g.items.find((x) => (progress[x.id] ?? -1) >= 0) || g.items[0];
+    // Épisode en cours : d'abord celui qui avance, puis un démarré (taille
+    // inconnue), sinon le premier de la file.
+    const current =
+      g.items.find((x) => (progress[x.id] ?? -1) >= 0) ||
+      g.items.find((x) => (progress[x.id] ?? -1) === -1) ||
+      g.items[0];
     const p = progress[current.id] ?? -1;
     const n = g.items.length;
     // « 3 sur 15 épisodes téléchargés » : déjà là + encore en file.
@@ -173,8 +180,9 @@ export default function DownloadsScreen({ navigation }) {
     const restants = `${doneN} sur ${plural(tot, 'épisode')} téléchargé${tot > 1 ? 's' : ''}, ${n} restant${
       n > 1 ? 's' : ''
     }`;
-    const visible = `${g.series} : ${restants}\nEn cours : ${epLabel(current.item)}${p >= 0 ? `, ${Math.round(p * 100)} %` : ''}`;
-    const a11y = `${g.series} : ${restants}. En cours : ${epLabel(current.item)}${
+    const what = p === QUEUED ? 'En attente' : 'En cours';
+    const visible = `${g.series} : ${restants}\n${what} : ${epLabel(current.item)}${p >= 0 ? `, ${Math.round(p * 100)} %` : ''}`;
+    const a11y = `${g.series} : ${restants}. ${what} : ${epLabel(current.item)}${
       p >= 0 ? `, ${Math.floor(p * 10) * 10} pour cent` : ''
     }`;
     const open = !!openGroups[g.key];
@@ -183,7 +191,7 @@ export default function DownloadsScreen({ navigation }) {
         <Text style={styles.activeName} accessibilityLabel={a11y}>
           {visible}
         </Text>
-        <ProgressBar progress={p} />
+        <ProgressBar progress={p === QUEUED ? 0 : p} />
         <View style={styles.rowBtns}>
           <SmallButton
             label="Tout mettre en pause"
@@ -205,7 +213,7 @@ export default function DownloadsScreen({ navigation }) {
         {open
           ? g.items.map(({ id, item }) => {
               const ep = progress[id] ?? -1;
-              const state = ep >= 0 ? `${Math.round(ep * 100)} %` : 'en attente';
+              const state = ep >= 0 ? `${Math.round(ep * 100)} %` : ep === QUEUED ? 'en attente' : 'en cours';
               const name = `${epLabel(item)}${item.Name ? `, ${item.Name}` : ''}`;
               return (
                 <Pressable
@@ -220,7 +228,7 @@ export default function DownloadsScreen({ navigation }) {
                   }
                   accessible={true}
                   accessibilityRole="button"
-                  accessibilityLabel={`${name}, ${ep >= 0 ? `${Math.floor(ep * 10) * 10} pour cent` : 'en attente'}`}
+                  accessibilityLabel={`${name}, ${ep >= 0 ? `${Math.floor(ep * 10) * 10} pour cent` : state}`}
                   accessibilityHint="Toucher deux fois pour mettre en pause ou annuler"
                 >
                   <Text style={styles.pausedName} accessible={false}>
