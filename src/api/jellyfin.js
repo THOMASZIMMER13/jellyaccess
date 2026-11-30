@@ -673,7 +673,11 @@ function buildDeviceProfile({ dolby = false, fallback = 0 } = {}) {
           ],
     TranscodingProfiles: [
       {
-        Container: 'mp4',
+        // Segments HLS en MPEG-TS, pas en MP4 fragmenté : en copie de flux HEVC,
+        // Jellyfin 12.4 applique « hevc_mp4toannexb » (format TS) même pour des
+        // segments fMP4, qui sortent alors illisibles (ExoPlayer : « Top bit not
+        // zero »). En TS, ce traitement est le bon.
+        Container: 'ts',
         Type: 'Video',
         VideoCodec: fallback >= 2 ? 'h264' : 'hevc,h264',
         AudioCodec: fallback > 0 ? 'aac,mp3' : `aac,mp3${dolbyCodecs}`,
