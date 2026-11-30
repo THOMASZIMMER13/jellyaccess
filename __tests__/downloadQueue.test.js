@@ -3,6 +3,7 @@ import {
   isRetryable,
   rebase,
   clampParallel,
+  isStaleActive,
   START_SPACING_MS,
 } from '../src/utils/downloadQueue';
 
@@ -48,6 +49,18 @@ describe('isRetryable', () => {
     expect(isRetryable(404)).toBe(false);
     expect(isRetryable(1006)).toBe(false);
     expect(isRetryable(-1, 'ENOSPC: No space left on device')).toBe(false);
+  });
+});
+
+describe('isStaleActive', () => {
+  it('marqué sans tâche, file ni pause : périmé', () => {
+    expect(isStaleActive({ marked: true, hasTask: false, inQueue: false, isPaused: false })).toBe(true);
+  });
+  it('vraiment en cours, en attente ou en pause : non', () => {
+    expect(isStaleActive({ marked: true, hasTask: true })).toBe(false);
+    expect(isStaleActive({ marked: true, inQueue: true })).toBe(false);
+    expect(isStaleActive({ marked: true, isPaused: true })).toBe(false);
+    expect(isStaleActive({ marked: false })).toBe(false);
   });
 });
 

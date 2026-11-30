@@ -51,6 +51,7 @@ import {
   RETRY_DELAY_MS,
   MAX_RETRIES,
   QUEUED,
+  isStaleActive,
 } from '../utils/downloadQueue';
 
 const DownloadContext = createContext(null);
@@ -273,6 +274,8 @@ export function DownloadProvider({ children }) {
   // l'onglet Téléchargements. Même rythme que activeIds (début / fin).
   const [activeItems, setActiveItems] = useState({}); // { [itemId]: item }
   const [paused, setPaused] = useState({}); // { [itemId]: item } (en mémoire)
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const activeRef = useRef(new Set()); // garde synchrone contre les doublons
   // Taille estimée (octets) des téléchargements lancés et pas encore finis :
   // réservée lors de la vérification d'espace des suivants.
@@ -692,7 +695,10 @@ export function DownloadProvider({ children }) {
       const me = ownerRef.current;
       const existing = downloads[item.Id];
       if (existing?.status === 'done') {
-        if (belongsTo(existing, me)) return 'skipped';
+        if (belongsTo(existing, me)) {
+          console.log(`[downloads] ${item.Id} déjà téléchargé : non relancé`);
+          return 'skipped';
+        }
         // Déjà téléchargé par un AUTRE compte du même serveur : même fichier, on
         // le partage avec ce compte au lieu de le télécharger une seconde fois.
         if (me && (existing.owners || []).some((o) => o.server === me.server)) {
@@ -705,7 +711,25 @@ export function DownloadProvider({ children }) {
         }
         return 'skipped';
       }
-      if (activeRef.current.has(item.Id)) return 'skipped'; // garde anti-double-lancement
+      // Garde anti-double-lancement. Une marque PÉRIMÉE (ni tâche, ni file, ni
+      // pause) est effacée et le téléchargement est relancé.
+      if (activeRef.current.has(item.Id)) {
+        const stale = isStaleActive({
+          marked: true,
+          hasTask: tasksRef.current.has(item.Id),
+          inQueue: queueRef.current.some((j) => j.id === item.Id),
+          isPaused: !!pausedRef.current[item.Id],
+        });
+        if (!stale) {
+          console.log(`[downloads] ${item.Id} déjà en cours, en attente ou en pause : non relancé`);
+          return 'skipped';
+        }
+        console.warn(`[downloads] ${item.Id} marqué en cours sans tâche : marque périmée effacée, relance`);
+        activeRef.current.delete(item.Id);
+        jobsRef.current.delete(item.Id);
+        estimatesRef.current.delete(item.Id);
+        store.remove(item.Id);
+      }
       activeRef.current.add(item.Id);
 
       // Conteneur d'origine (sert au serveur à décider remux / transcodage) et
@@ -797,7 +821,7 @@ export function DownloadProvider({ children }) {
         throw e;
       }
     },
-    [auth, downloads, markActive, clearActive, updateDownloads, persistQueue]
+    [auth, downloads, markActive, clearActive, updateDownloads, persistQueue, store]
   );
 
   // `quiet` : pas d'annonce (actions groupées, annoncées une seule fois).

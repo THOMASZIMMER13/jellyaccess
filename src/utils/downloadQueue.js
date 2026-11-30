@@ -62,6 +62,15 @@ export function isRetryable(errorCode, message = '') {
   return false;
 }
 
+/**
+ * Marque « en cours » périmée : l'élément est noté comme lancé, mais il n'a
+ * ni tâche native, ni place dans la file, ni pause. Elle bloquait le
+ * téléchargement (« déjà téléchargé ou en cours ») sans que rien n'avance.
+ */
+export function isStaleActive({ marked, hasTask, inQueue, isPaused }) {
+  return !!marked && !hasTask && !inQueue && !isPaused;
+}
+
 /** Adresse de téléchargement recalculée sur l'adresse du serveur en cours
  *  (principale ou secours) au moment du démarrage. */
 export function rebase(url, oldBase, newBase) {
