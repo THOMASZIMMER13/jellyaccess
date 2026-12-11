@@ -128,7 +128,7 @@ L'app est compilée **sans Mac**, par GitHub Actions sur un runner macOS. Le
 workflow (`.github/workflows/build-ios.yml`) fait : `expo prebuild` →
 `pod install` → `xcodebuild archive` **sans signature** → empaquetage en `.ipa`.
 
-- Déclenché à chaque `push` sur `main` (ou manuellement).
+- Déclenché à chaque `push` sur `ios` (ou manuellement).
 - L'`.ipa` non signé est publié comme **artefact** téléchargeable de l'exécution.
 
 > Pourquoi non signé ? EAS Build exige un compte Apple payant pour un build
@@ -210,5 +210,8 @@ L'enregistrement TV s'appuie sur un petit service HTTP tournant sur le NAS
 
 ## Licence & crédits
 
+Code publié sous licence **MIT** (voir [`LICENSE`](LICENSE)).
+
 Projet personnel, non affilié à Jellyfin. Utilise des logiciels libres
-(React Native, Expo, Jellyfin API).
+(React Native, Expo, Jellyfin API). La version Android se trouve dans la
+branche `android`.

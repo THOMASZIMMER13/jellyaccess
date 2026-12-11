@@ -2,12 +2,12 @@ name: Build iOS (unsigned IPA)
 
 # Compile un .ipa NON SIGNÉ sur un runner macOS gratuit de GitHub.
 # À installer ensuite via SideStore (qui le signe avec ton identifiant Apple gratuit).
-# Déclenchement : manuel (bouton "Run workflow") ou à chaque push sur main.
+# Déclenchement : manuel (bouton "Run workflow") ou à chaque push sur ios.
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ios]
 
 jobs:
   build:
