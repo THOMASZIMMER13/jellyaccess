@@ -45,7 +45,7 @@ import { flushPendingProgress } from './src/utils/localProgress';
 import { onReconnect, notifyBackOnline, onNetworkChange } from './src/utils/connectivity';
 import { colors, isLight } from './src/theme';
 import { announce } from './src/utils/announce';
-import { getGithubToken, autoCheckDue, checkForUpdate } from './src/utils/updater';
+import { autoCheckDue, checkForUpdate } from './src/utils/updater';
 
 const Tab = createBottomTabNavigator();
 
@@ -249,13 +249,13 @@ function Root() {
   autoUpdateRef.current = settings.autoCheckUpdates;
 
   // Nouvelle version de l'app : cherchée peu après le lancement (réglages
-  // chargés), une fois par jour au plus, seulement si un jeton GitHub est
-  // enregistré. Annoncée ; l'installation se fait depuis Réglages.
+  // chargés), une fois par jour au plus (dépôt public : sans jeton).
+  // Annoncée ; l'installation se fait depuis Réglages.
   useEffect(() => {
     const t = setTimeout(async () => {
       if (!autoUpdateRef.current) return;
       try {
-        if (!(await getGithubToken()) || !(await autoCheckDue())) return;
+        if (!(await autoCheckDue())) return;
         const r = await checkForUpdate();
         if (r.available) {
           announce('Nouvelle version de JellyAccess disponible : Réglages, section Mise à jour');

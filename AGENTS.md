@@ -25,7 +25,7 @@ Appliqués à chaque `npm install` / `npm ci` (script `postinstall`), sur les DE
 - `expo-video+3.0.16.patch` : ne modifie que `ios/NowPlayingManager.swift`.
 - `react-native+0.81.5.patch` : ne modifie que `Libraries/NativeComponent/BaseViewConfig.ios.js`.
 
-Les deux ne concernent **que iOS** (branche `main`) : aucun effet sur l'app Android.
+Les deux ne concernent **que iOS** (branche `ios`) : aucun effet sur l'app Android.
 Le nom de chaque patch contient la version exacte du paquet. À chaque montée de version
 d'`expo-video` ou de `react-native` : vérifier si le correctif est toujours nécessaire,
 puis régénérer le patch (`npx patch-package <paquet>`) ou le supprimer. Un patch qui ne

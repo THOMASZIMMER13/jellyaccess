@@ -1,72 +1,100 @@
 # JellyAccess
 
-**Client iOS pour serveur [Jellyfin](https://jellyfin.org/), conçu d'abord pour l'accessibilité VoiceOver.**
+**Client Android pour serveur [Jellyfin](https://jellyfin.org/), conçu d'abord pour l'accessibilité avec un lecteur d'écran (TalkBack et compatibles).**
 
-JellyAccess permet de parcourir sa bibliothèque personnelle Jellyfin (films, séries),
-de lire les vidéos, de les télécharger pour un usage hors-ligne, de regarder la
-**TV en direct (IPTV)** et d'**enregistrer** des émissions sur le NAS, le tout piloté
-au lecteur d'écran. L'audiodescription est mise en avant et sélectionnée
-automatiquement quand elle existe.
+JellyAccess permet de parcourir sa bibliothèque Jellyfin (films, séries), de lire
+les vidéos, de les télécharger pour les regarder hors ligne, de regarder la
+**TV en direct (IPTV)** et d'**enregistrer** des émissions sur un NAS, le tout au
+lecteur d'écran. L'audiodescription est repérée et choisie automatiquement quand
+elle existe.
 
-> Projet personnel développé **sous Windows, sans Mac**, compilé dans le cloud et
-> installé sur iPhone via sideloading — voir [Compilation](#compilation) et
-> [Installation](#installation).
+> Branche **`android`** (cette page). Le portage iOS (VoiceOver) vit dans la
+> branche **`ios`** ; les deux branches évoluent séparément.
+
+Projet personnel, non affilié à Jellyfin.
+
+---
+
+## Installation
+
+1. Télécharger le fichier `app-release.apk` de la
+   [dernière release](https://github.com/THOMASZIMMER13/jellyaccess/releases).
+2. L'ouvrir sur le téléphone et autoriser l'installation d'applications depuis
+   cette source quand Android le demande.
+3. Ouvrir JellyAccess, saisir l'adresse du serveur Jellyfin, l'identifiant et le
+   mot de passe.
+
+**Mises à jour** : *Réglages → Mise à jour → Rechercher une mise à jour*, puis
+*Télécharger et installer* (la progression est annoncée). L'app peut aussi
+vérifier toute seule au lancement, une fois par jour au plus. Android affiche
+toujours sa fenêtre de confirmation : il reste à toucher **Installer**. Les
+téléchargements et réglages sont conservés.
+
+> L'APK est signé avec la clé de debug générée par le build : il s'installe
+> par-dessus les versions précédentes de ce dépôt, mais pas par-dessus une app
+> signée avec une autre clé.
 
 ---
 
 ## Fonctionnalités
 
-**Navigation & lecture**
-- 6 onglets : Accueil (Reprendre la lecture, Favoris, Collections, Playlists,
-  Bibliothèques), Bibliothèque, Recherche, Téléchargements, **TV en direct**,
+**Navigation et lecture**
+- 6 onglets : Accueil, Bibliothèque, Recherche, Téléchargements, TV en direct,
   Réglages.
-- Lecteur vidéo natif : lecture/pause, avance/recul, **barre de progression
-  réglable au rotor VoiceOver**, vitesse (0,75× à 2×), chapitres, choix de piste
-  audio et de sous-titres, passage de l'intro/générique (Media Segments).
-- **Lecture en arrière-plan / écran verrouillé**, contrôles sur l'écran de
-  verrouillage, **magic tap** (double appui à deux doigts) et boutons AirPods,
-  **AirPlay** et Picture-in-Picture.
-- Reprise de lecture synchronisée avec le serveur, enchaînement automatique de
-  l'épisode suivant, minuteur de sommeil.
-- **Lecture des MKV et codecs non gérés par iOS** grâce à la négociation
-  `PlaybackInfo` : lecture directe des MP4, remux/transcodage à la volée côté
-  serveur pour le reste.
+- Accueil : Reprendre la lecture, À suivre (une série peut en être retirée),
+  derniers ajouts, favoris, collections, playlists ; s'affiche aussitôt depuis
+  une copie locale, puis se met à jour.
+- Fiche série en accordéon (une saison dépliée à la fois), noms de saison en
+  français.
+- Lecteur : pistes audio et sous-titres (langues préférées du compte Jellyfin),
+  **audiodescription automatique** (réglable), passage de l'introduction et du
+  générique (segments Jellyfin, ex. Intro Skipper), minuteur de sommeil,
+  enchaînement de l'épisode suivant (y compris écran verrouillé), lecture en
+  arrière-plan avec notification, Picture-in-Picture.
+- Lecture directe des fichiers que le téléphone sait lire ; sinon le serveur
+  copie la vidéo et ne convertit que ce qui est nécessaire (le plus souvent le
+  son). Option « Mon téléphone décode le Dolby » (AC3, E-AC3) pour les
+  téléphones qui en sont capables.
+- Positions de lecture gardées sur le téléphone et renvoyées au serveur dès que
+  possible (hors ligne compris).
 
-**Téléchargements hors-ligne**
-- Par épisode, saison ou série entière ; conversion MKV → MP4 par le serveur.
-- Pause / reprise (persistante après fermeture de l'app), annulation,
-  compte-rendu, suppression automatique après visionnage (option),
-  pré-téléchargement du prochain épisode en Wi-Fi (option).
+**Téléchargements hors ligne**
+- Par épisode, saison ou série entière, avec progression (bouton, carte,
+  onglet Téléchargements, « 3 sur 15 épisodes téléchargés »).
+- File d'attente gérée par l'app : de 1 à 4 téléchargements simultanés
+  (réglage), démarrages espacés pour ménager le serveur, nouvel essai
+  automatique après une erreur passagère, file conservée après fermeture.
+- Pause, reprise et annulation, un par un ou pour toute une série.
+- Fichier d'origine gardé quand le téléphone le lit, sinon conversion par le
+  serveur en gardant la piste audio choisie (audiodescription, langue préférée,
+  sinon français).
+- Résumés conservés pour la fiche hors ligne ; accueil, bibliothèques et
+  recherche utilisables hors ligne.
+- Options : suppression après visionnage, pré-téléchargement de l'épisode
+  suivant en Wi-Fi.
 
-**TV en direct / IPTV**
-- Import d'une **playlist M3U/M3U8** par URL ou par le **partage iOS** (ouvrir un
-  fichier `.m3u` → « JellyAccess »).
-- Chaînes **groupées** (par `group-title`), filtre par nom/groupe.
-- **Guide des programmes (EPG)** au format XMLTV : « en ce moment / ensuite »,
-  relié aux chaînes par `tvg-id`.
-- Lecteur direct : chaîne précédente/suivante, pause, AirPlay.
+**TV en direct et enregistrement**
+- Import d'une playlist **M3U/M3U8** (adresse ou fichier `.m3u` ouvert avec
+  JellyAccess), chaînes groupées, guide des programmes **XMLTV**.
+- Enregistrement sur le NAS : maintenant, programmé ou récurrent (voir
+  [Service d'enregistrement](#service-denregistrement-nas)).
 
-**Enregistrement TV (sur le NAS)**
-- Enregistrement d'une chaîne **maintenant**, **programmé** (via l'EPG) ou
-  **récurrent** (quotidien / hebdomadaire), piloté depuis le rotor VoiceOver.
-- L'enregistrement se fait **côté NAS** (ffmpeg, **toutes les pistes audio
-  conservées** — dont l'audiodescription) et sort en MP4 dans la bibliothèque
-  Films. Écran « Mes enregistrements » (statuts, annulation).
-- Voir [Service d'enregistrement (NAS)](#service-denregistrement-nas).
-
-**Comptes & réglages**
-- **Multi-utilisateur** : plusieurs comptes mémorisés (jeton dans le trousseau
-  iOS), bascule instantanée.
-- **Synchronisation des réglages** entre appareils via le serveur Jellyfin.
+**Comptes, réseau et réglages**
+- Plusieurs comptes mémorisés (jetons chiffrés), bascule instantanée.
+- **Adresse de secours** du serveur (par exemple l'adresse locale) : l'app
+  choisit seule celle qui répond, en préférant l'adresse locale, et vérifie que
+  c'est bien le même serveur Jellyfin.
+- Synchronisation des réglages entre appareils via le serveur.
+- **Diagnostic** : journal de l'app consultable, partageable et effaçable depuis
+  les Réglages (jetons masqués), y compris après une fermeture inattendue.
 
 **Accessibilité (critère n°1)**
-- Libellés, rôles et indices VoiceOver sur chaque élément ; annonces dynamiques.
-- **Actions secondaires dans le rotor** (marquer vu, favori, télécharger, ouvrir
-  la série) au lieu de multiplier les boutons.
-- **Audiodescription** repérée et sélectionnée automatiquement ; filtre « avec
-  audiodescription » dans les bibliothèques.
-- Dynamic Type (taille de texte système), gestion de l'inversion des couleurs
-  (Smart Invert), focus placé sur le titre à l'ouverture des écrans.
+- Libellés, rôles et indices sur chaque élément ; annonces des changements
+  (progression par paliers, pas à chaque point).
+- Chaque bouton a un texte visible ; les icônes sont décoratives.
+- Actions secondaires regroupées dans un menu (marquer vu, favori, télécharger,
+  ouvrir la série) au lieu de multiplier les boutons.
+- Focus placé sur le titre à l'ouverture des écrans.
 
 ---
 
@@ -75,140 +103,72 @@ automatiquement quand elle existe.
 | Couche | Technologie |
 |---|---|
 | Langage | JavaScript (React) |
-| Framework | React Native via **Expo SDK 54** |
+| Framework | React Native 0.81 via **Expo SDK 54** |
 | Navigation | React Navigation (onglets + piles) |
-| Lecteur vidéo | `expo-video` (AVPlayer natif), `expo-keep-awake` |
-| Stockage | AsyncStorage (données) + `expo-secure-store` (jetons, chiffré) |
-| Fichiers / réseau | `expo-file-system`, `expo-network` |
-| TV en direct | Parsing M3U + EPG XMLTV maison (`LiveTVContext`) |
-| Enregistrement | Service HTTP Python + ffmpeg sur le NAS (voir plus bas) |
-| Compilation iOS | GitHub Actions (runner macOS) → `.ipa` non signé |
-
-> **Expo SDK 54 est imposé** : c'est la seule version supportée par l'Expo Go
-> public, et la base de nos builds. Ne pas monter de version sans vérifier les
-> API de `expo-file-system` / `expo-video` (voir `AGENTS.md`).
-
----
-
-## Structure du projet
-
-```
-App.js                     Point d'entrée : contextes + navigation
-index.js                   Enregistrement de l'app (synchrone)
-app.json                   Config Expo (bundle id, langue fr, arrière-plan audio…)
-.github/workflows/         Pipeline de compilation .ipa non signé
-patches/                   Correctifs patch-package (voir plus bas)
-src/
-  api/
-    jellyfin.js            Client de l'API Jellyfin (toutes les requêtes réseau)
-    recorder.js            Client du service d'enregistrement du NAS (local+distant)
-  theme.js                 Palette (sombre/clair), formatage durée/octets
-  context/
-    AuthContext.js         Multi-comptes, session, trousseau
-    SettingsContext.js     Réglages locaux + synchronisation serveur
-    DownloadContext.js     Téléchargements (pause/reprise/annulation)
-    LiveTVContext.js       Chaînes IPTV, parsing M3U + EPG (XMLTV)
-  hooks/
-    useItemActions.js      Actions rotor communes (vu, favori, télécharger…)
-    useA11yFocus.js        Focus VoiceOver à l'ouverture d'un écran
-  components/
-    MediaCard.js           Ligne média accessible (statuts annoncés)
-    SeekBar.js             Barre de progression réglable au rotor + trickplay
-    ErrorView.js           Erreur réseau lisible et annoncée
-  screens/                 Login, Home, Library, LibraryItems, Detail, Search,
-                           Downloads, Settings, Player,
-                           LiveTV, LivePlayer, Recordings
-```
+| Lecteur vidéo | `expo-video` (ExoPlayer / Media3) |
+| Téléchargements | `@kesha-antonov/react-native-background-downloader` + file d'attente maison |
+| Stockage | AsyncStorage + `expo-secure-store` (jetons, chiffré) |
+| Mise à jour | Release GitHub `android-latest` + `expo-intent-launcher` |
+| Tests | Jest (`jest-expo`) |
+| Compilation | GitHub Actions → APK release |
 
 ---
 
 ## Compilation
 
-L'app est compilée **sans Mac**, par GitHub Actions sur un runner macOS. Le
-workflow (`.github/workflows/build-ios.yml`) fait : `expo prebuild` →
-`pod install` → `xcodebuild archive` **sans signature** → empaquetage en `.ipa`.
+Le workflow `.github/workflows/build-android.yml` compile l'APK à chaque `push`
+sur `android` (ou manuellement) : `npx expo prebuild --platform android`, puis
+`./gradlew assembleRelease` (bundle JavaScript embarqué). L'APK est publié dans
+la release **`android-latest`**, que l'app consulte pour ses mises à jour.
 
-- Déclenché à chaque `push` sur `main` (ou manuellement).
-- L'`.ipa` non signé est publié comme **artefact** téléchargeable de l'exécution.
+En local :
 
-> Pourquoi non signé ? EAS Build exige un compte Apple payant pour un build
-> « device ». Un `.ipa` non signé est ensuite **re-signé** par l'outil
-> d'installation (voir ci-dessous), ce qui évite ce coût.
+```bash
+npm ci
+npm run lint   # ESLint (0 erreur, 0 avertissement)
+npm test       # tests Jest
+npx expo export --platform android   # vérifie que le bundle se construit
+```
 
-### Correctifs `patch-package`
+Le numéro de version vient d'`app.json` ; le numéro de build Android est le
+numéro d'exécution GitHub Actions (`app.config.js`).
 
-Deux bugs de bibliothèques sont corrigés automatiquement à l'installation des
-dépendances (`patches/`) — **à revérifier à chaque montée de version** :
-
-- `react-native+0.81.5.patch` — le geste VoiceOver « double appui à deux doigts »
-  était ignoré : le C++ lit `onAccessibilityMagicTap`, le JS n'envoyait que
-  `onMagicTap`.
-- `expo-video+3.0.16.patch` — `togglePlayPauseCommand` n'était pas enregistrée,
-  d'où un magic tap inopérant depuis l'écran verrouillé et les AirPods.
-
----
-
-## Installation
-
-L'`.ipa` étant non signé, il faut le **signer avec un identifiant Apple** et
-l'installer via **[SideStore](https://sidestore.io/)** (gratuit, identifiant
-Apple normal, renouvellement automatique en Wi-Fi tous les 7 jours) :
-
-1. Installer SideStore une fois (via l'outil desktop *iloader* + l'app
-   *LocalDevVPN*), puis activer le **Mode développeur** sur l'iPhone.
-2. Récupérer le `.ipa` (artefact du build GitHub Actions).
-3. Le transférer sur l'iPhone (iCloud Drive, ou l'ouvrir dans SideStore).
-4. **LocalDevVPN connecté** → SideStore → *My Apps* → **+** → choisir le `.ipa`.
-5. **Déconnecter LocalDevVPN** pour utiliser l'app (le VPN bloque le réseau des
-   apps sideloadées).
-
-> Contrainte du compte Apple gratuit : la signature dure **7 jours**. SideStore
-> la renouvelle tout seul en Wi-Fi (garder l'app installée).
+Les correctifs `patch-package` du dossier `patches/` ne concernent que iOS
+(magic tap VoiceOver) et n'ont aucun effet sur Android.
 
 ---
 
 ## Serveur Jellyfin
 
-L'app se connecte à un serveur Jellyfin existant (adresse, identifiant, mot de
-passe). Elle déclare à Jellyfin ce que l'iPhone sait lire (H.264/HEVC + AAC/AC3/
-E-AC3/FLAC/ALAC) : les fichiers compatibles sont lus en direct, les autres sont
-remuxés ou transcodés par le serveur. Un DS923+ (sans transcodage matériel)
-gère le remux (copie de flux, quasi gratuit) ; seuls les codecs vraiment
-incompatibles (AV1, VP9, DivX/Xvid, DTS/TrueHD…) déclenchent un vrai transcodage.
+L'app se connecte à un serveur Jellyfin existant. Elle déclare à Jellyfin ce
+que le téléphone lit nativement : les fichiers compatibles sont lus
+directement, les autres sont remuxés par le serveur en HLS (segments MPEG-TS),
+vidéo copiée, ce qui reste léger même pour un NAS sans transcodage matériel.
+Seuls les codecs vidéo vraiment incompatibles déclenchent un ré-encodage.
 
 ---
 
 ## Service d'enregistrement (NAS)
 
-L'enregistrement TV s'appuie sur un petit service HTTP tournant sur le NAS
-(`~/jellyaccess-recorder/recorder.py`, port **8097**, auth par en-tête `X-Token`) :
+L'enregistrement TV s'appuie sur un petit service HTTP (non inclus dans ce
+dépôt) qui tourne sur le NAS (port **8097**, authentification par en-tête
+`X-Token`) :
 
 - Endpoints : `GET /health`, `POST /record` (`url`, `name`, `duration`, `start`,
   `user_agent`, `repeat`), `GET /recordings`, `POST /cancel`.
-- Capture par **ffmpeg en copie de flux** (`-map 0:v:0 -map 0:a -c copy`), donc
-  **toutes les pistes audio sont conservées** (audiodescription incluse quand le
-  flux la transporte). Sortie MP4 dans `/volume1/Films/Enregistrements`.
-- Utilise un **ffmpeg complet (build BtbN)** qui gère DNS + HTTPS (le ffmpeg
-  Synology n'a pas HTTPS, et certains builds statiques plantent sur la résolution
-  DNS).
-- Relancé au démarrage du NAS par une **tâche DSM** (Planificateur de tâches →
-  tâche déclenchée au boot → `bash …/jellyaccess-recorder/start.sh`).
-- Côté app : renseigner l'**adresse** et le **jeton** dans *Réglages →
-  Enregistrement TV*. Une **adresse distante** (proxy inversé) peut être ajoutée
-  pour enregistrer hors du domicile (repli local → distant automatique).
+- Capture par **ffmpeg en copie de flux** : toutes les pistes audio sont
+  conservées (audiodescription comprise quand le flux la transporte).
+- Côté app : renseigner l'adresse et le jeton dans *Réglages → Enregistrement
+  TV*. Une adresse distante (proxy inversé) peut être ajoutée pour enregistrer
+  hors du domicile.
 
 ---
 
-## Feuille de route
+## Licence et crédits
 
-- **Accès distant à l'enregistrement** : reverse proxy pour joindre le service
-  depuis l'extérieur (champ « adresse distante » déjà prévu côté app).
-- Réintégration éventuelle des enregistrements comme éléments natifs de la
-  bibliothèque Jellyfin (déjà possible si le dossier est une bibliothèque).
+Code publié sous licence **MIT** (voir [`LICENSE`](LICENSE)).
 
----
-
-## Licence & crédits
-
-Projet personnel, non affilié à Jellyfin. Utilise des logiciels libres
-(React Native, Expo, Jellyfin API).
+- Une partie de la logique de gestion des données dynamiques est reprise de **[Lissen](https://github.com/GrakovNe/lissen-android)**
+  (client Android Audiobookshelf, licence MIT).
+- Utilise React Native, Expo et l'API Jellyfin. JellyAccess n'est pas affilié
+  au projet Jellyfin.

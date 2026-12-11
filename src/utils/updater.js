@@ -1,9 +1,10 @@
 /**
  * Mise à jour de l'app depuis la release GitHub `android-latest`.
  *
- * Le dépôt est PRIVÉ : chaque appel à l'API GitHub porte un jeton en lecture
- * seule (fine-grained, limité au dépôt), saisi une fois dans les Réglages et
- * gardé dans le stockage chiffré du téléphone (SecureStore).
+ * Le dépôt est PUBLIC : la release se lit et l'APK se télécharge sans jeton.
+ * Un jeton GitHub en lecture seule reste possible (facultatif, saisi dans les
+ * Réglages, gardé chiffré dans SecureStore) : il relève la limite de requêtes
+ * de l'API GitHub et sert si le dépôt redevient privé.
  *
  * Version installée : commit et date du build, inscrits dans l'APK par
  * app.config.js (GITHUB_SHA fourni par Actions). Une mise à jour est
@@ -70,18 +71,16 @@ export async function setGithubToken(token) {
 // --- Recherche ---
 
 function githubHeaders(token, accept = 'application/vnd.github+json') {
-  return {
-    Accept: accept,
-    Authorization: `Bearer ${token}`,
-    'X-GitHub-Api-Version': '2022-11-28',
-  };
+  const h = { Accept: accept, 'X-GitHub-Api-Version': '2022-11-28' };
+  if (token) h.Authorization = `Bearer ${token}`;
+  return h;
 }
 
 /** Message en français pour une réponse d'erreur de l'API GitHub. */
 export function githubErrorMessage(status) {
   if (status === 401) return 'Jeton GitHub refusé (invalide ou expiré).';
-  if (status === 403) return 'Jeton GitHub sans accès au dépôt, ou limite de requêtes atteinte.';
-  if (status === 404) return 'Release introuvable : le jeton a-t-il accès au dépôt jellyaccess ?';
+  if (status === 403 || status === 429) return 'GitHub limite les requêtes pour l’instant : réessaie plus tard.';
+  if (status === 404) return 'Release introuvable sur GitHub.';
   return `GitHub a répondu ${status}.`;
 }
 
@@ -91,8 +90,7 @@ export function githubErrorMessage(status) {
  * @throws Error au message lisible (pas de jeton, réseau, refus de GitHub)
  */
 export async function checkForUpdate() {
-  const token = await getGithubToken();
-  if (!token) throw new Error('Aucun jeton GitHub : ajoute-le dans la section Mise à jour.');
+  const token = await getGithubToken(); // facultatif (dépôt public)
   let res;
   try {
     res = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/${TAG}`, {
@@ -112,7 +110,7 @@ export async function checkForUpdate() {
     commit,
     shortCommit: commit ? commit.slice(0, 7) : null,
     publishedAt: rel.published_at || asset.updated_at || null,
-    asset: { id: asset.id, size: asset.size || 0 },
+    asset: { id: asset.id, size: asset.size || 0, url: asset.browser_download_url || null },
   };
 }
 
@@ -136,11 +134,14 @@ export async function autoCheckDue(now = Date.now()) {
  */
 export async function downloadUpdate(asset, onProgress) {
   const token = await getGithubToken();
-  if (!token) throw new Error('Aucun jeton GitHub.');
   if (!APK_PATH) throw new Error('Stockage du téléphone indisponible.');
   await FileSystem.deleteAsync(APK_PATH, { idempotent: true }).catch(() => {});
+  // Avec jeton : fichier lu par l'API (marche aussi pour un dépôt privé).
+  // Sans jeton : lien public de la release.
+  const url =
+    token || !asset.url ? `https://api.github.com/repos/${REPO}/releases/assets/${asset.id}` : asset.url;
   const task = FileSystem.createDownloadResumable(
-    `https://api.github.com/repos/${REPO}/releases/assets/${asset.id}`,
+    url,
     APK_PATH,
     { headers: githubHeaders(token, 'application/octet-stream') },
     ({ totalBytesWritten, totalBytesExpectedToWrite }) => {

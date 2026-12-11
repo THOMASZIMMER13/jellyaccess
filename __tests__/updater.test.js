@@ -49,8 +49,18 @@ describe('jeton et recherche', () => {
     expect(await getGithubToken()).toBe('');
   });
 
-  it('sans jeton : message clair', async () => {
-    await expect(checkForUpdate()).rejects.toThrow(/Aucun jeton GitHub/);
+  it('sans jeton (dépôt public) : la release est lue sans en-tête Authorization', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        target_commitish: 'abc1234567',
+        assets: [{ id: 7, name: 'app-release.apk', size: 10, browser_download_url: 'https://github.com/x/apk' }],
+      }),
+    }));
+    const r = await checkForUpdate();
+    expect(global.fetch.mock.calls[0][1].headers.Authorization).toBeUndefined();
+    expect(r.asset).toEqual({ id: 7, size: 10, url: 'https://github.com/x/apk' });
+    await AsyncStorage.clear();
   });
 
   it('lit la release et note la date de recherche', async () => {
@@ -73,6 +83,11 @@ describe('jeton et recherche', () => {
     expect(await autoCheckDue()).toBe(false);
     expect(await autoCheckDue(Date.now() + 25 * 3600 * 1000)).toBe(true);
     await AsyncStorage.clear();
+  });
+
+  it('limite de requêtes : message en français', async () => {
+    global.fetch = jest.fn(async () => ({ ok: false, status: 403 }));
+    await expect(checkForUpdate()).rejects.toThrow(/limite les requêtes/);
   });
 
   it('jeton refusé : message en français', async () => {

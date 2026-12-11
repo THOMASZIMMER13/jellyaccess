@@ -279,7 +279,7 @@ export default function SettingsScreen() {
   };
 
   const confirmClearGithubToken = () => {
-    Alert.alert('Effacer le jeton GitHub', 'La recherche de mise à jour ne fonctionnera plus sans jeton.', [
+    Alert.alert('Effacer le jeton GitHub', 'Les mises à jour restent possibles sans jeton (dépôt public).', [
       { text: 'Annuler', style: 'cancel' },
       {
         text: 'Effacer',
@@ -788,10 +788,10 @@ export default function SettingsScreen() {
         ) : (
           <>
             <Text style={styles.displayInfo}>
-              Le dépôt de l'app est privé : colle ici un jeton GitHub en lecture seule, limité au dépôt
-              jellyaccess. Il reste chiffré sur ce téléphone.
+              Les mises à jour fonctionnent sans jeton. Facultatif : un jeton GitHub en lecture
+              seule évite la limite de requêtes de GitHub. Il reste chiffré sur ce téléphone.
             </Text>
-            <Text style={styles.rowLabel}>Jeton GitHub</Text>
+            <Text style={styles.rowLabel}>Jeton GitHub (facultatif)</Text>
             <TextInput
               style={styles.input}
               value={tokenDraft}
