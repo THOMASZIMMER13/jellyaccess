@@ -72,4 +72,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "JellyAccess Android — dernier build" \
             --notes "APK (signé clé debug) du commit ${GITHUB_SHA::7}. Installer via sources inconnues." \
-            --target "$GITHUB_SHA"
+            --target "$GITHUB_SHA" \
+            --latest=false
