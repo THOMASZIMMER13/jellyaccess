@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   AccessibilityInfo,
   ScrollView,
-  AppState,
 } from 'react-native';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
@@ -21,14 +20,25 @@ import { unhideSeriesFromNextUp } from '../utils/hiddenNextUp';
 import * as api from '../api/jellyfin';
 import PlayerControls from '../components/player/PlayerControls';
 import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
+import {
+  announceAudioDescriptionOnce,
+  embeddedStreams,
+  matchPlayerTrack,
+  useStableCallback,
+  buildMetadata,
+  traceNext,
+  findNextDownloaded,
+  findNextServerEpisode,
+} from '../components/player/playerUtils';
 import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
+import { useMediaSegments } from '../hooks/useMediaSegments';
+import { usePlaybackProgress } from '../hooks/usePlaybackProgress';
+import { useSleepTimer } from '../hooks/useSleepTimer';
 import { focusElement } from '../hooks/useA11yFocus';
 import {
   shortTime as formatTime,
   configureBackgroundPlayback,
   trackName,
-  sameLanguage,
-  seasonNumber,
 } from '../utils/mediaUtils';
 import {
   getLocalProgress,
@@ -40,130 +50,7 @@ import {
 import { tapFeedback } from '../utils/haptics';
 import { colors, spacing, ui } from '../theme';
 
-// Libellés des segments Media Segments (constants : hors du composant).
-// LABELS = texte du bouton ; NAMES = nom du segment, avec l'accord du participe
-// pour l'annonce après le saut (« Introduction passée », « Générique passé »).
-const SEGMENT_LABELS = {
-  Intro: "Passer l'introduction",
-  Outro: 'Passer le générique',
-  Recap: 'Passer le résumé',
-  Preview: "Passer l'aperçu",
-};
-const SEGMENT_NAMES = {
-  Intro: { name: 'Introduction', skipped: 'Introduction passée' },
-  Outro: { name: 'Générique', skipped: 'Générique passé' },
-  Recap: { name: 'Résumé', skipped: 'Résumé passé' },
-  Preview: { name: 'Aperçu', skipped: 'Aperçu passé' },
-};
-const SEGMENT_FALLBACK = { name: 'Segment', skipped: 'Segment passé' };
-
-// La piste audiodescription peut être choisie deux fois pour le même épisode :
-// par le serveur au chargement, puis retrouvée par le téléphone quand le média
-// est prêt. On ne l'annonce qu'UNE fois par épisode (`ref` = dernier épisode annoncé).
-function announceAudioDescriptionOnce(ref, itemId) {
-  if (ref.current === itemId) return;
-  ref.current = itemId;
-  AccessibilityInfo.announceForAccessibility('Piste audiodescription sélectionnée');
-}
-
-// Flux d'un type (« Audio », « Subtitle ») INTÉGRÉS au fichier, dans l'ordre du
-// serveur : ce sont ceux qu'ExoPlayer expose en lecture directe.
-function embeddedStreams(item, type) {
-  return (item?.MediaStreams || []).filter((s) => s.Type === type && !s.IsExternal);
-}
-
-// Piste du lecteur correspondant au flux serveur `index` : même rang parmi les
-// flux intégrés du même type. Prudence : si les nombres diffèrent, ou si les
-// langues connues ne concordent pas, on ne devine pas (null) plutôt que de
-// choisir la mauvaise piste.
-function matchPlayerTrack(playerTracks, streams, index) {
-  if (index == null || index < 0) return null;
-  const pos = streams.findIndex((s) => s.Index === index);
-  if (pos < 0 || !playerTracks || playerTracks.length !== streams.length) return null;
-  const t = playerTracks[pos];
-  if (t?.language && streams[pos].Language && !sameLanguage(t.language, streams[pos].Language)) {
-    return null;
-  }
-  return t || null;
-}
-
 const NO_CHOICE = { itemId: null, audio: null, subtitle: null, defaultAudio: null, defaultSubtitle: null };
-
-// Fonction à identité STABLE qui appelle toujours la version la plus récente
-// de `fn` : permet au panneau d'options mémoïsé de ne pas se re-rendre à chaque
-// rendu du lecteur.
-function useStableCallback(fn) {
-  const ref = useRef(fn);
-  ref.current = fn;
-  return useCallback((...args) => ref.current(...args), []);
-}
-
-// Métadonnées affichées et annoncées sur l'écran verrouillé / la notification.
-function buildMetadata(it) {
-  return {
-    title: it.Name,
-    artist:
-      it.Type === 'Episode'
-        ? `${it.SeriesName || ''}${it.IndexNumber ? ` — épisode ${it.IndexNumber}` : ''}`.trim()
-        : 'JellyAccess',
-  };
-}
-
-// Hors ligne : épisode TÉLÉCHARGÉ qui suit `current` — le suivant de la même
-// saison parmi les fichiers présents, sinon le premier épisode téléchargé de la
-// saison suivante. Repli quand le serveur ne peut pas donner la liste.
-// Traces de l'enchaînement automatique, lisibles dans `adb logcat -s
-// ReactNativeJS:*` : pour comprendre un épisode suivant qui ne démarre pas
-// (écran verrouillé). Discrètes, sans effet sur la lecture.
-function traceNext(msg) {
-  console.log(`[enchaînement] ${msg}`);
-}
-
-function findNextDownloaded(downloads, current) {
-  if (!current || current.Type !== 'Episode' || current.IndexNumber == null) return null;
-  // Le résumé enregistré au téléchargement n'a pas de numéro de saison : on le
-  // tire du nom (« Saison 2 »). 999 = nom sans numéro (spéciaux…), ignoré.
-  const curSeason = seasonNumber(current.SeasonName);
-  let best = null; // même saison, épisode suivant
-  let bestNextSeason = null; // sinon : premier épisode de la saison suivante
-  for (const d of Object.values(downloads || {})) {
-    const it = d?.item;
-    if (d?.status !== 'done' || !it || it.Type !== 'Episode' || it.Id === current.Id) continue;
-    if (it.SeriesName !== current.SeriesName || it.IndexNumber == null) continue;
-    if (it.SeasonName === current.SeasonName) {
-      if (it.IndexNumber <= current.IndexNumber) continue;
-      if (!best || it.IndexNumber < best.IndexNumber) best = it;
-    } else {
-      const s = seasonNumber(it.SeasonName);
-      if (curSeason === 999 || s === 999 || s <= curSeason) continue;
-      const bs = bestNextSeason ? seasonNumber(bestNextSeason.SeasonName) : Infinity;
-      if (s < bs || (s === bs && it.IndexNumber < bestNextSeason.IndexNumber)) bestNextSeason = it;
-    }
-  }
-  return best || bestNextSeason;
-}
-
-// Épisode suivant d'après le serveur : le suivant de la saison, ou, en fin de
-// saison, le premier épisode de la saison suivante (dans l'ordre, et non le
-// « prochain non vu » de NextUp, qui sauterait des épisodes lors d'un
-// re-visionnage). Les spéciaux (saison 0) ne sont pas enchaînés depuis une
-// saison normale.
-async function findNextServerEpisode(a, it) {
-  const eps = await api.getEpisodes(a.server, a.token, a.userId, it.SeriesId, it.SeasonId);
-  const idx = eps.findIndex((e) => e.Id === it.Id);
-  if (idx < 0) return null;
-  if (idx < eps.length - 1) return eps[idx + 1];
-  const seasons = await api.getSeasons(a.server, a.token, a.userId, it.SeriesId);
-  const sIdx = seasons.findIndex((s) => s.Id === it.SeasonId);
-  if (sIdx < 0) return null;
-  const fromSpecials = seasons[sIdx].IndexNumber === 0;
-  for (let i = sIdx + 1; i < seasons.length; i++) {
-    if (seasons[i].IndexNumber === 0 && !fromSpecials) continue;
-    const next = await api.getEpisodes(a.server, a.token, a.userId, it.SeriesId, seasons[i].Id);
-    if (next.length) return next[0];
-  }
-  return null;
-}
 
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
@@ -226,17 +113,12 @@ export default function PlayerScreen({ route, navigation }) {
   const [controlsVisible, setControlsVisible] = useState(false);
   const videoLayerRef = useRef(null); // couche plein écran « Vidéo : … »
   const playBtnRef = useRef(null); // bouton Lire / Pause du panneau
-  // Le minuteur ne vaut que pour cette lecture : s'il était enregistré dans les
-  // réglages, il couperait toutes les lectures suivantes sans prévenir.
-  const [sleepMinutes, setSleepMinutes] = useState(0);
-  const sleepTimerRef = useRef(null);
   const progressReportRef = useRef(null);
   const playSessionRef = useRef(null);
   // Méthode de lecture réelle déclarée à Jellyfin (DirectPlay / DirectStream / Transcode).
   const playMethodRef = useRef('DirectPlay');
   // Source serveur lue (MediaSourceId), déclarée dans les rapports ; null en local.
   const mediaSourceIdRef = useRef(null);
-  const announcedSegmentRef = useRef(null);
   const adAnnouncedRef = useRef(null); // épisode dont l'audiodescription a été annoncée
   // Garde : une seule tentative de bascule vers le fichier local par épisode.
   const switchedToLocalRef = useRef(false);
@@ -348,30 +230,18 @@ export default function PlayerScreen({ route, navigation }) {
   //  - segment en cours (intro / générique) : état modifié seulement à
   //    l'entrée ou à la sortie d'un segment ;
   //  - filet de fin d'épisode (voir onTimeTickRef plus bas).
-  const [activeSegment, setActiveSegment] = useState(null);
-  const segmentsRef = useRef(segments);
-  segmentsRef.current = segments;
+  const { activeSegment, segmentLabel, updateSegmentAt, skipSegment, announcedSegmentRef } =
+    useMediaSegments(player, segments);
   const onTimeTickRef = useRef(null); // filet de fin, défini après handleEnd
   useEffect(() => {
     if (!player) return undefined;
     const sub = player.addListener('timeUpdate', ({ currentTime: t }) => {
       if (t > 0) lastPosRef.current = { itemId: loadedItemIdRef.current, sec: t };
-      const seg =
-        segmentsRef.current.find((s) => {
-          const start = (s.StartTicks || 0) / api.TICKS_PER_SECOND;
-          const end = (s.EndTicks || 0) / api.TICKS_PER_SECOND;
-          return t >= start && t < end - 0.5;
-        }) || null;
-      setActiveSegment((prev) => (prev === seg ? prev : seg));
+      updateSegmentAt(t);
       onTimeTickRef.current?.(t);
     });
     return () => sub.remove();
-  }, [player]);
-
-  // Nouvel épisode (segments remplacés) : plus de segment en cours.
-  useEffect(() => {
-    setActiveSegment(null);
-  }, [segments]);
+  }, [player, updateSegmentAt]);
 
   const readPositionSec = useCallback(
     (itemId) => {
@@ -591,7 +461,7 @@ export default function PlayerScreen({ route, navigation }) {
     return () => {
       alive = false;
     };
-  }, [currentItemId, auth, player, prepareSource, applyChoice]);
+  }, [currentItemId, auth, player, prepareSource, applyChoice, announcedSegmentRef]);
 
   // Charge la source dans le lecteur UNIQUE via replaceAsync puis démarre.
   // Ignoré si cette source y est déjà (épisode enchaîné nativement par advanceTo).
@@ -1125,127 +995,32 @@ export default function PlayerScreen({ route, navigation }) {
     else AccessibilityInfo.announceForAccessibility(dir > 0 ? 'Dernier chapitre' : 'Premier chapitre');
   }
 
-  // Copie de la position sur le téléphone, tout de suite, à la PAUSE et quand
-  // l'app passe en ARRIÈRE-PLAN : si Android ferme l'app ensuite, la position
-  // n'est pas perdue. Marquée « à envoyer » : le serveur la reçoit au prochain
-  // rapport, à l'arrêt, ou au retour du réseau.
-  // « À envoyer » seulement si le DERNIER rapport au serveur a échoué (hors
-  // ligne) : en ligne, le serveur reçoit déjà la position (rapports, arrêt),
-  // et une copie marquée « à envoyer » à tort serait ensuite écrite de force
-  // sur le serveur (épisodes vus qui revenaient avec quelques secondes).
-  const lastReportOkRef = useRef(null); // null : aucun rapport encore
-  const saveNowLocally = useCallback(() => {
-    const id = loadedItemIdRef.current;
-    if (!id) return;
-    const ticks = Math.floor(readPositionSec(id) * api.TICKS_PER_SECOND);
-    if (ticks > 0) {
-      saveLocalProgress(id, ticks, { pending: lastReportOkRef.current !== true, auth: authRef.current });
-    }
-  }, [readPositionSec]);
-  useEffect(() => {
-    if (!isPlaying && ready) saveNowLocally();
-  }, [isPlaying, ready, saveNowLocally]);
-  // Copie sur le téléphone dès la PREMIÈRE seconde de lecture, puis toutes les
-  // 5 s (le serveur, lui, reçoit un rapport toutes les 15 s).
-  useEffect(() => {
-    if (!ready || !isPlaying) return undefined;
-    const first = setTimeout(saveNowLocally, 1000);
-    const every = setInterval(saveNowLocally, 5000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(every);
-    };
-  }, [ready, isPlaying, saveNowLocally]);
+  usePlaybackProgress({
+    player,
+    item,
+    ready,
+    isPlaying,
+    sessionTag,
+    readPositionSec,
+    refs: {
+      authRef,
+      loadedItemIdRef,
+      playSessionRef,
+      playMethodRef,
+      mediaSourceIdRef,
+      streamChoiceRef,
+      stopPromiseRef,
+      stopReportedRef,
+      progressReportRef,
+    },
+  });
+
   // Un épisode d'une série retirée de « À suivre » est relancé : elle y revient.
   useEffect(() => {
     if (ready && item?.SeriesId) unhideSeriesFromNextUp(authRef.current, item.SeriesId);
   }, [ready, item]);
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (next) => {
-      if (next !== 'active') saveNowLocally();
-    });
-    return () => sub.remove();
-  }, [saveNowLocally]);
 
-  // Rapport de progression au serveur toutes les ~15 s, pour UNE session de
-  // lecture (session et méthode figées pour la durée de l'effet). Un changement
-  // de session (`sessionTag` : bascule vers le fichier local, repli après une
-  // erreur) clôt l'ancienne — Stopped, qui arrête aussi le ffmpeg du NAS — puis
-  // ouvre la nouvelle : le Start attend que le Stopped précédent soit parti.
-  useEffect(() => {
-    if (!ready || !item) return;
-    const a = authRef.current;
-    const itemId = item.Id;
-    const session = playSessionRef.current;
-    const method = playMethodRef.current;
-    const mediaSourceId = mediaSourceIdRef.current;
-    // Pistes réellement lues, relues à chaque rapport (un changement de piste en
-    // lecture directe ne change pas de session).
-    const streamsNow = () => {
-      const c = streamChoiceRef.current;
-      const mine = c.itemId === itemId;
-      return {
-        mediaSourceId,
-        audioStreamIndex: mine ? (c.audio ?? c.defaultAudio) : null,
-        subtitleStreamIndex: mine ? (c.subtitle ?? c.defaultSubtitle) : null,
-      };
-    };
-    Promise.resolve(stopPromiseRef.current).then(() =>
-      api.reportStart(a.server, a.token, itemId, session, method, streamsNow())
-    );
-    progressReportRef.current = setInterval(() => {
-      // Le lecteur joue déjà un autre épisode : ne pas mélanger les positions.
-      if (loadedItemIdRef.current !== itemId) return;
-      const ticks = Math.floor(readPositionSec(itemId) * api.TICKS_PER_SECOND);
-      if (ticks <= 0) return;
-      let paused = false;
-      try {
-        paused = !player.playing;
-      } catch {}
-      // Copie locale D'ABORD (« à envoyer »), sans attendre le réseau : hors
-      // ligne, la requête peut mettre du temps à échouer. Confirmée ensuite si
-      // le serveur l'a reçue.
-      saveLocalProgress(itemId, ticks, { pending: true, auth: a });
-      api
-        .reportProgress(a.server, a.token, itemId, ticks, paused, session, method, streamsNow())
-        .then((ok) => {
-          lastReportOkRef.current = !!ok;
-          if (ok) saveLocalProgress(itemId, ticks, { pending: false, auth: a });
-        });
-    }, 15000);
-    return () => {
-      clearInterval(progressReportRef.current);
-      // Déjà signalé par advanceTo avec la bonne position (avant le changement de média).
-      if (stopReportedRef.current === itemId) return;
-      const ticks = Math.floor(readPositionSec(itemId) * api.TICKS_PER_SECOND);
-      const runTimeTicks = item.RunTimeTicks;
-      stopPromiseRef.current = api
-        .reportStopped(a.server, a.token, itemId, ticks, session)
-        .then(async (ok) => {
-          lastReportOkRef.current = !!ok;
-          if (ticks <= 0) return;
-          await saveLocalProgress(itemId, ticks, { pending: !ok, auth: a });
-          // Filet de sécurité : le serveur a-t-il vraiment gardé la position ?
-          if (ok) verifyServerProgress(a, itemId, ticks, runTimeTicks).catch(() => {});
-        });
-    };
-    // sessionTag n'est pas lu : c'est le DÉCLENCHEUR du changement de session.
-  }, [ready, item, player, readPositionSec, sessionTag]);
-
-  // Timer de sommeil.
-  useEffect(() => {
-    if (sleepMinutes > 0 && ready) {
-      sleepTimerRef.current = setTimeout(() => {
-        // Pause VOULUE : aucun « prêt » ultérieur (re-buffering) ne la relance.
-        wantsPlayRef.current = false;
-        try {
-          player.pause();
-        } catch {}
-        AccessibilityInfo.announceForAccessibility('Minuteur de sommeil : lecture en pause');
-      }, sleepMinutes * 60000);
-      return () => clearTimeout(sleepTimerRef.current);
-    }
-  }, [sleepMinutes, ready, player]);
+  const { sleepMinutes, startSleepTimer } = useSleepTimer(player, ready, wantsPlayRef);
 
   // Pré-téléchargement de l'épisode suivant, uniquement en Wi-Fi pour ne pas
   // consommer de données mobiles.
@@ -1473,44 +1248,16 @@ export default function PlayerScreen({ route, navigation }) {
     } catch {}
   }
 
-  // Le segment en cours (`activeSegment`) est tenu à jour par l'écouteur de temps.
-  function skipSegment() {
-    if (!activeSegment) return;
-    const end = (activeSegment.EndTicks || 0) / api.TICKS_PER_SECOND;
-    seekTo(end);
-    AccessibilityInfo.announceForAccessibility(
-      (SEGMENT_NAMES[activeSegment.Type] || SEGMENT_FALLBACK).skipped
-    );
+  // Retour à 0:00 sans changer l'état de lecture (une vidéo qui jouait continue).
+  function restart() {
+    seekTo(0);
+    AccessibilityInfo.announceForAccessibility('Retour au début');
   }
-
-  // Annonce le segment dès qu'on y entre, pour que le bouton soit repéré sans le chercher.
-  useEffect(() => {
-    if (!activeSegment) {
-      announcedSegmentRef.current = null;
-      return;
-    }
-    const key = `${activeSegment.Type}-${activeSegment.StartTicks}`;
-    if (announcedSegmentRef.current !== key) {
-      announcedSegmentRef.current = key;
-      const seg = SEGMENT_NAMES[activeSegment.Type] || SEGMENT_FALLBACK;
-      const label = SEGMENT_LABELS[activeSegment.Type] || 'Passer ce segment';
-      AccessibilityInfo.announceForAccessibility(`${seg.name} en cours, bouton ${label} disponible`);
-    }
-  }, [activeSegment]);
 
   function setSpeed(rate) {
     player.playbackRate = rate;
     update({ playbackSpeed: rate });
     AccessibilityInfo.announceForAccessibility(`Vitesse ${rate}×`);
-  }
-
-  function startSleepTimer(minutes) {
-    setSleepMinutes(minutes);
-    AccessibilityInfo.announceForAccessibility(
-      minutes > 0
-        ? `Minuteur réglé sur ${minutes} minutes, pour cette lecture uniquement`
-        : 'Minuteur désactivé'
-    );
   }
 
   // Pendant un chargement, le VideoView reste MONTÉ (le lecteur garde sa
@@ -1653,8 +1400,9 @@ export default function PlayerScreen({ route, navigation }) {
                   skipBackwardSeconds={settings.skipBackwardSeconds}
                   skipForwardSeconds={settings.skipForwardSeconds}
                   onSkip={skip}
+                  onRestart={restart}
                   activeSegment={activeSegment}
-                  segmentLabel={(activeSegment && SEGMENT_LABELS[activeSegment.Type]) || 'Passer ce segment'}
+                  segmentLabel={segmentLabel}
                   onSkipSegment={skipSegment}
                   nextEpisode={nextEpisode}
                   onNextEpisode={requestNextEpisode}

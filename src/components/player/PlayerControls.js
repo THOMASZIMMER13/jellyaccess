@@ -40,6 +40,7 @@ export default function PlayerControls({
   skipBackwardSeconds,
   skipForwardSeconds,
   onSkip,
+  onRestart,
   activeSegment,
   segmentLabel,
   onSkipSegment,
@@ -126,6 +127,18 @@ export default function PlayerControls({
           <Text style={styles.roundText} accessible={false}>{skipForwardSeconds}s</Text>
         </Pressable>
       </View>
+
+      <Pressable
+        style={({ pressed }) => [styles.pill, pressed && styles.pressed]}
+        onPress={withTap(onRestart)}
+        android_ripple={RIPPLE}
+        hitSlop={HIT}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel="Revenir au début"
+      >
+        <Text style={styles.pillText} accessible={false}>⏮  Revenir au début</Text>
+      </Pressable>
 
       {nextEpisode ? (
         <Pressable
