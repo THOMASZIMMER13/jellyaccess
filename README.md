@@ -48,7 +48,7 @@ téléchargements et réglages sont conservés.
   français.
 - Lecteur : pistes audio et sous-titres (langues préférées du compte Jellyfin),
   **audiodescription automatique** (réglable), passage de l'introduction et du
-  générique (segments Jellyfin, ex. Intro Skipper), minuteur de sommeil,
+  générique (segments Jellyfin, ex. Intro Skipper), retour au début, minuteur de sommeil,
   enchaînement de l'épisode suivant (y compris écran verrouillé), lecture en
   arrière-plan avec notification, Picture-in-Picture.
 - Lecture directe des fichiers que le téléphone sait lire ; sinon le serveur
@@ -85,6 +85,8 @@ téléchargements et réglages sont conservés.
   choisit seule celle qui répond, en préférant l'adresse locale, et vérifie que
   c'est bien le même serveur Jellyfin.
 - Synchronisation des réglages entre appareils via le serveur.
+- **Actualisation des médiathèques** du serveur depuis les Réglages (compte
+  administrateur) : toutes ou une seule, avec progression annoncée.
 - **Diagnostic** : journal de l'app consultable, partageable et effaçable depuis
   les Réglages (jetons masqués), y compris après une fermeture inattendue.
 

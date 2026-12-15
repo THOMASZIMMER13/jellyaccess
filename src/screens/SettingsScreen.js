@@ -4,6 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
+import { useLibraryScan } from '../hooks/useLibraryScan';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
 import { isInsecureRemote, hostOf } from '../utils/network';
@@ -159,6 +160,8 @@ export default function SettingsScreen() {
   const { settings, update } = useSettings();
   const titleRef = useA11yFocus();
   const [open, setOpen] = useState(null); // catégorie dépliée
+  // Actualisation des médiathèques (section visible pour un administrateur).
+  const libScan = useLibraryScan(auth);
   const [testResult, setTestResult] = useState(null);
   // --- Adresse de secours du serveur (compte actif) ---
   const [altDraft, setAltDraft] = useState(auth?.altServer || '');
@@ -776,6 +779,27 @@ export default function SettingsScreen() {
           </Text>
         ) : null}
       </Section>
+
+      {/* ------- MÉDIATHÈQUES DU SERVEUR (administrateur) ------- */}
+      {libScan.isAdmin ? (
+        <Section title="Médiathèques du serveur" k="mediatheques" open={open} onToggle={toggle}>
+          <Text style={styles.displayInfo}>
+            Demande au serveur Jellyfin de relire ses dossiers pour trouver les nouveaux films et
+            épisodes. Aucun réglage du serveur n'est modifié.
+          </Text>
+          <DiagButton label="Actualiser toutes les médiathèques" onPress={libScan.refreshAll} />
+          {libScan.libraries.map((lib) => (
+            <DiagButton
+              key={lib.id}
+              label={`Actualiser ${lib.name}`}
+              onPress={() => libScan.refreshOne(lib)}
+            />
+          ))}
+          {libScan.message ? (
+            <Text style={[styles.displayInfo, libScan.error && styles.warn]}>{libScan.message}</Text>
+          ) : null}
+        </Section>
+      ) : null}
 
       {/* ------- MISE À JOUR ------- */}
       <Section title="Mise à jour" k="miseajour" open={open} onToggle={toggle}>

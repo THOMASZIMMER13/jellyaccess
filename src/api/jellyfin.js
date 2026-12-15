@@ -726,6 +726,64 @@ export function getServerResumeRules(server, token) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Médiathèques du serveur (Réglages, comptes administrateurs uniquement).
+// L'app demande seulement à Jellyfin de relire les dossiers ; aucun réglage du
+// serveur n'est modifié. Un compte non administrateur reçoit un refus (403).
+
+/** Vrai si le compte connecté est administrateur du serveur. */
+export function getIsAdministrator(server, token) {
+  return request(server, '/Users/Me', { token, timeoutMs: 8000 }).then(
+    (u) => !!u?.Policy?.IsAdministrator
+  );
+}
+
+/**
+ * Médiathèques du serveur, avec l'état de leur actualisation :
+ * `active` (RefreshStatus « Active ») et `progress` (0-100, absent au repos).
+ */
+export function getLibraryFolders(server, token) {
+  return request(server, '/Library/VirtualFolders', { token, timeoutMs: 10000 }).then((list) =>
+    (list || [])
+      .filter((f) => f?.ItemId)
+      .map((f) => ({
+        id: f.ItemId,
+        name: f.Name || 'Médiathèque',
+        active: f.RefreshStatus === 'Active',
+        progress: typeof f.RefreshProgress === 'number' ? f.RefreshProgress : null,
+      }))
+  );
+}
+
+/** Actualise toutes les médiathèques (tâche « Analyser la médiathèque »). */
+export function refreshAllLibraries(server, token) {
+  return request(server, '/Library/Refresh', { method: 'POST', token });
+}
+
+/** Actualise une seule médiathèque, comme « Analyser la bibliothèque » du site Jellyfin. */
+export function refreshLibrary(server, token, libraryId) {
+  const q =
+    'Recursive=true&ImageRefreshMode=Default&MetadataRefreshMode=Default' +
+    '&ReplaceAllImages=false&ReplaceAllMetadata=false';
+  return request(server, `/Items/${encodeURIComponent(libraryId)}/Refresh?${q}`, {
+    method: 'POST',
+    token,
+  });
+}
+
+/** État de la tâche « Analyser la médiathèque » (clé RefreshLibrary). */
+export async function getLibraryScanTask(server, token) {
+  const tasks = await request(server, '/ScheduledTasks?isHidden=false', {
+    token,
+    timeoutMs: 10000,
+  });
+  const t = (tasks || []).find((x) => x?.Key === 'RefreshLibrary');
+  return {
+    running: !!t && t.State !== 'Idle',
+    progress: typeof t?.CurrentProgressPercentage === 'number' ? t.CurrentProgressPercentage : null,
+  };
+}
+
 // Préférences de lecture du compte Jellyfin (langues audio / sous-titres, mode
 // des sous-titres). Une seule requête par jeton ; null si le serveur ne répond pas.
 const userConfigCache = new Map(); // token -> Promise<Configuration | null>
