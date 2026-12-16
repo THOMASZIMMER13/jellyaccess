@@ -304,7 +304,7 @@ export default function PlayerScreen({ route, navigation }) {
       audioStreamIndex: choice.audio,
       subtitleStreamIndex: choice.subtitle,
       maxBitrate: s.maxBitrate,
-      dolby: !!s.deviceDecodesDolby,
+      dolby: s.localAudioDecoding !== false,
     });
     return {
       // `headers` : jeton en en-tête (lecture directe ET flux HLS).
@@ -705,7 +705,7 @@ export default function PlayerScreen({ route, navigation }) {
         audioStreamIndex: audio,
         subtitleStreamIndex: subtitle,
         maxBitrate: s.maxBitrate,
-        dolby: !!s.deviceDecodesDolby,
+        dolby: s.localAudioDecoding !== false,
         fallback: stage,
       });
       if (currentItemIdRef.current !== itemId) return false; // épisode quitté entre-temps

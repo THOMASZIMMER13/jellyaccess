@@ -642,11 +642,11 @@ export default function SettingsScreen() {
           onValueChange={(v) => update({ preferAudioDescription: v })}
         />
         <Toggle
-          label="Mon téléphone décode le Dolby"
-          hint="Lire l'audio Dolby (AC3, E-AC3) tel quel. À activer seulement si le son fonctionne sur ce téléphone"
-          value={!!settings.deviceDecodesDolby}
-          onValueChange={(v) => update({ deviceDecodesDolby: v })}
-          a11y="Mon téléphone décode l'audio Dolby"
+          label="Décoder le son sur le téléphone"
+          hint="Dolby, DTS et TrueHD lus tels quels par l'app, sans conversion par le serveur. À désactiver si le son ne marche pas"
+          value={settings.localAudioDecoding !== false}
+          onValueChange={(v) => update({ localAudioDecoding: v })}
+          a11y="Décoder le son Dolby et DTS sur le téléphone"
         />
         <Toggle
           label="Épisode suivant automatique"

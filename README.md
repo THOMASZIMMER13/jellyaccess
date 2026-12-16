@@ -53,8 +53,12 @@ téléchargements et réglages sont conservés.
   arrière-plan avec notification, Picture-in-Picture.
 - Lecture directe des fichiers que le téléphone sait lire ; sinon le serveur
   copie la vidéo et ne convertit que ce qui est nécessaire (le plus souvent le
-  son). Option « Mon téléphone décode le Dolby » (AC3, E-AC3) pour les
-  téléphones qui en sont capables.
+  son). Le son **Dolby (AC3, E-AC3), DTS et TrueHD** est décodé par l'app
+  elle-même (décodeur FFmpeg) quand le téléphone n'a pas de décodeur : le
+  serveur n'a plus à le convertir (réglage « Décoder le son sur le téléphone »).
+- Fiche d'un film ou d'une série, pour un administrateur : **Gérer sur le
+  serveur** (rechercher les nouveaux fichiers, compléter ou remplacer les
+  métadonnées, **Identifier** quand le serveur s'est trompé de titre).
 - Positions de lecture gardées sur le téléphone et renvoyées au serveur dès que
   possible (hors ligne compris).
 
@@ -184,3 +188,8 @@ Code publié sous licence **MIT** (voir [`LICENSE`](LICENSE)).
   (client Android Audiobookshelf, licence MIT).
 - Utilise React Native, Expo et l'API Jellyfin. JellyAccess n'est pas affilié
   au projet Jellyfin.
+- L'APK Android embarque le décodeur audio FFmpeg de Jellyfin
+  ([jellyfin-androidx-media](https://github.com/jellyfin/jellyfin-androidx-media),
+  licence GPL-3.0, basé sur FFmpeg et AndroidX Media). L'APK distribué est donc
+  soumis à la GPL-3.0 ; le code de JellyAccess lui-même reste sous licence MIT,
+  et tout son code source est publié ici.

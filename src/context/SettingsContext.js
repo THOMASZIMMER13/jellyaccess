@@ -28,7 +28,8 @@ const DEFAULTS = {
   skipForwardSeconds: 30,
   skipBackwardSeconds: 15,
   maxBitrate: 0, // 0 = qualité d'origine (lecture directe, aucun transcodage)
-  deviceDecodesDolby: false, // ce téléphone lit l'AC3 / E-AC3 (sinon le serveur convertit l'audio)
+  deviceDecodesDolby: false, // ancien réglage, remplacé par localAudioDecoding
+  localAudioDecoding: true, // Dolby, DTS, TrueHD décodés par l'app (FFmpeg) ; sinon le serveur convertit
   autoDeleteWatched: false, // supprimer un téléchargement une fois l'épisode terminé
   autoDownloadNext: false, // pré-télécharger l'épisode suivant en Wi-Fi
   maxParallelDownloads: 2, // téléchargements simultanés (1 à 4), démarrages espacés de 3 s

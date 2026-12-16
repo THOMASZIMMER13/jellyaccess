@@ -246,11 +246,11 @@ function itemFromTask(task) {
 
 export function DownloadProvider({ children }) {
   const { auth } = useAuth();
-  // Réglage « Mon téléphone décode le Dolby » : décide si un MKV peut être
-  // téléchargé tel quel (voir api.canKeepOriginalForDownload).
+  // Réglage « Décoder le son sur le téléphone » (Dolby, DTS, TrueHD) : décide
+  // si un MKV peut être téléchargé tel quel (voir api.canKeepOriginalForDownload).
   const { settings } = useSettings();
-  const dolbyRef = useRef(!!settings?.deviceDecodesDolby);
-  dolbyRef.current = !!settings?.deviceDecodesDolby;
+  const dolbyRef = useRef(settings?.localAudioDecoding !== false);
+  dolbyRef.current = settings?.localAudioDecoding !== false;
   // Réglage « audiodescription » : piste gardée quand le serveur convertit.
   const adRef = useRef(!!settings?.preferAudioDescription);
   adRef.current = !!settings?.preferAudioDescription;

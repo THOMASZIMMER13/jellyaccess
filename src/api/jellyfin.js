@@ -642,14 +642,14 @@ function isDirectPlayContainer(container) {
 // Profil d'appareil déclaré à Jellyfin : ce que le téléphone Android lit
 // nativement (ExoPlayer), et comment ré-emballer le reste (HLS en copie de flux
 // → quasi zéro CPU sur le NAS, qui n'a pas de transcodage matériel).
-// Les pistes audio hors de cette liste (DTS, TrueHD…) déclenchent toujours une
-// conversion côté serveur, même dans un MKV.
 //
-// Dolby (AC3 / E-AC3) : ExoPlayer ne le lit que si le téléphone a un décodeur
-// matériel, ce qui est rare. Par défaut il est donc retiré des DEUX profils
-// (sinon le serveur le recopierait tel quel dans le flux HLS) : le NAS copie la
-// vidéo et ne convertit que l'audio en AAC. Le réglage « Mon téléphone décode
-// le Dolby » le réactive.
+// Son Dolby (AC3 / E-AC3), DTS et TrueHD : l'app embarque le décodeur audio
+// FFmpeg de Jellyfin (plugins/withFfmpegAudioDecoder.js), utilisé quand le
+// téléphone n'a pas de décodeur matériel. Avec le réglage « Décoder le son sur
+// le téléphone » (option `dolby`, activé par défaut), ces formats sont donc lus
+// tels quels : le NAS n'a plus à convertir le son. Le flux HLS (conversion) ne
+// recopie que l'AC3 / E-AC3. Réglage désactivé : ces pistes sont retirées des
+// DEUX profils et le serveur convertit le son en AAC, comme avant.
 //
 // `fallback` : repli après une erreur du lecteur natif.
 //  - 1 = audio : plus de lecture directe, vidéo copiée, audio converti (léger) ;
@@ -658,6 +658,8 @@ function isDirectPlayContainer(container) {
 const MAX_STREAMING_BITRATE = 120000000;
 function buildDeviceProfile({ dolby = false, fallback = 0 } = {}) {
   const dolbyCodecs = dolby ? ',ac3,eac3' : '';
+  // Lecture directe : en plus, DTS et TrueHD (décodeur FFmpeg).
+  const directCodecs = dolby ? ',ac3,eac3,dts,truehd' : '';
   return {
     MaxStreamingBitrate: MAX_STREAMING_BITRATE,
     DirectPlayProfiles:
@@ -668,7 +670,7 @@ function buildDeviceProfile({ dolby = false, fallback = 0 } = {}) {
               Container: 'mp4,m4v,mov,mkv,webm',
               Type: 'Video',
               VideoCodec: 'h264,hevc,vp9',
-              AudioCodec: `aac,mp3${dolbyCodecs},flac,alac,opus,vorbis`,
+              AudioCodec: `aac,mp3${directCodecs},flac,alac,opus,vorbis`,
             },
           ],
     TranscodingProfiles: [
@@ -797,14 +799,56 @@ export function refreshAllLibraries(server, token) {
   return request(server, '/Library/Refresh', { method: 'POST', token });
 }
 
-/** Actualise une seule médiathèque, comme « Analyser la bibliothèque » du site Jellyfin. */
-export function refreshLibrary(server, token, libraryId) {
-  const q =
-    'Recursive=true&ImageRefreshMode=Default&MetadataRefreshMode=Default' +
-    '&ReplaceAllImages=false&ReplaceAllMetadata=false';
-  return request(server, `/Items/${encodeURIComponent(libraryId)}/Refresh?${q}`, {
+// Modes d'actualisation d'un élément (mêmes choix que le site Jellyfin) :
+//  - scan    : nouveaux fichiers et fichiers modifiés ;
+//  - missing : compléter les métadonnées et images manquantes ;
+//  - replace : remplacer toutes les métadonnées et images.
+const REFRESH_MODES = {
+  scan: { MetadataRefreshMode: 'Default', ImageRefreshMode: 'Default', ReplaceAllMetadata: 'false', ReplaceAllImages: 'false' },
+  missing: { MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'FullRefresh', ReplaceAllMetadata: 'false', ReplaceAllImages: 'false' },
+  replace: { MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'FullRefresh', ReplaceAllMetadata: 'true', ReplaceAllImages: 'true' },
+};
+
+/** Actualise un élément (film, série, médiathèque) et son contenu. */
+export function refreshItem(server, token, itemId, mode = 'scan') {
+  const q = new URLSearchParams({ Recursive: 'true', ...(REFRESH_MODES[mode] || REFRESH_MODES.scan) });
+  return request(server, `/Items/${encodeURIComponent(itemId)}/Refresh?${q.toString()}`, {
     method: 'POST',
     token,
+  });
+}
+
+/** Actualise une seule médiathèque, comme « Analyser la bibliothèque » du site Jellyfin. */
+export function refreshLibrary(server, token, libraryId) {
+  return refreshItem(server, token, libraryId, 'scan');
+}
+
+/**
+ * « Identifier » : correspondances proposées par les sources de métadonnées
+ * du serveur (TheMovieDb, TheTVDB…) pour un film ou une série mal reconnu.
+ */
+export function searchRemoteMatches(server, token, item, { name, year } = {}) {
+  const type = item.Type === 'Series' ? 'Series' : 'Movie';
+  const y = Number(year);
+  return request(server, `/Items/RemoteSearch/${type}`, {
+    method: 'POST',
+    token,
+    timeoutMs: 30000,
+    body: {
+      ItemId: item.Id,
+      IncludeDisabledProviders: false,
+      SearchInfo: { Name: name || item.Name, ...(y > 1800 ? { Year: y } : {}) },
+    },
+  }).then((r) => (Array.isArray(r) ? r : []));
+}
+
+/** Applique la correspondance choisie (métadonnées et images remplacées). */
+export function applyRemoteMatch(server, token, itemId, result) {
+  return request(server, `/Items/RemoteSearch/Apply/${encodeURIComponent(itemId)}?ReplaceAllImages=true`, {
+    method: 'POST',
+    token,
+    timeoutMs: 30000,
+    body: result,
   });
 }
 
@@ -1005,8 +1049,8 @@ export async function resolvePlayback(
 
 // Le fichier d'origine peut-il être gardé TEL QUEL au téléchargement ?
 // Oui si son conteneur (MKV, WebM…), sa vidéo et TOUTES ses pistes audio sont
-// lisibles par le téléphone (AC3 / E-AC3 seulement avec le réglage « Mon
-// téléphone décode le Dolby »). Le fichier garde alors son index de
+// lisibles par le téléphone (AC3 / E-AC3, DTS, TrueHD seulement avec le
+// réglage « Décoder le son sur le téléphone »). Le fichier garde alors son index de
 // navigation, toutes ses pistes audio (audiodescription comprise) et ses
 // sous-titres. Flux inconnus : non (conversion, sans risque).
 const DOWNLOAD_VIDEO_CODECS = /^(h264|hevc|h265|vp9)$/i;
@@ -1018,7 +1062,10 @@ export function canKeepOriginalForDownload(item, { dolby = false } = {}) {
   const videos = streams.filter((s) => s.Type === 'Video');
   const audios = streams.filter((s) => s.Type === 'Audio');
   if (!videos.length) return false;
-  const audioOk = new RegExp(`^(aac|mp3|flac|alac|opus|vorbis${dolby ? '|ac3|eac3' : ''})$`, 'i');
+  const audioOk = new RegExp(
+    `^(aac|mp3|flac|alac|opus|vorbis${dolby ? '|ac3|eac3|dts|truehd' : ''})$`,
+    'i'
+  );
   return (
     videos.every((s) => DOWNLOAD_VIDEO_CODECS.test(s.Codec || '')) &&
     audios.every((s) => audioOk.test(s.Codec || ''))
@@ -1166,6 +1213,7 @@ const NON_SYNCED_KEYS = [
   'maxBitrate',
   'syncSettings',
   'deviceDecodesDolby', // dépend du téléphone, pas du compte
+  'localAudioDecoding', // idem (décodeur FFmpeg du téléphone)
   'autoCheckUpdates', // mise à jour de l'app : propre à ce téléphone
   'maxParallelDownloads', // dépend du réseau de ce téléphone
 ];

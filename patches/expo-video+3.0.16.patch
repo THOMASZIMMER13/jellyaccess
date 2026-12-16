@@ -1,3 +1,18 @@
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+index 1c7a55c..b460c9e 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+@@ -55,6 +55,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+   private var renderersFactory = DefaultRenderersFactory(context)
+     .forceEnableMediaCodecAsynchronousQueueing()
+     .setEnableDecoderFallback(true)
++    // Correctif JellyAccess : decodeurs logiciels FFmpeg (Dolby AC3 / E-AC3,
++    // DTS, TrueHD) utilises quand le telephone n'a pas de decodeur materiel.
++    // Mode ON : le decodeur du telephone reste prioritaire, FFmpeg en secours.
++    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+   private var listeners: MutableList<WeakReference<VideoPlayerListener>> = mutableListOf()
+   private var currentPlayerView = MutableWeakReference<PlayerView?>(null)
+   val loadControl: VideoPlayerLoadControl = VideoPlayerLoadControl()
 diff --git a/node_modules/expo-video/ios/NowPlayingManager.swift b/node_modules/expo-video/ios/NowPlayingManager.swift
 index 414c01a..0795ce6 100644
 --- a/node_modules/expo-video/ios/NowPlayingManager.swift

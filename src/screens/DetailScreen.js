@@ -19,6 +19,7 @@ import { shouldRefresh } from '../utils/freshness';
 import { useScreenFocus } from '../hooks/useA11yFocus';
 import { useBackOnline } from '../hooks/useBackOnline';
 import { useItemActions } from '../hooks/useItemActions';
+import AdminItemTools from '../components/AdminItemTools';
 import { useStatusVersion } from '../hooks/useItemStatus';
 import { forgetLocalProgress } from '../utils/localProgress';
 import {
@@ -827,6 +828,7 @@ export default function DetailScreen({ route, navigation }) {
           onToggleFavorite={toggleFavorite}
         />
         <InfoDetails item={item} />
+        <AdminItemTools item={item} onChanged={() => load({ silent: true })} />
         {similarSection}
       </ScrollView>
     );
@@ -848,6 +850,7 @@ export default function DetailScreen({ route, navigation }) {
         onToggleFavorite={toggleFavorite}
       />
       <InfoDetails item={item} />
+      <AdminItemTools item={item} onChanged={() => load({ silent: true })} />
 
       <Text style={styles.subHeader} accessibilityRole="header">Saisons</Text>
       {seasons.map((s) => {

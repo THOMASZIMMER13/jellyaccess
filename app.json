@@ -98,6 +98,7 @@
       "expo-secure-store",
       "@kesha-antonov/react-native-background-downloader",
       "expo-background-task",
+      "./plugins/withFfmpegAudioDecoder",
       [
         "expo-build-properties",
         {
