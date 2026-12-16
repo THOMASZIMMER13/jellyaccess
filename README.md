@@ -58,6 +58,16 @@ téléchargements et réglages sont conservés.
 - Positions de lecture gardées sur le téléphone et renvoyées au serveur dès que
   possible (hors ligne compris).
 
+**Nouveaux épisodes**
+- Résumé annoncé des épisodes arrivés sur le serveur (« 3 nouveaux épisodes :
+  … saison 7 ») au lancement, au retour dans l'app et après une actualisation
+  des médiathèques ; toutes les séries ou seulement les favorites.
+- Section « Nouveaux épisodes » en tête de l'accueil, jusqu'à ce qu'ils soient
+  vus ou la liste vidée.
+- Notification Android même app fermée (tâche de fond, environ toutes les
+  heures selon Android) et téléchargement automatique des nouveaux épisodes des
+  séries favorites, en Wi-Fi.
+
 **Téléchargements hors ligne**
 - Par épisode, saison ou série entière, avec progression (bouton, carte,
   onglet Téléchargements, « 3 sur 15 épisodes téléchargés »).

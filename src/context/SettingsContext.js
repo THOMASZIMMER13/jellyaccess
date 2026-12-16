@@ -37,7 +37,25 @@ const DEFAULTS = {
   recorderUrlRemote: '', // adresse distante du service (proxy inversé), optionnelle
   recorderToken: '', // jeton du service d'enregistrement
   autoCheckUpdates: true, // chercher une nouvelle version au lancement (une fois par jour)
+  announceNewEpisodes: true, // annoncer les nouveaux épisodes arrivés sur le serveur
+  newEpisodesScope: 'all', // 'all' = toutes les séries, 'favorites' = séries favorites
+  notifyNewEpisodes: false, // notification Android, même app fermée (tâche de fond)
+  autoDownloadNewEpisodes: false, // télécharger les nouveaux épisodes des séries favorites, en Wi-Fi
 };
+
+/**
+ * Réglages enregistrés sur le téléphone, lus HORS de l'écran (tâche de fond).
+ * Sans le jeton de l'enregistreur, inutile ici.
+ */
+export async function readStoredSettings() {
+  try {
+    const raw = await AsyncStorage.getItem(KEY);
+    return { ...DEFAULTS, ...(raw ? JSON.parse(raw) : {}) };
+  } catch (e) {
+    console.warn('[settings] lecture hors écran impossible', e?.message);
+    return { ...DEFAULTS };
+  }
+}
 
 // Plafonds de débit proposés, en bits par seconde.
 export const BITRATE_OPTIONS = [
@@ -165,7 +183,8 @@ export function SettingsProvider({ children }) {
     [persistLocal]
   );
 
-  const value = useMemo(() => ({ settings, update }), [settings, update]);
+  // `ready` : réglages du téléphone chargés (avant, ce sont les valeurs par défaut).
+  const value = useMemo(() => ({ settings, update, ready: localReady }), [settings, update, localReady]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

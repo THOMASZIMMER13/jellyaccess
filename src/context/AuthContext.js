@@ -61,6 +61,20 @@ function accountKey(a) {
   return `${a.server}|${a.userId}`;
 }
 
+/**
+ * Compte actif utilisable, lu directement dans le stockage chiffré, HORS de
+ * l'écran (tâche de fond : l'app peut être fermée). null s'il n'y en a pas ou
+ * si sa session a expiré. Les adresses du serveur (secours) sont renseignées.
+ */
+export async function readActiveAccount() {
+  const { accounts, activeId } = await loadAccounts();
+  const a = accounts.find((x) => x.userId === activeId) || accounts[0] || null;
+  if (!a || a.expired || !a.token) return null;
+  api.setServerAddresses(a.server, a.altServer, a.serverId);
+  await api.probeServer(a.server).catch(() => {});
+  return a;
+}
+
 export function AuthProvider({ children }) {
   const [accounts, setAccounts] = useState([]);
   const [activeId, setActiveId] = useState(null);

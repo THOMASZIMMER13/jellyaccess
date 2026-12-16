@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api/jellyfin';
 import { announce } from '../utils/announce';
 import { nextAnnouncement, watchScan } from '../utils/libraryScan';
+import { requestNewEpisodesCheck } from '../utils/newEpisodes';
 
 // Actualisation des médiathèques du serveur depuis les Réglages.
 // `isAdmin` est faux tant que le serveur n'a pas confirmé les droits : la
@@ -117,6 +118,8 @@ export function useLibraryScan(auth) {
           console.log('[médiathèques]', label, ':', reason);
           setMessage(msg);
           announce(msg);
+          // Les épisodes trouvés par l'actualisation sont annoncés juste après.
+          if (reason === 'finished') requestNewEpisodesCheck();
         },
       });
     },

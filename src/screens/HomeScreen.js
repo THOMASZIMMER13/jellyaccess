@@ -33,6 +33,13 @@ import {
 } from '../utils/hiddenNextUp';
 import { announce } from '../utils/announce';
 import { readHomeCache, saveHomeCache } from '../utils/homeCache';
+import {
+  subscribeNewEpisodes,
+  getNewEpisodesVersion,
+  getUnseenEpisodes,
+  removeUnseen,
+  clearUnseen,
+} from '../utils/newEpisodes';
 
 // Sections de l'accueil, dans l'ordre d'affichage. `key` stable par section :
 // SectionList préfixe la clé de chaque carte par celle de sa section (son
@@ -198,8 +205,16 @@ export default function HomeScreen({ navigation }) {
   const statusVersion = useStatusVersion();
   // Séries retirées de « À suivre » sur ce téléphone.
   const hiddenVersion = useSyncExternalStore(subscribeHiddenNextUp, getHiddenNextUpVersion);
+  const newEpisodesVersion = useSyncExternalStore(subscribeNewEpisodes, getNewEpisodesVersion);
   const shownSections = useMemo(
-    () =>
+    () => {
+      // « Nouveaux épisodes » (arrivés depuis la dernière visite) en tête,
+      // seulement avec le serveur ; un épisode vu en sort.
+      const fresh = offline ? [] : getUnseenEpisodes(auth).filter((i) => !statusOf(i).played);
+      const head = fresh.length
+        ? [{ key: 'newepisodes', title: 'Nouveaux épisodes', data: fresh, kind: 'newepisodes' }]
+        : [];
+      return head.concat(
       sections
         .map((s) => {
           if (s.kind === 'favorites') return { ...s, data: s.data.filter((i) => statusOf(i).favorite) };
@@ -214,10 +229,12 @@ export default function HomeScreen({ navigation }) {
           }
           return s;
         })
-        .filter((s) => s.kind === 'library' || s.data.length > 0),
+        .filter((s) => s.kind === 'library' || s.data.length > 0)
+      );
+    },
     // statusVersion : recalcul à chaque changement de statut partagé.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sections, statusVersion, hiddenVersion, auth]
+    [sections, statusVersion, hiddenVersion, newEpisodesVersion, offline, auth]
   );
 
   // Hors ligne : l'accueil suit les téléchargements et les positions du
@@ -354,6 +371,15 @@ export default function HomeScreen({ navigation }) {
     if (kind === 'resume') {
       extra.push({ name: 'Retirer de la liste', onPress: () => confirmRemoveResume(item) });
     }
+    if (kind === 'newepisodes') {
+      extra.push({
+        name: 'Retirer des nouveaux épisodes',
+        onPress: () => {
+          removeUnseen(auth, item.Id);
+          announce(`${item.Name} retiré des nouveaux épisodes`);
+        },
+      });
+    }
     // Jellyfin ne sait pas retirer une série de « À suivre » : masquée sur ce
     // téléphone, elle revient dès qu'un de ses épisodes est relancé.
     if ((kind === 'nextup' || kind === 'offlineNext') && item.SeriesId) {
@@ -459,6 +485,26 @@ export default function HomeScreen({ navigation }) {
           actions={sectionActions(item, section.kind)}
         />
       )}
+      renderSectionFooter={({ section }) =>
+        section.kind === 'newepisodes' ? (
+          <Pressable
+            style={({ pressed }) => [styles.offlineBtn, pressed && ui.pressed]}
+            onPress={() => {
+              clearUnseen(auth);
+              announce('Liste des nouveaux épisodes vidée');
+            }}
+            android_ripple={ui.ripple}
+            hitSlop={ui.hitSlop}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Vider la liste des nouveaux épisodes"
+          >
+            <Text style={styles.offlineBtnText} accessible={false}>
+              Vider la liste des nouveaux épisodes
+            </Text>
+          </Pressable>
+        ) : null
+      }
       stickySectionHeadersEnabled={false}
     />
   );

@@ -727,6 +727,43 @@ export function getServerResumeRules(server, token) {
 }
 
 // ---------------------------------------------------------------------------
+// Nouveaux épisodes (accueil, annonce, notifications, téléchargement auto).
+
+/**
+ * Derniers épisodes ajoutés au serveur, du plus récent au plus ancien, avec
+ * leur date d'ajout (DateCreated). Le serveur n'a pas de filtre « ajouté
+ * depuis » : l'app trie par date d'ajout et garde ce qui est plus récent que
+ * sa dernière vérification (utils/newEpisodes).
+ */
+export function getRecentEpisodes(server, token, userId, { limit = 100, signal } = {}) {
+  const q = new URLSearchParams({
+    IncludeItemTypes: 'Episode',
+    Recursive: 'true',
+    SortBy: 'DateCreated',
+    SortOrder: 'Descending',
+    Limit: String(limit),
+    Fields: 'DateCreated,PrimaryImageAspectRatio',
+    EnableUserData: 'true',
+  }).toString();
+  return request(server, `/Users/${userId}/Items?${q}`, { token, signal, timeoutMs: 15000 }).then(
+    (r) => r?.Items || []
+  );
+}
+
+/** Identifiants des séries mises en favori par le compte. */
+export function getFavoriteSeriesIds(server, token, userId) {
+  const q = new URLSearchParams({
+    IncludeItemTypes: 'Series',
+    Recursive: 'true',
+    Filters: 'IsFavorite',
+    Fields: 'PrimaryImageAspectRatio',
+  }).toString();
+  return request(server, `/Users/${userId}/Items?${q}`, { token, timeoutMs: 15000 }).then((r) =>
+    (r?.Items || []).map((s) => s.Id).filter(Boolean)
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Médiathèques du serveur (Réglages, comptes administrateurs uniquement).
 // L'app demande seulement à Jellyfin de relire les dossiers ; aucun réglage du
 // serveur n'est modifié. Un compte non administrateur reçoit un refus (403).
@@ -1124,6 +1161,8 @@ const NON_SYNCED_KEYS = [
   'recorderUrlRemote',
   'autoDeleteWatched',
   'autoDownloadNext',
+  'notifyNewEpisodes', // notifications : permission propre au téléphone
+  'autoDownloadNewEpisodes', // téléchargement auto : espace du téléphone
   'maxBitrate',
   'syncSettings',
   'deviceDecodesDolby', // dépend du téléphone, pas du compte

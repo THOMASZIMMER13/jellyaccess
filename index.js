@@ -1,6 +1,9 @@
 // Journal de l'app (Réglages, Diagnostic) : importé EN PREMIER pour noter
 // tout ce qui suit, y compris les erreurs du démarrage.
 import './src/utils/logBuffer';
+// Tâche de fond (nouveaux épisodes) : déclarée au chargement, avant l'app,
+// car Android peut la lancer alors que l'app est fermée.
+import './src/background/newEpisodesTask';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

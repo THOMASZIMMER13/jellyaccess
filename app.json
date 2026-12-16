@@ -97,6 +97,7 @@
       ],
       "expo-secure-store",
       "@kesha-antonov/react-native-background-downloader",
+      "expo-background-task",
       [
         "expo-build-properties",
         {

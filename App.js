@@ -46,6 +46,7 @@ import { onReconnect, notifyBackOnline, onNetworkChange } from './src/utils/conn
 import { colors, isLight } from './src/theme';
 import { announce } from './src/utils/announce';
 import { autoCheckDue, checkForUpdate } from './src/utils/updater';
+import NewEpisodesWatcher from './src/components/NewEpisodesWatcher';
 
 const Tab = createBottomTabNavigator();
 
@@ -355,7 +356,14 @@ function Root() {
       </View>
     );
   }
-  return showLogin ? <LoginScreen /> : <Tabs />;
+  if (showLogin) return <LoginScreen />;
+  return (
+    <>
+      {/* Nouveaux épisodes : annonce, téléchargement auto, tâche de fond. */}
+      <NewEpisodesWatcher />
+      <Tabs />
+    </>
+  );
 }
 
 export default function App() {

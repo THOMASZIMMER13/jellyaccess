@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { useLibraryScan } from '../hooks/useLibraryScan';
+import { requestNewEpisodesCheck } from '../utils/newEpisodes';
+import { requestNotificationPermission } from '../background/newEpisodesTask';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
 import { isInsecureRemote, hostOf } from '../utils/network';
@@ -693,6 +695,54 @@ export default function SettingsScreen() {
             a11yFor={(o) => `Avancer de ${o.value} secondes`}
           />
         </Row>
+      </Section>
+
+      {/* ------- NOUVEAUX ÉPISODES ------- */}
+      <Section title="Nouveaux épisodes" k="nouveaux" open={open} onToggle={toggle}>
+        <Toggle
+          label="Annoncer les nouveaux épisodes"
+          hint="Au lancement et au retour dans l'app, résumé des épisodes arrivés sur le serveur"
+          value={settings.announceNewEpisodes !== false}
+          onValueChange={(v) => update({ announceNewEpisodes: v })}
+        />
+        <Row label="Séries concernées">
+          <Chips
+            options={[{ value: 'all' }, { value: 'favorites' }]}
+            selected={settings.newEpisodesScope || 'all'}
+            onSelect={(v) => update({ newEpisodesScope: v })}
+            labelFor={(o) => (o.value === 'all' ? 'Toutes' : 'Mes favoris')}
+            a11yFor={(o) =>
+              o.value === 'all' ? 'Toutes les séries' : 'Seulement mes séries favorites'
+            }
+          />
+        </Row>
+        <Toggle
+          label="Notification"
+          hint="Prévenir même app fermée. Android choisit le moment, environ toutes les heures"
+          value={!!settings.notifyNewEpisodes}
+          onValueChange={async (v) => {
+            if (!v) {
+              update({ notifyNewEpisodes: false });
+              return;
+            }
+            const granted = await requestNotificationPermission().catch(() => false);
+            if (granted) {
+              update({ notifyNewEpisodes: true });
+              announce('Notifications activées');
+            } else {
+              announce('Notifications refusées : autorise-les dans les réglages Android de JellyAccess');
+            }
+          }}
+          a11y="Notification des nouveaux épisodes"
+        />
+        <Toggle
+          label="Télécharger les nouveaux épisodes"
+          hint="Séries favorites uniquement, en Wi-Fi, dès que l'app est ouverte"
+          value={!!settings.autoDownloadNewEpisodes}
+          onValueChange={(v) => update({ autoDownloadNewEpisodes: v })}
+          a11y="Télécharger automatiquement les nouveaux épisodes des séries favorites, en Wi-Fi"
+        />
+        <DiagButton label="Vérifier maintenant" onPress={requestNewEpisodesCheck} />
       </Section>
 
       {/* ------- QUALITÉ ------- */}
