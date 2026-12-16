@@ -1,5 +1,146 @@
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
+index 8761f9c..d5454d1 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
+@@ -45,18 +45,42 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+ 
+   private val commandSeekForward = SessionCommand(SEEK_FORWARD_COMMAND, Bundle.EMPTY)
+   private val commandSeekBackward = SessionCommand(SEEK_BACKWARD_COMMAND, Bundle.EMPTY)
++  // Correctif JellyAccess : libelles en francais (lus par le lecteur d'ecran
++  // sur la notification et l'ecran verrouille ; ils etaient inverses).
+   private val seekForwardButton = CommandButton.Builder()
+-    .setDisplayName("rewind")
++    .setDisplayName("Avancer de 10 secondes")
+     .setSessionCommand(commandSeekForward)
+     .setIconResId(R.drawable.seek_forwards_10s)
+     .build()
+ 
+   private val seekBackwardButton = CommandButton.Builder()
+-    .setDisplayName("forward")
++    .setDisplayName("Reculer de 10 secondes")
+     .setSessionCommand(commandSeekBackward)
+     .setIconResId(R.drawable.seek_backwards_10s)
+     .build()
+ 
++  // Correctif JellyAccess : boutons supplementaires de la notification.
++  private val restartButton = CommandButton.Builder()
++    .setDisplayName("Revenir au début")
++    .setSessionCommand(SessionCommand(RESTART_COMMAND, Bundle.EMPTY))
++    .setIconResId(R.drawable.ja_restart)
++    .build()
++
++  private val skipSegmentButton = CommandButton.Builder()
++    .setDisplayName("Passer l'intro")
++    .setSessionCommand(SessionCommand(SKIP_SEGMENT_COMMAND, Bundle.EMPTY))
++    .setIconResId(R.drawable.ja_skip_segment)
++    .build()
++
++  private val nextEpisodeButton = CommandButton.Builder()
++    .setDisplayName("Épisode suivant")
++    .setSessionCommand(SessionCommand(NEXT_EPISODE_COMMAND, Bundle.EMPTY))
++    .setIconResId(R.drawable.ja_next_episode)
++    .build()
++
++  // Lecteur de chaque session, pour relayer les boutons au JavaScript.
++  private val videoPlayers = mutableMapOf<ExoPlayer, WeakReference<VideoPlayer>>()
++
+   fun setShowNotification(showNotification: Boolean, player: ExoPlayer) {
+     appContext.mainQueue.launch {
+       val sessionExtras = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+@@ -79,10 +103,13 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+         return@launch
+       }
+ 
++      videoPlayers[player] = WeakReference(videoPlayer)
+       val mediaSession = MediaSession.Builder(this@ExpoVideoPlaybackService, player)
+         .setId("ExpoVideoPlaybackService_${player.hashCode()}")
+-        .setCallback(VideoMediaSessionCallback())
+-        .setCustomLayout(ImmutableList.of(seekBackwardButton, seekForwardButton))
++        .setCallback(VideoMediaSessionCallback { session -> videoPlayers[session.player]?.get() })
++        .setCustomLayout(
++          ImmutableList.of(seekBackwardButton, seekForwardButton, skipSegmentButton, nextEpisodeButton, restartButton)
++        )
+         .build()
+ 
+       mediaSessions[player] = mediaSession
+@@ -94,6 +121,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+   fun unregisterPlayer(player: ExoPlayer) {
+     appContext.mainQueue.launch {
+       hidePlayerNotification(player)
++      videoPlayers.remove(player)
+       val session = mediaSessions.remove(player)
+       session?.release()
+       if (mediaSessions.isEmpty()) {
+@@ -238,6 +266,9 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+   companion object {
+     const val SEEK_FORWARD_COMMAND = "SEEK_FORWARD"
+     const val SEEK_BACKWARD_COMMAND = "SEEK_REWIND"
++    const val RESTART_COMMAND = "JA_RESTART"
++    const val SKIP_SEGMENT_COMMAND = "JA_SKIP_SEGMENT"
++    const val NEXT_EPISODE_COMMAND = "JA_NEXT_EPISODE"
+     const val CHANNEL_ID = "PlaybackService"
+     const val SESSION_SHOW_NOTIFICATION = "showNotification"
+     const val SEEK_INTERVAL_MS = 10000L
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/VideoMediaSessionCallback.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/VideoMediaSessionCallback.kt
+index 1ca90e0..84f6bab 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/VideoMediaSessionCallback.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/VideoMediaSessionCallback.kt
+@@ -8,9 +8,15 @@ import androidx.media3.session.SessionResult
+ import com.google.common.util.concurrent.ListenableFuture
+ import androidx.annotation.OptIn
+ import androidx.media3.common.util.UnstableApi
++import expo.modules.video.player.VideoPlayer
+ 
++// Correctif JellyAccess : `findPlayer` retrouve le VideoPlayer d'une session,
++// pour relayer au JavaScript les boutons « Passer l'intro » et « Episode
++// suivant » de la notification et de l'ecran verrouille.
+ @OptIn(UnstableApi::class)
+-class VideoMediaSessionCallback : MediaSession.Callback {
++class VideoMediaSessionCallback(
++  private val findPlayer: (MediaSession) -> VideoPlayer? = { null }
++) : MediaSession.Callback {
+   override fun onConnect(
+     session: MediaSession,
+     controller: MediaSession.ControllerInfo
+@@ -29,6 +35,9 @@ class VideoMediaSessionCallback : MediaSession.Callback {
+           MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+             .add(SessionCommand(ExpoVideoPlaybackService.SEEK_BACKWARD_COMMAND, Bundle.EMPTY))
+             .add(SessionCommand(ExpoVideoPlaybackService.SEEK_FORWARD_COMMAND, Bundle.EMPTY))
++            .add(SessionCommand(ExpoVideoPlaybackService.RESTART_COMMAND, Bundle.EMPTY))
++            .add(SessionCommand(ExpoVideoPlaybackService.SKIP_SEGMENT_COMMAND, Bundle.EMPTY))
++            .add(SessionCommand(ExpoVideoPlaybackService.NEXT_EPISODE_COMMAND, Bundle.EMPTY))
+             .build()
+         )
+         .build()
+@@ -41,6 +50,9 @@ class VideoMediaSessionCallback : MediaSession.Callback {
+     when (customCommand.customAction) {
+       ExpoVideoPlaybackService.SEEK_FORWARD_COMMAND -> session.player.seekTo(session.player.currentPosition + ExpoVideoPlaybackService.SEEK_INTERVAL_MS)
+       ExpoVideoPlaybackService.SEEK_BACKWARD_COMMAND -> session.player.seekTo(session.player.currentPosition - ExpoVideoPlaybackService.SEEK_INTERVAL_MS)
++      ExpoVideoPlaybackService.RESTART_COMMAND -> session.player.seekTo(0)
++      ExpoVideoPlaybackService.SKIP_SEGMENT_COMMAND -> findPlayer(session)?.emitRemoteCommand("skipSegment")
++      ExpoVideoPlaybackService.NEXT_EPISODE_COMMAND -> findPlayer(session)?.emitRemoteCommand("nextEpisode")
+     }
+     return super.onCustomCommand(session, controller, customCommand, args)
+   }
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
+index 71164bf..b78de54 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
+@@ -141,6 +141,12 @@ sealed class PlayerEvent {
+     override val name = "playToEnd"
+   }
+ 
++  // Correctif JellyAccess : bouton de la notification / de l'ecran verrouille.
++  data class RemoteCommand(val command: String) : PlayerEvent() {
++    override val name = "remoteCommand"
++    override val jsEventPayload = expo.modules.video.records.RemoteCommandEventPayload(command)
++  }
++
+   fun emit(player: VideoPlayer, listeners: List<VideoPlayerListener>) {
+     when (this) {
+       is StatusChanged -> listeners.forEach { it.onStatusChanged(player, status, oldStatus, error) }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-index 1c7a55c..b460c9e 100644
+index 1c7a55c..8b2f308 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 @@ -55,6 +55,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
@@ -13,6 +154,86 @@ index 1c7a55c..b460c9e 100644
    private var listeners: MutableList<WeakReference<VideoPlayerListener>> = mutableListOf()
    private var currentPlayerView = MutableWeakReference<PlayerView?>(null)
    val loadControl: VideoPlayerLoadControl = VideoPlayerLoadControl()
+@@ -458,6 +462,11 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     listeners.removeAll { it.get() == videoPlayerListener }
+   }
+ 
++  // Correctif JellyAccess : relaie au JavaScript un bouton de la notification.
++  fun emitRemoteCommand(command: String) {
++    sendEvent(PlayerEvent.RemoteCommand(command))
++  }
++
+   private fun sendEvent(event: PlayerEvent) {
+     // Emits to the native listeners
+     val listenersSnapshot = listeners.toList().mapNotNull { it.get() }
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
+index 2cbc397..9c06a56 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
+@@ -7,6 +7,12 @@ import java.io.Serializable
+ 
+ interface VideoEventPayload : Record, Serializable
+ 
++// Correctif JellyAccess : commande recue de la notification / de l'ecran
++// verrouille (passer l'intro, episode suivant), transmise au JavaScript.
++class RemoteCommandEventPayload(
++  @Field val command: String
++) : VideoEventPayload
++
+ class StatusChangedEventPayload(
+   @Field val status: PlayerStatus,
+   @Field val oldStatus: PlayerStatus?,
+diff --git a/node_modules/expo-video/android/src/main/res/drawable/ja_next_episode.xml b/node_modules/expo-video/android/src/main/res/drawable/ja_next_episode.xml
+new file mode 100644
+index 0000000..9c478a1
+--- /dev/null
++++ b/node_modules/expo-video/android/src/main/res/drawable/ja_next_episode.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- JellyAccess : « Épisode suivant » (icône Material « skip_next », Apache 2.0). -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++  android:width="24dp"
++  android:height="24dp"
++  android:viewportWidth="24"
++  android:viewportHeight="24">
++  <path
++    android:fillColor="#FFFFFFFF"
++    android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
++</vector>
+diff --git a/node_modules/expo-video/android/src/main/res/drawable/ja_restart.xml b/node_modules/expo-video/android/src/main/res/drawable/ja_restart.xml
+new file mode 100644
+index 0000000..1ee5b7a
+--- /dev/null
++++ b/node_modules/expo-video/android/src/main/res/drawable/ja_restart.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- JellyAccess : « Revenir au début » (icône Material « replay », Apache 2.0). -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++  android:width="24dp"
++  android:height="24dp"
++  android:viewportWidth="24"
++  android:viewportHeight="24">
++  <path
++    android:fillColor="#FFFFFFFF"
++    android:pathData="M12,5V1L7,6l5,5V7c3.31,0 6,2.69 6,6s-2.69,6 -6,6 -6,-2.69 -6,-6H4c0,4.42 3.58,8 8,8s8,-3.58 8,-8 -3.58,-8 -8,-8z" />
++</vector>
+diff --git a/node_modules/expo-video/android/src/main/res/drawable/ja_skip_segment.xml b/node_modules/expo-video/android/src/main/res/drawable/ja_skip_segment.xml
+new file mode 100644
+index 0000000..4e6d0ab
+--- /dev/null
++++ b/node_modules/expo-video/android/src/main/res/drawable/ja_skip_segment.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- JellyAccess : « Passer l'intro » (icône Material « fast_forward », Apache 2.0). -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++  android:width="24dp"
++  android:height="24dp"
++  android:viewportWidth="24"
++  android:viewportHeight="24">
++  <path
++    android:fillColor="#FFFFFFFF"
++    android:pathData="M4,18l8.5,-6L4,6v12zM13,6v12l8.5,-6L13,6z" />
++</vector>
 diff --git a/node_modules/expo-video/ios/NowPlayingManager.swift b/node_modules/expo-video/ios/NowPlayingManager.swift
 index 414c01a..0795ce6 100644
 --- a/node_modules/expo-video/ios/NowPlayingManager.swift

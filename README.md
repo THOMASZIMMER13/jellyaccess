@@ -61,6 +61,20 @@ téléchargements et réglages sont conservés.
   métadonnées, **Identifier** quand le serveur s'est trompé de titre).
 - Positions de lecture gardées sur le téléphone et renvoyées au serveur dès que
   possible (hors ligne compris).
+- **Son seul, sans image** : en lecture (toujours, ou hors Wi-Fi) et en
+  téléchargement (MP3 d'environ 20 Mo par épisode de 20 minutes).
+- **Présentation au démarrage** : titre, reprise (« reprise à 4 min 37 ») et,
+  au choix, résumé, annoncés quand la lecture commence.
+- **Notification et écran verrouillé** : Passer l'intro, Épisode suivant,
+  Revenir au début, en plus des sauts de 10 secondes (libellés en français).
+- **Raccourcis de l'icône** (appui long) : Reprendre le dernier épisode,
+  Nouveaux épisodes, Recherche vocale, Téléchargements ; **recherche vocale**
+  dans l'onglet Recherche.
+
+**Téléchargements intelligents**
+- Pour les séries en cours (ou favorites), les 1 à 5 prochains épisodes non vus
+  restent sur le téléphone, en Wi-Fi ; ceux téléchargés ainsi sont effacés une
+  fois vus. Les téléchargements faits à la main ne sont jamais effacés.
 
 **Nouveaux épisodes**
 - Résumé annoncé des épisodes arrivés sur le serveur (« 3 nouveaux épisodes :

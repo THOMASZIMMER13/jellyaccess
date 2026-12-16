@@ -99,6 +99,7 @@
       "@kesha-antonov/react-native-background-downloader",
       "expo-background-task",
       "./plugins/withFfmpegAudioDecoder",
+      "expo-quick-actions",
       [
         "expo-build-properties",
         {

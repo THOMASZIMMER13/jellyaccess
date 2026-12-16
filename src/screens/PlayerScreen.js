@@ -48,6 +48,9 @@ import {
   flushPendingProgress,
 } from '../utils/localProgress';
 import { tapFeedback } from '../utils/haptics';
+import { announce } from '../utils/announce';
+import { describeStart } from '../utils/episodeIntro';
+import { requestSmartDownloadsRun } from '../utils/smartDownloads';
 import { colors, spacing, ui } from '../theme';
 
 const NO_CHOICE = { itemId: null, audio: null, subtitle: null, defaultAudio: null, defaultSubtitle: null };
@@ -268,8 +271,20 @@ export default function PlayerScreen({ route, navigation }) {
     [player]
   );
 
+  // Mode audio seul (réglage « Son seul, sans image ») : 'always', ou 'mobile'
+  // = hors Wi-Fi seulement. Le serveur n'envoie alors que la piste audio.
+  const audioOnlyRef = useRef(false); // vrai si la source en cours est « son seul »
+  const wantsAudioOnly = useCallback(async () => {
+    const mode = settingsRef.current.audioOnlyMode || 'off';
+    if (mode === 'always') return true;
+    if (mode !== 'mobile') return false;
+    const net = await Network.getNetworkStateAsync().catch(() => null);
+    return !!net && net.type !== Network.NetworkStateType.WIFI;
+  }, []);
+
   // Prépare la source d'un élément : fichier local si téléchargé, sinon
-  // négociation avec le serveur (lecture directe ou remux/transcodage HLS).
+  // négociation avec le serveur (lecture directe ou remux/transcodage HLS,
+  // ou son seul).
   const prepareSource = useCallback(async (it) => {
     const d = dlRef.current;
     const s = settingsRef.current;
@@ -300,6 +315,29 @@ export default function PlayerScreen({ route, navigation }) {
     const choice = api.pickStreams(it.MediaStreams, config, {
       preferAudioDescription: s.preferAudioDescription,
     });
+    if (await wantsAudioOnly()) {
+      // Son seul : piste choisie (audiodescription comprise), sans vidéo.
+      const pa = await api.resolveAudioOnlyPlayback(a.server, a.token, a.userId, it.Id, {
+        audioStreamIndex: choice.audio,
+      });
+      console.log('[lecteur] son seul', it.Id, 'piste', choice.audio);
+      return {
+        source: { uri: pa.uri, headers: pa.headers, metadata },
+        playSessionId: pa.playSessionId,
+        playMethod: pa.playMethod,
+        mediaSourceId: pa.mediaSource?.Id || null,
+        startSeconds: startSec,
+        adIndex: adStream && choice.audio === adStream.Index ? adStream.Index : null,
+        audioOnly: true,
+        choice: {
+          itemId: it.Id,
+          audio: choice.audio,
+          subtitle: -1,
+          defaultAudio: pa.mediaSource?.DefaultAudioStreamIndex ?? null,
+          defaultSubtitle: null,
+        },
+      };
+    }
     const pb = await api.resolvePlayback(a.server, a.token, a.userId, it.Id, {
       audioStreamIndex: choice.audio,
       subtitleStreamIndex: choice.subtitle,
@@ -328,7 +366,7 @@ export default function PlayerScreen({ route, navigation }) {
         defaultSubtitle: pb.mediaSource?.DefaultSubtitleStreamIndex ?? null,
       },
     };
-  }, []);
+  }, [wantsAudioOnly]);
 
   // Chargement de l'épisode courant (initial ET épisodes enchaînés en place).
   useEffect(() => {
@@ -349,6 +387,7 @@ export default function PlayerScreen({ route, navigation }) {
       // simplement l'interface, sans aucune requête bloquante.
       playSessionRef.current = pre.playSessionId;
       playMethodRef.current = pre.playMethod || 'DirectPlay';
+      audioOnlyRef.current = !!pre.audioOnly;
       mediaSourceIdRef.current = pre.mediaSourceId || null;
       setItem(pre.item);
       setChapters(pre.item.Chapters || []);
@@ -368,6 +407,7 @@ export default function PlayerScreen({ route, navigation }) {
       applyChoice(NO_CHOICE);
       playSessionRef.current = null;
       playMethodRef.current = 'DirectPlay';
+      audioOnlyRef.current = false;
       mediaSourceIdRef.current = null;
     }
 
@@ -414,6 +454,7 @@ export default function PlayerScreen({ route, navigation }) {
         const resumeTicks = pickResumeTicks(offline ? null : it.UserData, local);
         playSessionRef.current = prepared.playSessionId;
         playMethodRef.current = prepared.playMethod;
+        audioOnlyRef.current = !!prepared.audioOnly;
         mediaSourceIdRef.current = prepared.mediaSourceId || null;
         setStartSeconds(resumeTicks / api.TICKS_PER_SECOND);
         applyChoice(prepared.choice || { ...NO_CHOICE, itemId: currentItemId });
@@ -650,6 +691,7 @@ export default function PlayerScreen({ route, navigation }) {
         mediaSourceIdRef.current = null;
         playSessionRef.current = null; // fichier local : aucune session serveur
         playMethodRef.current = 'DirectPlay'; // fichier local lu tel quel
+        audioOnlyRef.current = false;
         setSessionTag((t) => t + 1);
         if (oldMethod !== 'DirectPlay') {
           const a = authRef.current;
@@ -701,13 +743,20 @@ export default function PlayerScreen({ route, navigation }) {
       const pos = position ?? (readPositionSec(itemId) || startSecondsRef.current || 0);
       const a = authRef.current;
       const s = settingsRef.current;
-      const pb = await api.resolvePlayback(a.server, a.token, a.userId, itemId, {
-        audioStreamIndex: audio,
-        subtitleStreamIndex: subtitle,
-        maxBitrate: s.maxBitrate,
-        dolby: s.localAudioDecoding !== false,
-        fallback: stage,
-      });
+      // Son seul : un changement de piste reste en son seul ; une ERREUR
+      // (`stage`) repasse au flux vidéo habituel, plus sûr.
+      const pb =
+        audioOnlyRef.current && stage === 0
+          ? await api.resolveAudioOnlyPlayback(a.server, a.token, a.userId, itemId, {
+              audioStreamIndex: audio,
+            })
+          : await api.resolvePlayback(a.server, a.token, a.userId, itemId, {
+              audioStreamIndex: audio,
+              subtitleStreamIndex: subtitle,
+              maxBitrate: s.maxBitrate,
+              dolby: s.localAudioDecoding !== false,
+              fallback: stage,
+            });
       if (currentItemIdRef.current !== itemId) return false; // épisode quitté entre-temps
       const oldSession = playSessionRef.current;
       const oldMethod = playMethodRef.current;
@@ -716,6 +765,7 @@ export default function PlayerScreen({ route, navigation }) {
       if (oldMethod !== 'DirectPlay') api.stopActiveEncoding(a.server, a.token, oldSession);
       playSessionRef.current = pb.playSessionId;
       playMethodRef.current = pb.playMethod;
+      audioOnlyRef.current = !!pb.audioOnly;
       mediaSourceIdRef.current = pb.mediaSource?.Id || null;
       applyChoice({
         itemId,
@@ -1253,6 +1303,38 @@ export default function PlayerScreen({ route, navigation }) {
     seekTo(0);
     AccessibilityInfo.announceForAccessibility('Retour au début');
   }
+
+  // Présentation au démarrage (réglage « Présenter au démarrage ») : titre,
+  // reprise, et résumé en mode complet. Une fois par épisode, quand il est
+  // prêt (y compris en enchaînement, écran verrouillé).
+  // Sortie du lecteur : les téléchargements intelligents remplacent l'épisode vu.
+  useEffect(() => () => requestSmartDownloadsRun(), []);
+
+  const introducedRef = useRef(null);
+  useEffect(() => {
+    if (status !== 'readyToPlay' || !item || introducedRef.current === item.Id) return;
+    introducedRef.current = item.Id;
+    const mode = settingsRef.current.introduceEpisode || 'title';
+    if (mode === 'off') return;
+    const text = describeStart(item, startSecondsRef.current, mode);
+    if (text) announce(audioOnlyRef.current ? `${text}. Son seul, sans image` : text);
+  }, [status, item]);
+
+  // Boutons de la notification de lecture et de l'écran verrouillé (patch
+  // expo-video, événement « remoteCommand ») : passer l'intro, épisode suivant.
+  // « Revenir au début » et les sauts de 10 s sont traités côté natif.
+  const remoteRef = useRef(null);
+  remoteRef.current = { skipSegment, requestNextEpisode, hasNext: !!nextEpisode };
+  useEffect(() => {
+    if (!player) return undefined;
+    const sub = player.addListener('remoteCommand', (e) => {
+      const r = remoteRef.current;
+      console.log('[lecteur] bouton de la notification :', e?.command);
+      if (e?.command === 'skipSegment') r.skipSegment();
+      else if (e?.command === 'nextEpisode' && r.hasNext) r.requestNextEpisode();
+    });
+    return () => sub.remove();
+  }, [player]);
 
   function setSpeed(rate) {
     player.playbackRate = rate;

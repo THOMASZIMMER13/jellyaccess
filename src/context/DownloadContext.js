@@ -254,6 +254,9 @@ export function DownloadProvider({ children }) {
   // Réglage « audiodescription » : piste gardée quand le serveur convertit.
   const adRef = useRef(!!settings?.preferAudioDescription);
   adRef.current = !!settings?.preferAudioDescription;
+  // Réglage « Télécharger le son seul » : MP3 léger au lieu de la vidéo.
+  const audioOnlyRef = useRef(!!settings?.audioOnlyDownloads);
+  audioOnlyRef.current = !!settings?.audioOnlyDownloads;
   // downloads : liste COMPLÈTE, tous comptes confondus —
   // { [itemId]: { item, localUri, sizeBytes, status, owners: [{ server, userId }] } }.
   // Seules les entrées du compte actif sont exposées à l'app (voir `visible`).
@@ -689,8 +692,9 @@ export function DownloadProvider({ children }) {
   // 'skipped' (déjà téléchargé, ou déjà en cours / en pause) ou 'nospace'
   // (espace de stockage insuffisant, annoncé sauf si `quiet`) ; lève une
   // erreur si le lancement échoue.
+  // `audioOnly` : son seul (par défaut : réglage « Télécharger le son seul »).
   const downloadItem = useCallback(
-    async (item, { quiet = false } = {}) => {
+    async (item, { quiet = false, audioOnly = audioOnlyRef.current } = {}) => {
       if (!auth) throw new Error('Non connecté');
       const me = ownerRef.current;
       const existing = downloads[item.Id];
@@ -750,6 +754,17 @@ export function DownloadProvider({ children }) {
           logWarn('conteneur inconnu', e);
         }
       }
+      // Son seul : la taille dépend de la durée, pas du fichier d'origine.
+      if (audioOnly) {
+        if (!source.RunTimeTicks && !item.RunTimeTicks) {
+          try {
+            source = (await api.getItem(auth.server, auth.token, auth.userId, item.Id)) || source;
+          } catch (e) {
+            logWarn('durée inconnue', e);
+          }
+        }
+        size = api.audioOnlySizeEstimate(source.RunTimeTicks ? source : item);
+      }
 
       // Espace libre : le fichier (taille d'origine + 5 % de marge, une
       // conversion en MP4 en copie de flux ayant une taille voisine) ET ceux
@@ -781,7 +796,8 @@ export function DownloadProvider({ children }) {
       // anti-doublon est LIBÉRÉE (sinon l'élément resterait bloqué jusqu'au
       // redémarrage de l'app), puis l'erreur remonte à l'appelant qui l'annonce.
       try {
-        const keepOriginal = api.canKeepOriginalForDownload(source, { dolby: dolbyRef.current });
+        const keepOriginal =
+          !audioOnly && api.canKeepOriginalForDownload(source, { dolby: dolbyRef.current });
         // Conversion : une seule piste audio gardée, choisie comme en lecture
         // (sinon le serveur prend la piste par défaut, souvent l'anglais).
         let audioStreamIndex = null;
@@ -793,8 +809,13 @@ export function DownloadProvider({ children }) {
           });
           console.log('[téléchargement] conversion, piste audio', item.Id, audioStreamIndex);
         }
-        const url = api.downloadUrl(auth.server, item.Id, container, { keepOriginal, audioStreamIndex });
+        const url = audioOnly
+          ? api.audioOnlyDownloadUrl(auth.server, item.Id, { audioStreamIndex })
+          : api.downloadUrl(auth.server, item.Id, container, { keepOriginal, audioStreamIndex });
+        if (audioOnly) console.log('[téléchargement] son seul', item.Id);
         const slim = slimItem(item);
+        // Marque gardée avec le téléchargement (affichage « son seul »).
+        if (audioOnly) slim.JellyAccessAudioOnly = true;
         // Mis en FILE : la file de l'app le démarre quand une place se libère.
         const job = {
           id: item.Id,

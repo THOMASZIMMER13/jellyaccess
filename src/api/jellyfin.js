@@ -752,6 +752,14 @@ export function getRecentEpisodes(server, token, userId, { limit = 100, signal }
   );
 }
 
+/** Tous les épisodes d'une série, dans l'ordre (téléchargements intelligents). */
+export function getSeriesEpisodes(server, token, userId, seriesId) {
+  const q = new URLSearchParams({ UserId: userId, Fields: 'MediaSources', EnableUserData: 'true' }).toString();
+  return request(server, `/Shows/${seriesId}/Episodes?${q}`, { token, timeoutMs: 20000 }).then(
+    (r) => r?.Items || []
+  );
+}
+
 /** Identifiants des séries mises en favori par le compte. */
 export function getFavoriteSeriesIds(server, token, userId) {
   const q = new URLSearchParams({
@@ -1087,6 +1095,78 @@ export function pickDownloadAudio(streams, config, { preferAudioDescription } = 
   return fr ? fr.Index : null;
 }
 
+// ---------------------------------------------------------------------------
+// Mode « son seul » : le serveur n'envoie que la piste audio d'une vidéo
+// (AAC stéréo 128 kb/s), sans image. Beaucoup moins de données en 4G, et des
+// téléchargements dix à trente fois plus légers. Points d'accès audio de
+// Jellyfin (/Audio/{id}/…), qui acceptent aussi une vidéo : ffmpeg n'en
+// garde que le son.
+const AUDIO_ONLY_BITRATE = 128000;
+
+/** Flux HLS « son seul » (lecture en ligne, avec avance et recul). */
+export function audioOnlyStreamUrl(server, itemId, { mediaSourceId, playSessionId, audioStreamIndex } = {}) {
+  const p = new URLSearchParams({
+    DeviceId: DEVICE_ID,
+    MediaSourceId: mediaSourceId || itemId,
+    AudioCodec: 'aac',
+    AudioBitRate: String(AUDIO_ONLY_BITRATE),
+    MaxAudioChannels: '2',
+    TranscodingMaxAudioChannels: '2',
+    SegmentContainer: 'ts',
+  });
+  if (playSessionId) p.set('PlaySessionId', playSessionId);
+  if (audioStreamIndex != null) p.set('AudioStreamIndex', String(audioStreamIndex));
+  return `${baseFor(server)}/Audio/${itemId}/master.m3u8?${p.toString()}`;
+}
+
+/**
+ * Lecture « son seul » : session de lecture et source obtenues comme pour la
+ * vidéo (PlaybackInfo), puis flux audio seul. Même forme que resolvePlayback.
+ */
+export async function resolveAudioOnlyPlayback(server, token, userId, itemId, { audioStreamIndex } = {}) {
+  const base = baseFor(server);
+  const body = { UserId: userId, DeviceProfile: buildDeviceProfile({}) };
+  if (audioStreamIndex != null) body.AudioStreamIndex = audioStreamIndex;
+  const info = await request(base, `/Items/${itemId}/PlaybackInfo?UserId=${userId}`, {
+    method: 'POST',
+    token,
+    body,
+  });
+  const ms = info?.MediaSources?.[0];
+  if (!ms) throw new Error('Aucune source de lecture renvoyée par le serveur.');
+  return {
+    uri: audioOnlyStreamUrl(server, itemId, {
+      mediaSourceId: ms.Id,
+      playSessionId: info.PlaySessionId,
+      audioStreamIndex,
+    }),
+    headers: mediaHeaders(token),
+    mediaSource: ms,
+    playSessionId: info.PlaySessionId,
+    playMethod: 'Transcode',
+    audioOnly: true,
+  };
+}
+
+/** Téléchargement « son seul » : MP3 stéréo 128 kb/s (avance et recul fiables). */
+export function audioOnlyDownloadUrl(server, itemId, { audioStreamIndex = null } = {}) {
+  const p = new URLSearchParams({
+    DeviceId: DEVICE_ID,
+    AudioCodec: 'mp3',
+    AudioBitRate: String(AUDIO_ONLY_BITRATE),
+    MaxAudioChannels: '2',
+    static: 'false',
+  });
+  if (audioStreamIndex != null) p.set('AudioStreamIndex', String(audioStreamIndex));
+  return `${baseFor(server)}/Audio/${itemId}/stream.mp3?${p.toString()}`;
+}
+
+/** Taille estimée d'un téléchargement « son seul » (octets), d'après la durée. */
+export function audioOnlySizeEstimate(item) {
+  const seconds = (item?.RunTimeTicks || 0) / TICKS_PER_SECOND;
+  return Math.ceil((seconds * AUDIO_ONLY_BITRATE) / 8);
+}
+
 // URL de téléchargement : fichier d'origine s'il est déjà en MP4/MOV, ou si
 // `keepOriginal` (voir canKeepOriginalForDownload). Sinon conversion par le
 // serveur (vidéo copiée, audio converti en AAC si besoin) en MPEG-TS : un MP4
@@ -1214,6 +1294,11 @@ const NON_SYNCED_KEYS = [
   'syncSettings',
   'deviceDecodesDolby', // dépend du téléphone, pas du compte
   'localAudioDecoding', // idem (décodeur FFmpeg du téléphone)
+  'audioOnlyMode', // son seul : dépend du forfait et de l'usage du téléphone
+  'audioOnlyDownloads',
+  'smartDownloads', // téléchargements intelligents : espace du téléphone
+  'smartDownloadsCount',
+  'smartDownloadsScope',
   'autoCheckUpdates', // mise à jour de l'app : propre à ce téléphone
   'maxParallelDownloads', // dépend du réseau de ce téléphone
 ];

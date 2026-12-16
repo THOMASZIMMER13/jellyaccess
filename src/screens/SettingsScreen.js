@@ -6,6 +6,7 @@ import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { useLibraryScan } from '../hooks/useLibraryScan';
 import { requestNewEpisodesCheck } from '../utils/newEpisodes';
+import { requestSmartDownloadsRun } from '../utils/smartDownloads';
 import { requestNotificationPermission } from '../background/newEpisodesTask';
 import { tapFeedback, selectionFeedback } from '../utils/haptics';
 import * as recorder from '../api/recorder';
@@ -668,6 +669,21 @@ export default function SettingsScreen() {
           onValueChange={(v) => update({ autoDownloadNext: v })}
           a11y="Télécharger automatiquement le prochain épisode en Wi-Fi"
         />
+        <Row label="Présenter au démarrage">
+          <Chips
+            options={[{ value: 'off' }, { value: 'title' }, { value: 'full' }]}
+            selected={settings.introduceEpisode || 'title'}
+            onSelect={(v) => update({ introduceEpisode: v })}
+            labelFor={(o) => ({ off: 'Non', title: 'Titre', full: 'Titre et résumé' })[o.value]}
+            a11yFor={(o) =>
+              ({
+                off: 'Ne rien annoncer au démarrage',
+                title: 'Annoncer le titre et la reprise',
+                full: 'Annoncer le titre, la reprise et le résumé',
+              })[o.value]
+            }
+          />
+        </Row>
         <Row label="Téléchargements simultanés">
           <Chips
             options={parallelChoices}
@@ -695,6 +711,80 @@ export default function SettingsScreen() {
             a11yFor={(o) => `Avancer de ${o.value} secondes`}
           />
         </Row>
+      </Section>
+
+      {/* ------- SON SEUL ------- */}
+      <Section title="Son seul, sans image" k="sonseul" open={open} onToggle={toggle}>
+        <Text style={styles.displayInfo}>
+          Le serveur n'envoie que le son de l'épisode (audiodescription comprise) : beaucoup
+          moins de données et des téléchargements bien plus légers.
+        </Text>
+        <Row label="En lecture">
+          <Chips
+            options={[{ value: 'off' }, { value: 'mobile' }, { value: 'always' }]}
+            selected={settings.audioOnlyMode || 'off'}
+            onSelect={(v) => update({ audioOnlyMode: v })}
+            labelFor={(o) => ({ off: 'Jamais', mobile: 'Hors Wi-Fi', always: 'Toujours' })[o.value]}
+            a11yFor={(o) =>
+              ({
+                off: 'Son seul : jamais, vidéo complète',
+                mobile: 'Son seul hors Wi-Fi, en données mobiles',
+                always: 'Son seul toujours',
+              })[o.value]
+            }
+          />
+        </Row>
+        <Toggle
+          label="Télécharger le son seul"
+          hint="MP3 d'environ 20 Mo par épisode de 20 minutes, au lieu de la vidéo"
+          value={!!settings.audioOnlyDownloads}
+          onValueChange={(v) => update({ audioOnlyDownloads: v })}
+        />
+      </Section>
+
+      {/* ------- TÉLÉCHARGEMENTS INTELLIGENTS ------- */}
+      <Section title="Téléchargements intelligents" k="intelligents" open={open} onToggle={toggle}>
+        <Toggle
+          label="Téléchargements intelligents"
+          hint="Garder les prochains épisodes des séries suivies, en Wi-Fi. Ceux qu'ils ont téléchargés sont effacés une fois vus ; tes téléchargements faits à la main ne sont jamais effacés"
+          value={!!settings.smartDownloads}
+          onValueChange={(v) => {
+            update({ smartDownloads: v });
+            if (v) setTimeout(requestSmartDownloadsRun, 1500);
+          }}
+        />
+        <Row label="Épisodes gardés par série">
+          <Chips
+            options={[1, 2, 3, 4, 5].map((v) => ({ value: v }))}
+            selected={settings.smartDownloadsCount || 2}
+            onSelect={(v) => update({ smartDownloadsCount: v })}
+            labelFor={(o) => `${o.value}`}
+            a11yFor={(o) => `${o.value} épisode${o.value > 1 ? 's' : ''} par série`}
+          />
+        </Row>
+        <Row label="Séries suivies">
+          <Chips
+            options={[{ value: 'inprogress' }, { value: 'favorites' }]}
+            selected={settings.smartDownloadsScope || 'inprogress'}
+            onSelect={(v) => update({ smartDownloadsScope: v })}
+            labelFor={(o) => (o.value === 'inprogress' ? 'En cours' : 'Mes favoris')}
+            a11yFor={(o) =>
+              o.value === 'inprogress' ? 'Séries en cours, celles de À suivre' : 'Mes séries favorites'
+            }
+          />
+        </Row>
+        <DiagButton
+          label="Mettre à jour maintenant"
+          a11y="Mettre à jour les téléchargements intelligents maintenant"
+          onPress={() => {
+            if (!settings.smartDownloads) {
+              announce("Active d'abord les téléchargements intelligents");
+              return;
+            }
+            announce('Mise à jour des téléchargements intelligents');
+            requestSmartDownloadsRun();
+          }}
+        />
       </Section>
 
       {/* ------- NOUVEAUX ÉPISODES ------- */}

@@ -47,6 +47,8 @@ import { colors, isLight } from './src/theme';
 import { announce } from './src/utils/announce';
 import { autoCheckDue, checkForUpdate } from './src/utils/updater';
 import NewEpisodesWatcher from './src/components/NewEpisodesWatcher';
+import SmartDownloadsWatcher from './src/components/SmartDownloadsWatcher';
+import QuickActionsManager from './src/components/QuickActionsManager';
 
 const Tab = createBottomTabNavigator();
 
@@ -361,6 +363,9 @@ function Root() {
     <>
       {/* Nouveaux épisodes : annonce, téléchargement auto, tâche de fond. */}
       <NewEpisodesWatcher />
+      {/* Téléchargements intelligents et raccourcis de l'icône. */}
+      <SmartDownloadsWatcher />
+      <QuickActionsManager navigationRef={navigationRef} />
       <Tabs />
     </>
   );

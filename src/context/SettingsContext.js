@@ -42,6 +42,12 @@ const DEFAULTS = {
   newEpisodesScope: 'all', // 'all' = toutes les séries, 'favorites' = séries favorites
   notifyNewEpisodes: false, // notification Android, même app fermée (tâche de fond)
   autoDownloadNewEpisodes: false, // télécharger les nouveaux épisodes des séries favorites, en Wi-Fi
+  introduceEpisode: 'title', // présentation au démarrage : 'off' | 'title' | 'full' (avec résumé)
+  audioOnlyMode: 'off', // son seul, sans image : 'off' | 'mobile' (hors Wi-Fi) | 'always'
+  audioOnlyDownloads: false, // télécharger le son seul (MP3 léger) au lieu de la vidéo
+  smartDownloads: false, // garder les prochains épisodes des séries suivies, en Wi-Fi
+  smartDownloadsCount: 2, // nombre d'épisodes gardés par série (1 à 5)
+  smartDownloadsScope: 'inprogress', // 'inprogress' (séries en cours) | 'favorites'
 };
 
 /**

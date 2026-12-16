@@ -4,6 +4,7 @@ import {
   Text,
   TextInput,
   FlatList,
+  Pressable,
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
@@ -21,8 +22,10 @@ import { reconcileFromServer } from '../utils/statusStore';
 import { shouldRefresh } from '../utils/freshness';
 import { colors, spacing } from '../theme';
 import { announce } from '../utils/announce';
+import { listenOnce } from '../utils/voiceSearch';
+import { tapFeedback } from '../utils/haptics';
 
-export default function SearchScreen({ navigation }) {
+export default function SearchScreen({ navigation, route }) {
   const { auth } = useAuth();
   const [term, setTerm] = useState('');
   const [results, setResults] = useState([]);
@@ -178,9 +181,45 @@ export default function SearchScreen({ navigation }) {
     }
   }
 
+  // Recherche vocale : reconnaissance vocale d'Android, puis recherche du
+  // texte reconnu (bouton « Recherche vocale », ou raccourci de l'icône).
+  async function voiceSearch() {
+    try {
+      const text = await listenOnce();
+      if (!text) {
+        announce('Recherche vocale annulée');
+        return;
+      }
+      announce(`Recherche de ${text}`);
+      onChange(text);
+    } catch (e) {
+      console.warn('[recherche vocale] indisponible', e?.message);
+      announce("Recherche vocale indisponible : aucun service de reconnaissance vocale sur ce téléphone");
+    }
+  }
+  const voiceSearchRef = useRef(voiceSearch);
+  voiceSearchRef.current = voiceSearch;
+  const voiceParam = route?.params?.voice;
+  useEffect(() => {
+    if (voiceParam) voiceSearchRef.current();
+  }, [voiceParam]);
+
   return (
     <View style={styles.screen}>
       <View style={styles.searchBar}>
+        <Pressable
+          style={({ pressed }) => [styles.voiceBtn, pressed && { opacity: 0.75 }]}
+          onPress={() => {
+            tapFeedback();
+            voiceSearch();
+          }}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Recherche vocale"
+          accessibilityHint="Dicter le titre à rechercher"
+        >
+          <Text style={styles.voiceBtnText} accessible={false}>🎤  Recherche vocale</Text>
+        </Pressable>
         <TextInput
           style={styles.input}
           value={term}
@@ -248,6 +287,17 @@ export default function SearchScreen({ navigation }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   searchBar: { padding: spacing.lg, paddingBottom: spacing.sm },
+  voiceBtn: {
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: 10,
+    padding: spacing.md,
+    minHeight: 48,
+    justifyContent: 'center',
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  voiceBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
   input: {
     backgroundColor: colors.surface,
     color: colors.text,
