@@ -56,6 +56,18 @@ import { colors, spacing, ui } from '../theme';
 
 const NO_CHOICE = { itemId: null, audio: null, subtitle: null, defaultAudio: null, defaultSubtitle: null };
 
+// Le serveur répond-il ? (adresse de secours comprise, 3 s au plus.)
+async function serverReachable(a) {
+  if (!a) return false;
+  try {
+    const base = await api.probeServer(a.server);
+    await api.fetchPublicInfo(base, 3000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default function PlayerScreen({ route, navigation }) {
   const { auth } = useAuth();
   const { downloads, localUriFor, isDownloaded, removeDownload, downloadItem } = useDownloads();
@@ -153,6 +165,13 @@ export default function PlayerScreen({ route, navigation }) {
   // chaque appel attend jusqu'à 20 s, et l'enchaînement écran verrouillé
   // échoue). Remis à faux dès que le serveur répond.
   const offlineRef = useRef(false);
+  // Connexion perdue pendant une lecture depuis le serveur : { itemId, pos,
+  // resume } tant qu'on attend le retour du réseau (voir plus bas).
+  const networkWaitRef = useRef(null);
+  const [networkWait, setNetworkWait] = useState(0);
+  // Serveur joignable après une erreur : relance du repli habituel.
+  const [netErrorChecked, setNetErrorChecked] = useState(0);
+  const netCheckedKeyRef = useRef(null); // erreur déjà vérifiée (pas de boucle)
   // Même état, pour l'effet qui guette le retour du serveur (voir plus bas).
   const [serverOffline, setServerOffline] = useState(false);
   const markOffline = useCallback((v) => {
@@ -199,6 +218,23 @@ export default function PlayerScreen({ route, navigation }) {
   // il n'est jamais recréé. Chaque épisode est chargé via replaceAsync, ce qui
   // garde vivante la session de lecture et permet l'enchaînement écran verrouillé.
   const player = useVideoPlayer(null);
+
+  // Réserve du lecteur : jusqu'à 3 minutes d'avance (150 Mo au plus) quand on
+  // lit depuis le serveur, pour qu'une coupure courte du réseau (tunnel,
+  // Wi-Fi qui décroche) passe sans interruption.
+  useEffect(() => {
+    if (!player) return;
+    try {
+      player.bufferOptions = {
+        preferredForwardBufferDuration: 180,
+        maxBufferBytes: 150 * 1024 * 1024,
+        prioritizeTimeOverSizeThreshold: true,
+        minBufferForPlayback: 2,
+      };
+    } catch (e) {
+      console.warn('[lecteur] réserve non réglée', e?.message);
+    }
+  }, [player]);
 
   // PiP automatique coupé en quittant le lecteur ; fenêtre PiP fermée (croix)
   // = pause, et pas de relance automatique au prochain « prêt ».
@@ -882,6 +918,48 @@ export default function PlayerScreen({ route, navigation }) {
     if (status !== 'error') return;
     advancingRef.current = false;
     const msg = nativeErrorMessage || 'format non pris en charge par ce téléphone';
+    // Flux du serveur en erreur : d'abord, le serveur répond-il encore ? Sinon
+    // c'est une coupure du réseau (ou du serveur), pas un problème de format :
+    // pause, puis reprise automatique à la même seconde dès son retour (voir
+    // l'effet « attente du réseau »), sans demander de conversion.
+    {
+      const cur = loadedSourceRef.current;
+      const itemId = currentItemIdRef.current;
+      const fromServerNow = !!cur?.uri && !String(cur.uri).startsWith('file:');
+      const key = `${itemId}|${nativeErrorMessage || ''}`;
+      if (
+        fromServerNow &&
+        !networkWaitRef.current &&
+        !fallbackRef.current.busy &&
+        netCheckedKeyRef.current !== key
+      ) {
+        const pos = readPositionSec(itemId) || startSecondsRef.current || 0;
+        const prev =
+          fallbackRef.current.itemId === itemId ? fallbackRef.current : { itemId, stage: 0 };
+        fallbackRef.current = { ...prev, busy: true };
+        serverReachable(authRef.current).then((ok) => {
+          if (currentItemIdRef.current !== itemId) return;
+          fallbackRef.current.busy = false;
+          netCheckedKeyRef.current = key;
+          if (!ok) {
+            console.warn('[lecteur] connexion perdue, reprise au retour du réseau', nativeErrorMessage);
+            networkWaitRef.current = { itemId, pos, resume: wantsPlayRef.current };
+            setReady(false);
+            setSource(null);
+            markOffline(true);
+            setNetworkWait(Date.now());
+            AccessibilityInfo.announceForAccessibility(
+              'Connexion perdue. La lecture reprendra dès le retour du réseau'
+            );
+          } else {
+            setNetErrorChecked((n) => n + 1); // serveur joignable : repli habituel
+          }
+        });
+        return;
+      }
+      if (networkWaitRef.current) return;
+    }
+
     const showError = () => {
       setLoadError('Lecture impossible : ' + msg);
       AccessibilityInfo.announceForAccessibility('Erreur de lecture : ' + msg);
@@ -948,7 +1026,87 @@ export default function PlayerScreen({ route, navigation }) {
       .finally(() => {
         if (fallbackRef.current.itemId === itemId) fallbackRef.current.busy = false;
       });
-  }, [status, nativeErrorMessage, readPositionSec, renegotiate]);
+  }, [status, nativeErrorMessage, readPositionSec, renegotiate, netErrorChecked, markOffline]);
+
+  // Attente du réseau (connexion perdue pendant une lecture depuis le
+  // serveur) : vérification toutes les 3 s et à chaque changement de réseau.
+  //  - l'épisode est téléchargé entre-temps → reprise depuis le fichier ;
+  //  - le serveur répond de nouveau → reprise du flux à la même seconde.
+  useEffect(() => {
+    if (!networkWait) return undefined;
+    let alive = true;
+    let busy = false;
+    async function check() {
+      const w = networkWaitRef.current;
+      if (!w || busy || !alive) return;
+      if (currentItemIdRef.current !== w.itemId) {
+        networkWaitRef.current = null;
+        setNetworkWait(0);
+        return;
+      }
+      busy = true;
+      try {
+        const d = dlRef.current;
+        if (d.isDownloaded(w.itemId) && d.localUriFor(w.itemId)) {
+          networkWaitRef.current = null;
+          setNetworkWait(0);
+          playingLocalRef.current = true;
+          switchedToLocalRef.current = true;
+          playSessionRef.current = null;
+          playMethodRef.current = 'DirectPlay';
+          audioOnlyRef.current = false;
+          mediaSourceIdRef.current = null;
+          wantsPlayRef.current = w.resume;
+          setLoadError(null);
+          setStartSeconds(w.pos);
+          setSource({ uri: d.localUriFor(w.itemId), metadata: buildMetadata(itemRef.current || {}) });
+          traceNext('connexion perdue : reprise depuis le fichier téléchargé');
+          AccessibilityInfo.announceForAccessibility('Reprise depuis le fichier téléchargé');
+          return;
+        }
+        if (await serverReachable(authRef.current)) {
+          if (!alive || networkWaitRef.current !== w) return;
+          networkWaitRef.current = null;
+          setNetworkWait(0);
+          markOffline(false);
+          flushPendingProgress(authRef.current);
+          traceNext('connexion rétablie : reprise du flux');
+          AccessibilityInfo.announceForAccessibility('Connexion rétablie, reprise de la lecture');
+          const c = streamChoiceRef.current;
+          const stage = fallbackRef.current.itemId === w.itemId ? fallbackRef.current.stage : 0;
+          await renegotiateRef.current?.({
+            stage,
+            audio: c.audio,
+            subtitle: c.subtitle,
+            position: w.pos,
+            keepPause: !w.resume,
+          });
+        }
+      } catch (e) {
+        console.warn('[lecteur] reprise après coupure impossible', e?.message);
+      } finally {
+        busy = false;
+      }
+    }
+    const timer = setInterval(check, 3000);
+    const offNet = onNetworkChange(check);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      offNet();
+    };
+  }, [networkWait, markOffline]);
+
+  // Lecture repartie : une prochaine erreur sera de nouveau vérifiée.
+  useEffect(() => {
+    if (status === 'readyToPlay') netCheckedKeyRef.current = null;
+  }, [status]);
+
+  // Téléchargement terminé pendant l'attente du réseau : reprise immédiate.
+  useEffect(() => {
+    const w = networkWaitRef.current;
+    if (w && isDownloaded(w.itemId)) setNetworkWait(Date.now());
+  }, [isDownloaded]);
 
   // Filet anti-blocage : si rien n'est prêt après un long moment (le serveur
   // prépare peut-être un transcodage), on prévient l'utilisateur.
