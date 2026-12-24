@@ -160,6 +160,7 @@ export default function PlayerScreen({ route, navigation }) {
   const loadedSourceRef = useRef(null);
   // Épisode suivant préparé pendant la lecture (source négociée à l'avance).
   const prefetchRef = useRef(null);
+  const advancingSinceRef = useRef(0); // début du changement d'épisode en cours
   // Serveur injoignable constaté pendant cette lecture : les épisodes
   // téléchargés sont alors préparés et enchaînés SANS appel réseau (sinon
   // chaque appel attend jusqu'à 20 s, et l'enchaînement écran verrouillé
@@ -1352,6 +1353,7 @@ export default function PlayerScreen({ route, navigation }) {
     async (nextEp) => {
       if (!nextEp || advancingRef.current) return;
       advancingRef.current = true;
+      advancingSinceRef.current = Date.now();
       // Enchaînement : l'épisode suivant doit DÉMARRER, quelle que soit la
       // voie de chargement (préparé ou non).
       wantsPlayRef.current = true;
@@ -1432,6 +1434,18 @@ export default function PlayerScreen({ route, navigation }) {
         nextEpisodeRef.current?.Id || 'aucun'
       }, auto ${!!settingsRef.current.autoPlayNext}`
     );
+    // Garde de changement d'épisode restée levée (le passage « chargement →
+    // prêt » du nouvel épisode a pu être trop rapide pour être vu) : si
+    // l'épisode courant est bien chargé et le changement date de plus de 15 s,
+    // elle est périmée et ne doit pas bloquer l'enchaînement.
+    if (
+      advancingRef.current &&
+      loadedItemIdRef.current === curId &&
+      Date.now() - advancingSinceRef.current > 15000
+    ) {
+      traceNext('garde de changement d’épisode périmée, levée');
+      advancingRef.current = false;
+    }
     if (advancingRef.current) return;
     if (loadedItemIdRef.current !== curId) return;
     if (endedItemIdRef.current === curId) return;
@@ -1499,6 +1513,18 @@ export default function PlayerScreen({ route, navigation }) {
   // position et la durée RÉELLES du lecteur (pas un état React qui pourrait
   // encore porter la position de l'épisode précédent). Mêmes conditions qu'avant.
   onTimeTickRef.current = () => {
+    // La lecture du nouvel épisode avance : le changement d'épisode est fini
+    // (même si l'état « prêt » n'a pas été vu), la garde est levée.
+    if (
+      advancingRef.current &&
+      player?.playing &&
+      loadedItemIdRef.current === currentItemIdRef.current &&
+      (player.currentTime || 0) > 1 &&
+      Date.now() - advancingSinceRef.current > 3000
+    ) {
+      advancingRef.current = false;
+      traceNext(`lecture en cours (${currentItemIdRef.current}) : changement d’épisode terminé`);
+    }
     if (!ready || !player || statusRef.current !== 'readyToPlay') return;
     const dur = player.duration || 0;
     const t = player.currentTime || 0;
