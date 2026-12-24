@@ -48,6 +48,7 @@ import {
   flushPendingProgress,
 } from '../utils/localProgress';
 import { tapFeedback } from '../utils/haptics';
+import { onNetworkChange } from '../utils/connectivity';
 import { announce } from '../utils/announce';
 import { describeStart } from '../utils/episodeIntro';
 import { requestSmartDownloadsRun } from '../utils/smartDownloads';
@@ -152,6 +153,12 @@ export default function PlayerScreen({ route, navigation }) {
   // chaque appel attend jusqu'à 20 s, et l'enchaînement écran verrouillé
   // échoue). Remis à faux dès que le serveur répond.
   const offlineRef = useRef(false);
+  // Même état, pour l'effet qui guette le retour du serveur (voir plus bas).
+  const [serverOffline, setServerOffline] = useState(false);
+  const markOffline = useCallback((v) => {
+    offlineRef.current = v;
+    setServerOffline(v);
+  }, []);
   // Épisode déjà chargé nativement par advanceTo : l'effet de chargement le
   // reprend tel quel, sans requête réseau.
   const preloadedRef = useRef(null);
@@ -422,7 +429,7 @@ export default function PlayerScreen({ route, navigation }) {
       // avec le résumé enregistré à son téléchargement. Un épisode préparé hors
       // ligne garde cet état (pas de recherche sur le serveur ensuite).
       let offline = !!pre?.offline;
-      if (pre) offlineRef.current = offline;
+      if (pre) markOffline(offline);
       if (!it) {
         const d = dlRef.current;
         if (d.isDownloaded(currentItemId)) {
@@ -452,7 +459,7 @@ export default function PlayerScreen({ route, navigation }) {
           it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId);
         }
         if (!alive) return;
-        offlineRef.current = offline;
+        markOffline(offline);
         setItem(it);
         setChapters(it.Chapters || []);
         setTrickplay(offline ? null : api.makeTrickplay(auth.server, auth.token, it));
@@ -520,7 +527,7 @@ export default function PlayerScreen({ route, navigation }) {
     return () => {
       alive = false;
     };
-  }, [currentItemId, auth, player, prepareSource, applyChoice, announcedSegmentRef]);
+  }, [currentItemId, auth, player, prepareSource, applyChoice, announcedSegmentRef, markOffline]);
 
   // Charge la source dans le lecteur UNIQUE via replaceAsync puis démarre.
   // Ignoré si cette source y est déjà (épisode enchaîné nativement par advanceTo).
@@ -678,7 +685,7 @@ export default function PlayerScreen({ route, navigation }) {
         const local = await getLocalProgress(it.Id);
         prepared.startSeconds =
           pickResumeTicks(offline ? null : it.UserData, local) / api.TICKS_PER_SECOND;
-        if (!offline) offlineRef.current = false; // le serveur a répondu
+        if (!offline) markOffline(false); // le serveur a répondu
         if (alive) prefetchRef.current = { itemId: it.Id, item: it, offline, ...prepared };
         traceNext(
           `épisode suivant préparé : ${it.Id} (${prepared.playMethod}${offline ? ', hors ligne' : ''})`
@@ -690,7 +697,42 @@ export default function PlayerScreen({ route, navigation }) {
     return () => {
       alive = false;
     };
-  }, [nextEpisode, prepareSource]);
+  }, [nextEpisode, prepareSource, markOffline]);
+
+  // Serveur injoignable pendant la lecture : on vérifie s'il revient, toutes
+  // les 45 s et à chaque changement de réseau (Wi-Fi, données mobiles), sans
+  // interrompre la lecture. Dès qu'il répond : positions prises hors ligne
+  // envoyées, et l'enchaînement repasse par le serveur (épisode suivant,
+  // intro / générique).
+  useEffect(() => {
+    if (!serverOffline) return undefined;
+    let alive = true;
+    let busy = false;
+    async function check() {
+      const a = authRef.current;
+      if (!a || busy) return;
+      busy = true;
+      try {
+        const base = await api.probeServer(a.server);
+        await api.fetchPublicInfo(base, 4000);
+        if (!alive) return;
+        traceNext('serveur de nouveau joignable');
+        markOffline(false);
+        flushPendingProgress(a);
+      } catch {
+        // Toujours injoignable : nouvel essai au prochain passage.
+      } finally {
+        busy = false;
+      }
+    }
+    const timer = setInterval(check, 45000);
+    const offNet = onNetworkChange(check);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      offNet();
+    };
+  }, [serverOffline, markOffline]);
 
   // Remise à zéro de la garde de bascule à chaque nouvel épisode (déclarée
   // AVANT l'effet de bascule pour s'exécuter en premier).
