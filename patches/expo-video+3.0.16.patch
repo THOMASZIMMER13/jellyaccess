@@ -1,8 +1,17 @@
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
-index 8761f9c..5200b33 100644
+index 8761f9c..6cea307 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
-@@ -45,18 +45,46 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -12,6 +12,8 @@ import android.os.IBinder
+ import androidx.annotation.MainThread
+ import androidx.annotation.OptIn
+ import androidx.core.app.NotificationCompat
++import androidx.media3.common.ForwardingPlayer
++import androidx.media3.common.Player
+ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.exoplayer.ExoPlayer
+ import androidx.media3.session.CommandButton
+@@ -45,18 +47,77 @@ class ExpoVideoPlaybackService : MediaSessionService() {
  
    private val commandSeekForward = SessionCommand(SEEK_FORWARD_COMMAND, Bundle.EMPTY)
    private val commandSeekBackward = SessionCommand(SEEK_BACKWARD_COMMAND, Bundle.EMPTY)
@@ -48,19 +57,51 @@ index 8761f9c..5200b33 100644
 +  // Lecteur de chaque session, pour relayer les boutons au JavaScript.
 +  private val videoPlayers = mutableMapOf<ExoPlayer, WeakReference<VideoPlayer>>()
 +
++  // Correctif JellyAccess : le panneau multimedia des reglages rapides OPPO
++  // envoie « precedent / suivant » sur ses boutons lateraux au lieu des
++  // actions personnalisees qu'il affiche (Reculer / Avancer de 10 secondes).
++  // La session voit donc « precedent / suivant » comme des sauts de 10 s.
++  // L'ecran verrouille, lui, utilise bien les actions personnalisees.
++  private class JaSessionPlayer(player: ExoPlayer) : ForwardingPlayer(player) {
++    override fun getAvailableCommands(): Player.Commands =
++      super.getAvailableCommands().buildUpon()
++        .add(Player.COMMAND_SEEK_TO_NEXT)
++        .add(Player.COMMAND_SEEK_TO_PREVIOUS)
++        .build()
++
++    override fun isCommandAvailable(command: Int): Boolean =
++      command == Player.COMMAND_SEEK_TO_NEXT ||
++        command == Player.COMMAND_SEEK_TO_PREVIOUS ||
++        super.isCommandAvailable(command)
++
++    override fun seekToNext() {
++      seekTo(currentPosition + SEEK_INTERVAL_MS)
++    }
++
++    override fun seekToPrevious() {
++      seekTo(maxOf(0L, currentPosition - SEEK_INTERVAL_MS))
++    }
++
++    // Meme identifiant de notification que le lecteur d'origine.
++    override fun hashCode(): Int = wrappedPlayer.hashCode()
++
++    override fun equals(other: Any?): Boolean = other === this || other === wrappedPlayer
++  }
++
    fun setShowNotification(showNotification: Boolean, player: ExoPlayer) {
      appContext.mainQueue.launch {
        val sessionExtras = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-@@ -79,10 +107,16 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -79,10 +140,16 @@ class ExpoVideoPlaybackService : MediaSessionService() {
          return@launch
        }
  
+-      val mediaSession = MediaSession.Builder(this@ExpoVideoPlaybackService, player)
 +      videoPlayers[player] = WeakReference(videoPlayer)
-       val mediaSession = MediaSession.Builder(this@ExpoVideoPlaybackService, player)
++      val mediaSession = MediaSession.Builder(this@ExpoVideoPlaybackService, JaSessionPlayer(player))
          .setId("ExpoVideoPlaybackService_${player.hashCode()}")
 -        .setCallback(VideoMediaSessionCallback())
 -        .setCustomLayout(ImmutableList.of(seekBackwardButton, seekForwardButton))
-+        .setCallback(VideoMediaSessionCallback { session -> videoPlayers[session.player]?.get() })
++        .setCallback(VideoMediaSessionCallback { _ -> videoPlayers[player]?.get() })
 +        // Preferences (et non custom layout) : seules elles honorent les
 +        // emplacements, sinon « Piste precedente » et « Reculer » se retrouvaient
 +        // a gauche et a droite de Lecture.
@@ -70,7 +111,7 @@ index 8761f9c..5200b33 100644
          .build()
  
        mediaSessions[player] = mediaSession
-@@ -94,6 +128,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -94,6 +161,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
    fun unregisterPlayer(player: ExoPlayer) {
      appContext.mainQueue.launch {
        hidePlayerNotification(player)
@@ -78,7 +119,7 @@ index 8761f9c..5200b33 100644
        val session = mediaSessions.remove(player)
        session?.release()
        if (mediaSessions.isEmpty()) {
-@@ -238,6 +273,9 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -238,6 +306,9 @@ class ExpoVideoPlaybackService : MediaSessionService() {
    companion object {
      const val SEEK_FORWARD_COMMAND = "SEEK_FORWARD"
      const val SEEK_BACKWARD_COMMAND = "SEEK_REWIND"

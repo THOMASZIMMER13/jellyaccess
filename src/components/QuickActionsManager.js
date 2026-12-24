@@ -11,8 +11,9 @@ import * as api from '../api/jellyfin';
 
 function resumeTitle(it) {
   if (it.Type === 'Episode' && it.SeriesName) {
+    const season = it.ParentIndexNumber != null ? ` saison ${it.ParentIndexNumber}` : '';
     const ep = it.IndexNumber != null ? ` épisode ${it.IndexNumber}` : '';
-    return `Reprendre ${it.SeriesName}${ep}`;
+    return `Reprendre ${it.SeriesName}${season}${ep}`;
   }
   return `Reprendre ${it.Name}`;
 }
