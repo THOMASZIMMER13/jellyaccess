@@ -1,8 +1,8 @@
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
-index 8761f9c..d5454d1 100644
+index 8761f9c..5200b33 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
-@@ -45,18 +45,42 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -45,18 +45,46 @@ class ExpoVideoPlaybackService : MediaSessionService() {
  
    private val commandSeekForward = SessionCommand(SEEK_FORWARD_COMMAND, Bundle.EMPTY)
    private val commandSeekBackward = SessionCommand(SEEK_BACKWARD_COMMAND, Bundle.EMPTY)
@@ -13,6 +13,8 @@ index 8761f9c..d5454d1 100644
 +    .setDisplayName("Avancer de 10 secondes")
      .setSessionCommand(commandSeekForward)
      .setIconResId(R.drawable.seek_forwards_10s)
++    // Emplacement « suivant » de la notification et de l'ecran verrouille.
++    .setSlots(CommandButton.SLOT_FORWARD, CommandButton.SLOT_OVERFLOW)
      .build()
  
    private val seekBackwardButton = CommandButton.Builder()
@@ -20,6 +22,8 @@ index 8761f9c..d5454d1 100644
 +    .setDisplayName("Reculer de 10 secondes")
      .setSessionCommand(commandSeekBackward)
      .setIconResId(R.drawable.seek_backwards_10s)
++    // Emplacement « precedent » (remplace « Piste precedente »).
++    .setSlots(CommandButton.SLOT_BACK, CommandButton.SLOT_OVERFLOW)
      .build()
  
 +  // Correctif JellyAccess : boutons supplementaires de la notification.
@@ -47,7 +51,7 @@ index 8761f9c..d5454d1 100644
    fun setShowNotification(showNotification: Boolean, player: ExoPlayer) {
      appContext.mainQueue.launch {
        val sessionExtras = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-@@ -79,10 +103,13 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -79,10 +107,16 @@ class ExpoVideoPlaybackService : MediaSessionService() {
          return@launch
        }
  
@@ -57,13 +61,16 @@ index 8761f9c..d5454d1 100644
 -        .setCallback(VideoMediaSessionCallback())
 -        .setCustomLayout(ImmutableList.of(seekBackwardButton, seekForwardButton))
 +        .setCallback(VideoMediaSessionCallback { session -> videoPlayers[session.player]?.get() })
-+        .setCustomLayout(
-+          ImmutableList.of(seekBackwardButton, seekForwardButton, skipSegmentButton, nextEpisodeButton, restartButton)
++        // Preferences (et non custom layout) : seules elles honorent les
++        // emplacements, sinon « Piste precedente » et « Reculer » se retrouvaient
++        // a gauche et a droite de Lecture.
++        .setMediaButtonPreferences(
++          ImmutableList.of(seekBackwardButton, seekForwardButton, nextEpisodeButton, skipSegmentButton, restartButton)
 +        )
          .build()
  
        mediaSessions[player] = mediaSession
-@@ -94,6 +121,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -94,6 +128,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
    fun unregisterPlayer(player: ExoPlayer) {
      appContext.mainQueue.launch {
        hidePlayerNotification(player)
@@ -71,7 +78,7 @@ index 8761f9c..d5454d1 100644
        val session = mediaSessions.remove(player)
        session?.release()
        if (mediaSessions.isEmpty()) {
-@@ -238,6 +266,9 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -238,6 +273,9 @@ class ExpoVideoPlaybackService : MediaSessionService() {
    companion object {
      const val SEEK_FORWARD_COMMAND = "SEEK_FORWARD"
      const val SEEK_BACKWARD_COMMAND = "SEEK_REWIND"
