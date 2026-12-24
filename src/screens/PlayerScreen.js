@@ -147,6 +147,11 @@ export default function PlayerScreen({ route, navigation }) {
   const loadedSourceRef = useRef(null);
   // Épisode suivant préparé pendant la lecture (source négociée à l'avance).
   const prefetchRef = useRef(null);
+  // Serveur injoignable constaté pendant cette lecture : les épisodes
+  // téléchargés sont alors préparés et enchaînés SANS appel réseau (sinon
+  // chaque appel attend jusqu'à 20 s, et l'enchaînement écran verrouillé
+  // échoue). Remis à faux dès que le serveur répond.
+  const offlineRef = useRef(false);
   // Épisode déjà chargé nativement par advanceTo : l'effet de chargement le
   // reprend tel quel, sans requête réseau.
   const preloadedRef = useRef(null);
@@ -414,20 +419,32 @@ export default function PlayerScreen({ route, navigation }) {
     (async () => {
       let it = pre ? pre.item : null;
       // Hors ligne = le serveur n'a pas répondu ; on lit le fichier téléchargé
-      // avec le résumé enregistré à son téléchargement.
-      let offline = false;
+      // avec le résumé enregistré à son téléchargement. Un épisode préparé hors
+      // ligne garde cet état (pas de recherche sur le serveur ensuite).
+      let offline = !!pre?.offline;
+      if (pre) offlineRef.current = offline;
       if (!it) {
         const d = dlRef.current;
         if (d.isDownloaded(currentItemId)) {
           // Fichier présent : le serveur n'a que 3 s pour répondre (position la
-          // plus récente, chapitres) ; sinon on démarre sans lui.
-          try {
-            it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId, {
-              timeoutMs: 3000,
-            });
-          } catch {
+          // plus récente, chapitres) ; sinon on démarre sans lui. Déjà constaté
+          // injoignable : on n'attend même pas.
+          const localItem = d.downloads[currentItemId]?.item || {
+            Id: currentItemId,
+            Name: 'Téléchargement',
+          };
+          if (offlineRef.current) {
             offline = true;
-            it = d.downloads[currentItemId]?.item || { Id: currentItemId, Name: 'Téléchargement' };
+            it = localItem;
+          } else {
+            try {
+              it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId, {
+                timeoutMs: 3000,
+              });
+            } catch {
+              offline = true;
+              it = localItem;
+            }
           }
         } else {
           // Pas de fichier local : sans serveur, rien à lire. Une erreur ici
@@ -435,6 +452,7 @@ export default function PlayerScreen({ route, navigation }) {
           it = await api.getItem(auth.server, auth.token, auth.userId, currentItemId);
         }
         if (!alive) return;
+        offlineRef.current = offline;
         setItem(it);
         setChapters(it.Chapters || []);
         setTrickplay(offline ? null : api.makeTrickplay(auth.server, auth.token, it));
@@ -631,13 +649,40 @@ export default function PlayerScreen({ route, navigation }) {
     const a = authRef.current;
     (async () => {
       try {
-        const it = await api.getItem(a.server, a.token, a.userId, nextEpisode.Id);
+        const d = dlRef.current;
+        const downloaded = d.isDownloaded(nextEpisode.Id);
+        let it = null;
+        let offline = false;
+        if (downloaded) {
+          // Épisode téléchargé : préparé depuis le téléphone si le serveur est
+          // injoignable (ou ne répond pas en 3 s), comme le chargement normal.
+          const localItem = d.downloads[nextEpisode.Id]?.item || nextEpisode;
+          if (offlineRef.current) {
+            offline = true;
+            it = localItem;
+          } else {
+            try {
+              it = await api.getItem(a.server, a.token, a.userId, nextEpisode.Id, {
+                timeoutMs: 3000,
+              });
+            } catch {
+              offline = true;
+              it = localItem;
+            }
+          }
+        } else {
+          it = await api.getItem(a.server, a.token, a.userId, nextEpisode.Id);
+        }
         const prepared = await prepareSource(it);
         // Même règle de reprise que le chargement normal (serveur ou téléphone).
         const local = await getLocalProgress(it.Id);
-        prepared.startSeconds = pickResumeTicks(it.UserData, local) / api.TICKS_PER_SECOND;
-        if (alive) prefetchRef.current = { itemId: it.Id, item: it, ...prepared };
-        traceNext(`épisode suivant préparé : ${it.Id} (${prepared.playMethod})`);
+        prepared.startSeconds =
+          pickResumeTicks(offline ? null : it.UserData, local) / api.TICKS_PER_SECOND;
+        if (!offline) offlineRef.current = false; // le serveur a répondu
+        if (alive) prefetchRef.current = { itemId: it.Id, item: it, offline, ...prepared };
+        traceNext(
+          `épisode suivant préparé : ${it.Id} (${prepared.playMethod}${offline ? ', hors ligne' : ''})`
+        );
       } catch (e) {
         traceNext(`préparation de l'épisode suivant impossible : ${e?.message}`);
       }
@@ -1200,9 +1245,16 @@ export default function PlayerScreen({ route, navigation }) {
     // chargé dans le lecteur (retour en arrière possible, enchaînement en cours).
     // Il est effacé une fois l'épisode suivant prêt, ou à la fermeture du lecteur.
     if (s.autoDeleteWatched && d.isDownloaded(curId)) pendingDeleteRef.current = curId;
-    if (s.autoPlayNext && nextEpisodeRef.current) {
+    // Épisode suivant pas encore trouvé (recherche sur le serveur en cours ou
+    // échouée) : on le cherche tout de suite parmi les téléchargements.
+    let next = nextEpisodeRef.current;
+    if (!next && itemRef.current?.Type === 'Episode') {
+      next = findNextDownloaded(d.downloads, itemRef.current);
+      if (next) traceNext(`épisode suivant trouvé à la fin parmi les téléchargements : ${next.Id}`);
+    }
+    if (s.autoPlayNext && next) {
       AccessibilityInfo.announceForAccessibility('Épisode suivant');
-      advanceTo(nextEpisodeRef.current);
+      advanceTo(next);
     }
   }, [advanceTo]);
 
