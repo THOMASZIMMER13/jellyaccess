@@ -3,7 +3,6 @@
  * métadonnées, recherche de l'épisode suivant. Sorties de PlayerScreen sans
  * modification.
  */
-import { useCallback, useRef } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import * as api from '../../api/jellyfin';
 import { sameLanguage, seasonNumber } from '../../utils/mediaUtils';
@@ -36,15 +35,6 @@ export function matchPlayerTrack(playerTracks, streams, index) {
     return null;
   }
   return t || null;
-}
-
-// Fonction à identité STABLE qui appelle toujours la version la plus récente
-// de `fn` : permet au panneau d'options mémoïsé de ne pas se re-rendre à chaque
-// rendu du lecteur.
-export function useStableCallback(fn) {
-  const ref = useRef(fn);
-  ref.current = fn;
-  return useCallback((...args) => ref.current(...args), []);
 }
 
 // Métadonnées affichées et annoncées sur l'écran verrouillé / la notification.
@@ -92,6 +82,59 @@ export function findNextDownloaded(downloads, current) {
     }
   }
   return best || bestNextSeason;
+}
+
+// Même règle dans l'autre sens : épisode téléchargé juste avant `current` ; au
+// premier épisode d'une saison, le dernier téléchargé de la saison d'avant.
+export function findPreviousDownloaded(downloads, current) {
+  if (!current || current.Type !== 'Episode' || current.IndexNumber == null) return null;
+  const seasonOf = (e) => e.ParentIndexNumber ?? seasonNumber(e.SeasonName);
+  const curSeason = seasonOf(current);
+  let best = null;
+  let bestPrevSeason = null;
+  for (const d of Object.values(downloads || {})) {
+    const it = d?.item;
+    if (d?.status !== 'done' || !it || it.Type !== 'Episode' || it.Id === current.Id) continue;
+    if (it.SeriesName !== current.SeriesName || it.IndexNumber == null) continue;
+    const s = seasonOf(it);
+    if (s === curSeason && (s !== 999 || it.SeasonName === current.SeasonName)) {
+      if (it.IndexNumber >= current.IndexNumber) continue;
+      if (!best || it.IndexNumber > best.IndexNumber) best = it;
+    } else if (current.IndexNumber === 1 && curSeason !== 999 && s >= 1 && s === curSeason - 1) {
+      if (!bestPrevSeason || it.IndexNumber > bestPrevSeason.IndexNumber) bestPrevSeason = it;
+    }
+  }
+  return best || bestPrevSeason;
+}
+
+// Épisode précédent d'après le serveur (dernier de la saison d'avant au premier
+// épisode d'une saison ; jamais les spéciaux depuis une saison normale).
+export async function findPreviousServerEpisode(a, it) {
+  const eps = await api.getEpisodes(a.server, a.token, a.userId, it.SeriesId, it.SeasonId);
+  const idx = eps.findIndex((e) => e.Id === it.Id);
+  if (idx < 0) return null;
+  if (idx > 0) return eps[idx - 1];
+  const seasons = await api.getSeasons(a.server, a.token, a.userId, it.SeriesId);
+  const sIdx = seasons.findIndex((s) => s.Id === it.SeasonId);
+  for (let i = sIdx - 1; i >= 0; i--) {
+    if (seasons[i].IndexNumber === 0) continue;
+    const prev = await api.getEpisodes(a.server, a.token, a.userId, it.SeriesId, seasons[i].Id);
+    if (prev.length) return prev[prev.length - 1];
+  }
+  return null;
+}
+
+// « The Big Bang Theory, saison 1, épisode 2 » : affiché et lu sous le titre.
+export function episodeContext(it) {
+  if (it?.Type !== 'Episode') return it?.SeriesName || '';
+  const season = it.ParentIndexNumber ?? seasonNumber(it.SeasonName);
+  return [
+    it.SeriesName,
+    season === 0 ? 'épisode spécial' : season !== 999 ? `saison ${season}` : null,
+    it.IndexNumber != null ? `épisode ${it.IndexNumber}` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
 // Épisode suivant d'après le serveur : le suivant de la saison, ou, en fin de

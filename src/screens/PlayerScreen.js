@@ -6,6 +6,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   AccessibilityInfo,
+  BackHandler,
   ScrollView,
 } from 'react-native';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -19,16 +20,18 @@ import { useSettings } from '../context/SettingsContext';
 import { unhideSeriesFromNextUp } from '../utils/hiddenNextUp';
 import * as api from '../api/jellyfin';
 import PlayerControls from '../components/player/PlayerControls';
-import PlayerOptionsPanel from '../components/player/PlayerOptionsPanel';
+import { PlayerOptionsBar, PlayerOptionsMenu } from '../components/player/PlayerOptionsPanel';
 import {
   announceAudioDescriptionOnce,
   embeddedStreams,
   matchPlayerTrack,
-  useStableCallback,
   buildMetadata,
   traceNext,
   findNextDownloaded,
   findNextServerEpisode,
+  findPreviousDownloaded,
+  findPreviousServerEpisode,
+  episodeContext,
 } from '../components/player/playerUtils';
 import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecycle';
 import { useMediaSegments } from '../hooks/useMediaSegments';
@@ -115,6 +118,7 @@ export default function PlayerScreen({ route, navigation }) {
   startSecondsRef.current = startSeconds;
   const [ready, setReady] = useState(false);
   const [nextEpisode, setNextEpisode] = useState(null);
+  const [previousEpisode, setPreviousEpisode] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [segments, setSegments] = useState([]);
   const [chapters, setChapters] = useState([]);
@@ -123,7 +127,9 @@ export default function PlayerScreen({ route, navigation }) {
   const [subtitleTracks, setSubtitleTracks] = useState([]);
   const [currentAudioId, setCurrentAudioId] = useState(null);
   const [currentSubId, setCurrentSubId] = useState(null);
-  const [panel, setPanel] = useState(null); // section dépliée : 'speed' | 'audio' | 'subs' | 'chapters' | 'sleep'
+  const [panel, setPanel] = useState(null); // menu ouvert : 'speed' | 'audio' | 'subs' | 'chapters' | 'sleep'
+  const optionRefs = useRef({}); // boutons de la rangée du bas, par menu
+  const menuTitleRef = useRef(null);
   // Lecture immersive : la vidéo occupe tout l'écran et les commandes sont
   // masquées ; un toucher sur l'écran les affiche (puis les masque).
   const [controlsVisible, setControlsVisible] = useState(false);
@@ -434,6 +440,7 @@ export default function PlayerScreen({ route, navigation }) {
     prefetchRef.current = null;
     announcedSegmentRef.current = null;
     setNextEpisode(null);
+    setPreviousEpisode(null);
     setSegments([]);
     setLoadError(null);
 
@@ -556,6 +563,17 @@ export default function PlayerScreen({ route, navigation }) {
         }
         traceNext(next ? `épisode suivant connu : ${next.Id}` : 'aucun épisode suivant trouvé');
         if (alive && next) setNextEpisode(next);
+        // Précédent cherché APRÈS le suivant : il ne retarde pas l'enchaînement.
+        if (!alive) return;
+        let prev = null;
+        if (!offline && it.SeriesId && it.SeasonId) {
+          prev = await findPreviousServerEpisode(auth, it).catch(() =>
+            findPreviousDownloaded(dlRef.current.downloads, it)
+          );
+        } else {
+          prev = findPreviousDownloaded(dlRef.current.downloads, it);
+        }
+        if (alive && prev) setPreviousEpisode(prev);
       }
     })().catch((e) => {
       // Échec du chargement (élément non téléchargé et serveur injoignable…) :
@@ -1269,7 +1287,6 @@ export default function PlayerScreen({ route, navigation }) {
   function jumpToChapter(ch) {
     const sec = (ch.StartPositionTicks || 0) / api.TICKS_PER_SECOND;
     seekTo(sec);
-    setPanel(null);
     AccessibilityInfo.announceForAccessibility(`Chapitre : ${ch.Name || formatTime(sec)}`);
   }
 
@@ -1323,7 +1340,7 @@ export default function PlayerScreen({ route, navigation }) {
     if (ready && item?.SeriesId) unhideSeriesFromNextUp(authRef.current, item.SeriesId);
   }, [ready, item]);
 
-  const { sleepMinutes, startSleepTimer } = useSleepTimer(player, ready, wantsPlayRef);
+  const { sleep, sleepRef, startSleepTimer, stopNow } = useSleepTimer(player, wantsPlayRef);
 
   // Pré-téléchargement de l'épisode suivant, uniquement en Wi-Fi pour ne pas
   // consommer de données mobiles.
@@ -1486,6 +1503,14 @@ export default function PlayerScreen({ route, navigation }) {
     // chargé dans le lecteur (retour en arrière possible, enchaînement en cours).
     // Il est effacé une fois l'épisode suivant prêt, ou à la fermeture du lecteur.
     if (s.autoDeleteWatched && d.isDownloaded(curId)) pendingDeleteRef.current = curId;
+    // Minuteur « à la fin de l'épisode » : on s'arrête ici, sans enchaîner.
+    // L'épisode n'est plus compté comme terminé : si on relance la lecture, ses
+    // dernières secondes passent et le suivant s'enchaîne normalement.
+    if (sleepRef.current.mode === 'end') {
+      endedItemIdRef.current = null;
+      stopNow("Minuteur de sommeil : fin de l'épisode, lecture en pause");
+      return;
+    }
     // Épisode suivant pas encore trouvé (recherche sur le serveur en cours ou
     // échouée) : on le cherche tout de suite parmi les téléchargements.
     let next = nextEpisodeRef.current;
@@ -1501,7 +1526,7 @@ export default function PlayerScreen({ route, navigation }) {
       endWithoutNextRef.current = { itemId: curId, at: Date.now() };
       traceNext('fin sans épisode suivant connu, en attente');
     }
-  }, [advanceTo]);
+  }, [advanceTo, sleepRef, stopNow]);
 
   // Suivant trouvé APRÈS la fin de l'épisode : enchaînement tout de suite, s'il
   // arrive dans les 2 minutes et que la lecture n'a pas été reprise entre-temps.
@@ -1538,13 +1563,14 @@ export default function PlayerScreen({ route, navigation }) {
 
   // « Épisode suivant » touché pendant un changement d'épisode déjà en cours :
   // on le dit, au lieu d'ignorer le geste sans rien annoncer.
-  function requestNextEpisode() {
+  function requestEpisode(ep) {
     if (advancingRef.current) {
       AccessibilityInfo.announceForAccessibility("Changement d'épisode en cours");
       return;
     }
-    advanceTo(nextEpisode);
+    advanceTo(ep);
   }
+  const requestNextEpisode = () => requestEpisode(nextEpisode);
 
   // Événement natif de fin : fiable même écran verrouillé.
   useEffect(() => {
@@ -1571,6 +1597,8 @@ export default function PlayerScreen({ route, navigation }) {
       traceNext(`lecture en cours (${currentItemIdRef.current}) : changement d’épisode terminé`);
     }
     if (!ready || !player || statusRef.current !== 'readyToPlay') return;
+    // En pause près de la fin (à la main, ou par le minuteur) : pas d'enchaînement.
+    if (!player.playing) return;
     const dur = player.duration || 0;
     const t = player.currentTime || 0;
     if (dur <= 0 || t <= 0) return;
@@ -1597,12 +1625,44 @@ export default function PlayerScreen({ route, navigation }) {
   // Plus d'annonce « Commandes affichées / masquées » : c'est le déplacement du
   // focus (effet plus bas) qui signale le changement, en lisant l'élément atteint.
   function toggleControls() {
+    setPanel(null);
     setControlsVisible((v) => !v);
   }
 
   function hideControls() {
+    setPanel(null);
     setControlsVisible(false);
   }
+
+  // Geste ou bouton retour d'Android : masque d'abord les commandes affichées ;
+  // un second retour quitte la lecture.
+  useFocusEffect(
+    useCallback(() => {
+      if (!controlsVisible || loadError) return undefined;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        setPanel(null);
+        setControlsVisible(false);
+        return true;
+      });
+      return () => sub.remove();
+    }, [controlsVisible, loadError])
+  );
+
+  // Menu ouvert : focus du lecteur d'écran sur son titre ; refermé : retour sur
+  // le bouton qui l'avait ouvert.
+  const lastPanelRef = useRef(null);
+  useEffect(() => {
+    const previous = lastPanelRef.current;
+    lastPanelRef.current = panel;
+    if (!controlsVisible || panel === previous) return undefined;
+    const target = () => (panel ? menuTitleRef.current : optionRefs.current[previous]);
+    const t1 = setTimeout(() => focusElement(target()), 150);
+    const t2 = setTimeout(() => focusElement(target()), 500);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [panel, controlsVisible]);
 
   // Saut RELATIF depuis la position réelle du lecteur (fiable même si l'événement
   // de position remonte lentement) : utilisé par les boutons ET par le balayage
@@ -1686,14 +1746,6 @@ export default function PlayerScreen({ route, navigation }) {
     };
   }, [loading, loadError, controlsVisible]);
 
-  // Rappels du panneau d'options à identité stable (panneau mémoïsé). Hooks
-  // déclarés AVANT le retour anticipé de l'écran d'erreur.
-  const onSetSpeed = useStableCallback(setSpeed);
-  const onPickAudio = useStableCallback(pickAudio);
-  const onPickSubtitle = useStableCallback(pickSubtitle);
-  const onJumpToChapter = useStableCallback(jumpToChapter);
-  const onStartSleep = useStableCallback(startSleepTimer);
-
   if (loadError) {
     return (
       <View style={styles.center}>
@@ -1757,83 +1809,109 @@ export default function PlayerScreen({ route, navigation }) {
 
           {controlsVisible ? (
             <View style={styles.overlay} pointerEvents="box-none">
-              <ScrollView style={styles.overlayScroll} contentContainerStyle={styles.content}>
-                <View style={styles.topRow}>
-                  <Pressable
-                    style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
-                    onPress={() => {
-                      tapFeedback();
-                      navigation.goBack();
-                    }}
-                    android_ripple={ui.ripple}
-                    hitSlop={ui.hitSlop}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retour à l'application"
-                  >
-                    <Text style={styles.backBtnText} accessible={false}>‹ Retour</Text>
-                  </Pressable>
-                  <Pressable
-                    style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
-                    onPress={() => {
-                      tapFeedback();
-                      hideControls();
-                    }}
-                    android_ripple={ui.ripple}
-                    hitSlop={ui.hitSlop}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Masquer les commandes"
-                  >
-                    <Text style={styles.backBtnText} accessible={false}>Masquer</Text>
-                  </Pressable>
+              <View style={styles.topRow}>
+                <Pressable
+                  style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                  onPress={() => {
+                    tapFeedback();
+                    navigation.goBack();
+                  }}
+                  android_ripple={ui.ripple}
+                  hitSlop={ui.hitSlop}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retour à l'application"
+                >
+                  <Text style={styles.backBtnText} accessible={false}>‹ Retour</Text>
+                </Pressable>
+                {/* Titre, série, saison et épisode : lus d'un seul balayage. */}
+                <View
+                  style={styles.titleBox}
+                  accessible={true}
+                  accessibilityRole="header"
+                  accessibilityLabel={[item.Name, episodeContext(item)].filter(Boolean).join(', ')}
+                >
+                  <Text style={styles.title} numberOfLines={1}>{item.Name}</Text>
+                  {episodeContext(item) ? (
+                    <Text style={styles.sub} numberOfLines={1}>{episodeContext(item)}</Text>
+                  ) : null}
                 </View>
+                <Pressable
+                  style={({ pressed }) => [styles.backBtn, pressed && ui.pressed]}
+                  onPress={() => {
+                    tapFeedback();
+                    hideControls();
+                  }}
+                  android_ripple={ui.ripple}
+                  hitSlop={ui.hitSlop}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Masquer les commandes"
+                >
+                  <Text style={styles.backBtnText} accessible={false}>Masquer</Text>
+                </Pressable>
+              </View>
 
-                <Text style={styles.title} accessibilityRole="header">
-                  {item.Name}
-                </Text>
-                {item.SeriesName ? <Text style={styles.sub}>{item.SeriesName}</Text> : null}
-
-                <PlayerControls
-                  player={player}
-                  trickplay={trickplay}
-                  seekStep={settings.skipForwardSeconds}
-                  onSeek={seekTo}
-                  onAdjust={skip}
-                  isPlaying={isPlaying}
-                  onTogglePlay={togglePlay}
-                  skipBackwardSeconds={settings.skipBackwardSeconds}
-                  skipForwardSeconds={settings.skipForwardSeconds}
-                  onSkip={skip}
-                  onRestart={restart}
-                  activeSegment={activeSegment}
-                  segmentLabel={segmentLabel}
-                  onSkipSegment={skipSegment}
-                  nextEpisode={nextEpisode}
-                  onNextEpisode={requestNextEpisode}
-                  hasChapters={chapters.length > 1}
-                  onChapterPrev={() => chapterStep(-1)}
-                  onChapterNext={() => chapterStep(1)}
-                  playRef={playBtnRef}
-                />
-
-                <PlayerOptionsPanel
-                  panel={panel}
-                  setPanel={setPanel}
-                  playbackSpeed={settings.playbackSpeed}
-                  onSetSpeed={onSetSpeed}
-                  audioTracks={audioOptions}
-                  currentAudioId={selectedAudioId}
-                  onPickAudio={onPickAudio}
-                  subtitleTracks={subtitleOptions}
-                  currentSubId={selectedSubId}
-                  onPickSubtitle={onPickSubtitle}
-                  chapters={chapters}
-                  onJumpToChapter={onJumpToChapter}
-                  sleepMinutes={sleepMinutes}
-                  onStartSleep={onStartSleep}
-                />
+              {/* Partie centrale : commandes, ou menu ouvert depuis la rangée du
+                  bas. Elle ne défile que si le contenu dépasse (longue liste de
+                  chapitres, très grand texte). */}
+              <ScrollView style={styles.middle} contentContainerStyle={styles.middleContent}>
+                {panel ? (
+                  <PlayerOptionsMenu
+                    panel={panel}
+                    onClose={() => setPanel(null)}
+                    titleRef={menuTitleRef}
+                    isEpisode={item.Type === 'Episode'}
+                    sleep={sleep}
+                    onStartSleep={startSleepTimer}
+                    playbackSpeed={settings.playbackSpeed}
+                    onSetSpeed={setSpeed}
+                    audioTracks={audioOptions}
+                    currentAudioId={selectedAudioId}
+                    onPickAudio={pickAudio}
+                    subtitleTracks={subtitleOptions}
+                    currentSubId={selectedSubId}
+                    onPickSubtitle={pickSubtitle}
+                    chapters={chapters}
+                    onJumpToChapter={jumpToChapter}
+                    onChapterPrev={() => chapterStep(-1)}
+                    onChapterNext={() => chapterStep(1)}
+                  />
+                ) : (
+                  <PlayerControls
+                    player={player}
+                    trickplay={trickplay}
+                    seekStep={settings.skipForwardSeconds}
+                    onSeek={seekTo}
+                    onAdjust={skip}
+                    isPlaying={isPlaying}
+                    onTogglePlay={togglePlay}
+                    skipBackwardSeconds={settings.skipBackwardSeconds}
+                    skipForwardSeconds={settings.skipForwardSeconds}
+                    onSkip={skip}
+                    activeSegment={activeSegment}
+                    segmentLabel={segmentLabel}
+                    onSkipSegment={skipSegment}
+                    previousEpisode={previousEpisode}
+                    onPreviousEpisode={() => requestEpisode(previousEpisode)}
+                    nextEpisode={nextEpisode}
+                    onNextEpisode={requestNextEpisode}
+                    playRef={playBtnRef}
+                  />
+                )}
               </ScrollView>
+
+              <PlayerOptionsBar
+                panel={panel}
+                setPanel={setPanel}
+                buttonRefs={optionRefs}
+                sleep={sleep}
+                onRestart={restart}
+                hasAudioChoice={audioOptions.length > 1}
+                hasSubtitles={subtitleOptions.length > 0}
+                playbackSpeed={settings.playbackSpeed}
+                chapterCount={chapters.length}
+              />
             </View>
           ) : null}
         </>
@@ -1845,7 +1923,6 @@ export default function PlayerScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   // Plein écran noir : la vidéo occupe tout l'espace.
   screen: { flex: 1, backgroundColor: '#000' },
-  content: { padding: spacing.lg, paddingBottom: spacing.xl },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg },
   // Indicateur de chargement posé PAR-DESSUS la vidéo (qui reste montée).
   loadingOverlay: {
@@ -1875,9 +1952,12 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: 'rgba(0,0,0,0.6)',
+    padding: spacing.lg,
   },
-  overlayScroll: { flex: 1 },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  titleBox: { flex: 1, minHeight: 48, justifyContent: 'center' },
+  middle: { flex: 1 },
+  middleContent: { flexGrow: 1, justifyContent: 'center' },
   backBtn: {
     backgroundColor: ui.glass,
     borderRadius: 22,
@@ -1890,7 +1970,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     ...ui.shadow,
   },
-  backBtnText: { color: colors.text, fontSize: 16, fontWeight: '700' },
-  title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg },
-  sub: { color: colors.textDim, fontSize: 15, marginTop: 2 },
+  // Fond du lecteur toujours sombre, même en thème clair : texte clair fixe.
+  backBtnText: { color: '#f5f6fa', fontSize: 16, fontWeight: '700' },
+  title: { color: '#f5f6fa', fontSize: 19, fontWeight: '800', textAlign: 'center' },
+  sub: { color: '#c3c8d6', fontSize: 14, textAlign: 'center' },
 });

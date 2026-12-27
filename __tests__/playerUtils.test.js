@@ -1,4 +1,10 @@
-import { findNextDownloaded, embeddedStreams, matchPlayerTrack } from '../src/components/player/playerUtils';
+import {
+  findNextDownloaded,
+  findPreviousDownloaded,
+  episodeContext,
+  embeddedStreams,
+  matchPlayerTrack,
+} from '../src/components/player/playerUtils';
 
 const ep = (id, season, index, extra = {}) => ({
   Id: id,
@@ -42,6 +48,27 @@ describe('findNextDownloaded', () => {
   });
   it('pas un épisode : rien', () => {
     expect(findNextDownloaded({}, { Id: 'f', Type: 'Movie' })).toBeNull();
+  });
+});
+
+describe('findPreviousDownloaded', () => {
+  it('épisode juste avant, même saison', () => {
+    const d = done(ep('b', 1, 1), ep('c', 1, 3), ep('z', 1, 6));
+    expect(findPreviousDownloaded(d, ep('a', 1, 5)).Id).toBe('c');
+  });
+  it('premier épisode : dernier de la saison d’avant', () => {
+    const d = done(ep('b', 1, 9), ep('c', 1, 10), ep('z', 2, 2));
+    expect(findPreviousDownloaded(d, ep('a', 2, 1)).Id).toBe('c');
+  });
+  it('milieu de saison : ne remonte pas à la saison d’avant', () => {
+    expect(findPreviousDownloaded(done(ep('b', 1, 9)), ep('a', 2, 4))).toBeNull();
+  });
+});
+
+describe('episodeContext', () => {
+  it('série, saison et épisode', () => {
+    expect(episodeContext(ep('a', 10, 23))).toBe('Série, saison 10, épisode 23');
+    expect(episodeContext({ Type: 'Movie', Name: 'Film' })).toBe('');
   });
 });
 
