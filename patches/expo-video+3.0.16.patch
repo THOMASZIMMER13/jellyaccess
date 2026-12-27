@@ -188,10 +188,18 @@ index 71164bf..b78de54 100644
      when (this) {
        is StatusChanged -> listeners.forEach { it.onStatusChanged(player, status, oldStatus, error) }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-index 1c7a55c..8b2f308 100644
+index 1c7a55c..8d4aae9 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-@@ -55,6 +55,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -2,6 +2,7 @@ package expo.modules.video.player
+ 
+ import android.content.Context
+ import android.media.MediaMetadataRetriever
++import android.os.PowerManager
+ import androidx.media3.common.C
+ import android.webkit.URLUtil
+ import androidx.annotation.OptIn
+@@ -55,6 +56,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
    private var renderersFactory = DefaultRenderersFactory(context)
      .forceEnableMediaCodecAsynchronousQueueing()
      .setEnableDecoderFallback(true)
@@ -202,7 +210,55 @@ index 1c7a55c..8b2f308 100644
    private var listeners: MutableList<WeakReference<VideoPlayerListener>> = mutableListOf()
    private var currentPlayerView = MutableWeakReference<PlayerView?>(null)
    val loadControl: VideoPlayerLoadControl = VideoPlayerLoadControl()
-@@ -458,6 +462,11 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -66,8 +71,31 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     .Builder(context, renderersFactory)
+     .setLooper(context.mainLooper)
+     .setLoadControl(loadControl)
++    // Correctif JellyAccess : processeur et Wi-Fi gardes eveilles PENDANT la
++    // lecture, ecran verrouille compris.
++    .setWakeMode(C.WAKE_MODE_NETWORK)
+     .build()
+ 
++  // Correctif JellyAccess : ExoPlayer relache son verrou a la fin d'un episode.
++  // Celui-ci prend le relais 60 s au plus, le temps de lancer le suivant (sinon
++  // le telephone s'endort entre deux episodes).
++  private val nextEpisodeWakeLock: PowerManager.WakeLock? =
++    (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
++      ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JellyAccess:episodeSuivant")
++      ?.apply { setReferenceCounted(false) }
++
++  private fun updateNextEpisodeWakeLock(@Player.State playbackState: Int) {
++    try {
++      if (playbackState == Player.STATE_ENDED && staysActiveInBackground) {
++        nextEpisodeWakeLock?.acquire(60_000L)
++      } else if (playbackState == Player.STATE_READY && nextEpisodeWakeLock?.isHeld == true) {
++        nextEpisodeWakeLock.release()
++      }
++    } catch (_: Exception) {
++      // Jamais bloquant pour la lecture.
++    }
++  }
++
+   private val firstFrameEventGenerator = createFirstFrameEventGenerator()
+   val serviceConnection = PlaybackServiceConnection(WeakReference(this), appContext)
+   val intervalUpdateClock = IntervalUpdateClock(this)
+@@ -263,6 +291,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     }
+ 
+     override fun onPlaybackStateChanged(@Player.State playbackState: Int) {
++      updateNextEpisodeWakeLock(playbackState)
+       if (playbackState == Player.STATE_IDLE && player.playerError != null) {
+         return
+       }
+@@ -325,6 +354,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     // Run on global scope (not appContext.mainQueue) so that reloading doesn't cancel the release process
+     // https://github.com/expo/expo/blob/cdf592a7fea56fc01b0149e9b2e5dbd294bcdc4c/packages/expo-modules-core/android/src/main/java/expo/modules/kotlin/AppContext.kt#L277-L279
+     GlobalScope.launch(Dispatchers.Main) {
++      if (nextEpisodeWakeLock?.isHeld == true) nextEpisodeWakeLock.release()
+       player.removeListener(playerListener)
+       player.release()
+     }
+@@ -458,6 +488,11 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
      listeners.removeAll { it.get() == videoPlayerListener }
    }
  

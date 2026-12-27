@@ -161,6 +161,8 @@ export default function PlayerScreen({ route, navigation }) {
   // Épisode suivant préparé pendant la lecture (source négociée à l'avance).
   const prefetchRef = useRef(null);
   const advancingSinceRef = useRef(0); // début du changement d'épisode en cours
+  // Épisode terminé alors que le suivant n'était pas encore connu : { itemId, at }.
+  const endWithoutNextRef = useRef(null);
   // Serveur injoignable constaté pendant cette lecture : les épisodes
   // téléchargés sont alors préparés et enchaînés SANS appel réseau (sinon
   // chaque appel attend jusqu'à 20 s, et l'enchaînement écran verrouillé
@@ -288,7 +290,11 @@ export default function PlayerScreen({ route, navigation }) {
   useEffect(() => {
     if (!player) return undefined;
     const sub = player.addListener('timeUpdate', ({ currentTime: t }) => {
-      if (t > 0) lastPosRef.current = { itemId: loadedItemIdRef.current, sec: t };
+      // Pas pendant un changement d'épisode : ce temps peut être celui de la fin
+      // de l'épisode quitté, à ne pas attribuer au suivant.
+      if (t > 0 && !advancingRef.current) {
+        lastPosRef.current = { itemId: loadedItemIdRef.current, sec: t };
+      }
       updateSegmentAt(t);
       onTimeTickRef.current?.(t);
     });
@@ -1300,6 +1306,7 @@ export default function PlayerScreen({ route, navigation }) {
     readPositionSec,
     refs: {
       authRef,
+      advancingRef,
       loadedItemIdRef,
       playSessionRef,
       playMethodRef,
@@ -1386,6 +1393,26 @@ export default function PlayerScreen({ route, navigation }) {
 
       let pre =
         prefetchRef.current && prefetchRef.current.itemId === nextEp.Id ? prefetchRef.current : null;
+      // Pas préparé à temps, mais téléchargé : préparé ici depuis le téléphone,
+      // sans aucun appel au serveur (rien à attendre, même écran verrouillé).
+      if (!pre && dlRef.current.isDownloaded(nextEp.Id)) {
+        try {
+          const it = {
+            ...(dlRef.current.downloads[nextEp.Id]?.item || {}),
+            ...nextEp,
+            // Pistes (audiodescription) : la liste du serveur les range ici.
+            MediaStreams: nextEp.MediaStreams || nextEp.MediaSources?.[0]?.MediaStreams,
+          };
+          const prepared = await prepareSource(it);
+          const local = await getLocalProgress(it.Id);
+          prepared.startSeconds =
+            pickResumeTicks(nextEp.SeasonId ? nextEp.UserData : null, local) / api.TICKS_PER_SECOND;
+          pre = { itemId: it.Id, item: it, offline: offlineRef.current, ...prepared };
+          traceNext(`épisode suivant préparé sur le moment : ${it.Id}`);
+        } catch (e) {
+          traceNext(`préparation locale impossible : ${e?.message}`);
+        }
+      }
       if (pre) {
         // Téléchargé entre-temps : on préfère le fichier local.
         const d = dlRef.current;
@@ -1419,7 +1446,7 @@ export default function PlayerScreen({ route, navigation }) {
       }
       setCurrentItemId(nextEp.Id);
     },
-    [player, startPlayback, readPositionSec, applyChoice]
+    [player, startPlayback, readPositionSec, applyChoice, prepareSource]
   );
 
   // Fin d'un épisode : suppression auto éventuelle puis enchaînement. Traitée
@@ -1469,8 +1496,26 @@ export default function PlayerScreen({ route, navigation }) {
     if (s.autoPlayNext && next) {
       AccessibilityInfo.announceForAccessibility('Épisode suivant');
       advanceTo(next);
+    } else if (s.autoPlayNext && itemRef.current?.Type === 'Episode') {
+      // Recherche encore en cours : on enchaînera dès que le suivant est connu.
+      endWithoutNextRef.current = { itemId: curId, at: Date.now() };
+      traceNext('fin sans épisode suivant connu, en attente');
     }
   }, [advanceTo]);
+
+  // Suivant trouvé APRÈS la fin de l'épisode : enchaînement tout de suite, s'il
+  // arrive dans les 2 minutes et que la lecture n'a pas été reprise entre-temps.
+  useEffect(() => {
+    const w = endWithoutNextRef.current;
+    if (!w || !nextEpisode) return;
+    endWithoutNextRef.current = null;
+    if (w.itemId !== currentItemId || Date.now() - w.at > 120000) return;
+    if (!settingsRef.current.autoPlayNext) return;
+    const left = (player.duration || 0) - (player.currentTime || 0);
+    if (left > 3) return;
+    traceNext(`suivant connu après la fin : ${nextEpisode.Id}`);
+    advanceTo(nextEpisode);
+  }, [nextEpisode, currentItemId, advanceTo, player]);
 
   // Suppression différée d'un épisode vu (voir handleEnd) : seulement quand le
   // lecteur ne contient plus ce fichier, sauf `force` (fermeture du lecteur).

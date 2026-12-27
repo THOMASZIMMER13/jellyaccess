@@ -22,6 +22,16 @@ describe('findNextDownloaded', () => {
     const d = done(ep('b', 3, 1), ep('c', 2, 2), ep('e', 2, 1));
     expect(findNextDownloaded(d, cur).Id).toBe('e');
   });
+  it('« Season 9 » du serveur et « Saison 9 » téléchargée : même saison', () => {
+    const cur = ep('a', 9, 3, { SeasonName: 'Season 9', ParentIndexNumber: 9 });
+    const d = done(ep('b', 9, 4), ep('z', 10, 1));
+    expect(findNextDownloaded(d, cur).Id).toBe('b');
+  });
+  it('ne saute jamais une saison entière ni le début de la suivante', () => {
+    const cur = ep('a', 1, 10);
+    expect(findNextDownloaded(done(ep('b', 3, 1)), cur)).toBeNull();
+    expect(findNextDownloaded(done(ep('b', 2, 5)), cur)).toBeNull();
+  });
   it('ignore les téléchargements non terminés et les autres séries', () => {
     const cur = ep('a', 1, 1);
     const d = {

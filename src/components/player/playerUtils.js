@@ -66,27 +66,29 @@ export function traceNext(msg) {
 }
 
 // Hors ligne : épisode TÉLÉCHARGÉ qui suit `current` — le suivant de la même
-// saison parmi les fichiers présents, sinon le premier épisode téléchargé de la
-// saison suivante. Repli quand le serveur ne peut pas donner la liste.
+// saison parmi les fichiers présents, sinon l'épisode 1 de la saison
+// suivante. Repli quand le serveur ne peut pas donner la liste.
 export function findNextDownloaded(downloads, current) {
   if (!current || current.Type !== 'Episode' || current.IndexNumber == null) return null;
-  // Le résumé enregistré au téléchargement n'a pas de numéro de saison : on le
-  // tire du nom (« Saison 2 »). 999 = nom sans numéro (spéciaux…), ignoré.
-  const curSeason = seasonNumber(current.SeasonName);
+  // Saisons comparées par NUMÉRO, jamais par nom : le serveur peut dire
+  // « Season 2 » et le téléchargement « Saison 2 ». Numéro donné par le serveur,
+  // sinon tiré du nom. 999 = sans numéro (spéciaux…) : noms comparés.
+  const seasonOf = (e) => e.ParentIndexNumber ?? seasonNumber(e.SeasonName);
+  const curSeason = seasonOf(current);
   let best = null; // même saison, épisode suivant
   let bestNextSeason = null; // sinon : premier épisode de la saison suivante
   for (const d of Object.values(downloads || {})) {
     const it = d?.item;
     if (d?.status !== 'done' || !it || it.Type !== 'Episode' || it.Id === current.Id) continue;
     if (it.SeriesName !== current.SeriesName || it.IndexNumber == null) continue;
-    if (it.SeasonName === current.SeasonName) {
+    const s = seasonOf(it);
+    if (s === curSeason && (s !== 999 || it.SeasonName === current.SeasonName)) {
       if (it.IndexNumber <= current.IndexNumber) continue;
       if (!best || it.IndexNumber < best.IndexNumber) best = it;
     } else {
-      const s = seasonNumber(it.SeasonName);
-      if (curSeason === 999 || s === 999 || s <= curSeason) continue;
-      const bs = bestNextSeason ? seasonNumber(bestNextSeason.SeasonName) : Infinity;
-      if (s < bs || (s === bs && it.IndexNumber < bestNextSeason.IndexNumber)) bestNextSeason = it;
+      // Saison suivante : son premier épisode seulement (pas de saut plus loin).
+      if (curSeason === 999 || curSeason === 0 || s !== curSeason + 1) continue;
+      if (it.IndexNumber === 1) bestNextSeason = it;
     }
   }
   return best || bestNextSeason;

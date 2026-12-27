@@ -1,0 +1,92 @@
+diff --git a/node_modules/whatwg-fetch/dist/fetch.umd.js b/node_modules/whatwg-fetch/dist/fetch.umd.js
+index 7a0d852..246bc2c 100644
+--- a/node_modules/whatwg-fetch/dist/fetch.umd.js
++++ b/node_modules/whatwg-fetch/dist/fetch.umd.js
+@@ -557,27 +557,19 @@
+         }
+         options.url = 'responseURL' in xhr ? xhr.responseURL : options.headers.get('X-Request-URL');
+         var body = 'response' in xhr ? xhr.response : xhr.responseText;
+-        setTimeout(function() {
+-          resolve(new Response(body, options));
+-        }, 0);
++        resolve(new Response(body, options)) // JellyAccess : sans minuterie (en pause écran verrouillé)
+       };
+ 
+       xhr.onerror = function() {
+-        setTimeout(function() {
+-          reject(new TypeError('Network request failed'));
+-        }, 0);
++        reject(new TypeError('Network request failed')) // JellyAccess : sans minuterie (en pause écran verrouillé)
+       };
+ 
+       xhr.ontimeout = function() {
+-        setTimeout(function() {
+-          reject(new TypeError('Network request timed out'));
+-        }, 0);
++        reject(new TypeError('Network request timed out')) // JellyAccess : sans minuterie (en pause écran verrouillé)
+       };
+ 
+       xhr.onabort = function() {
+-        setTimeout(function() {
+-          reject(new exports.DOMException('Aborted', 'AbortError'));
+-        }, 0);
++        reject(new exports.DOMException('Aborted', 'AbortError')) // JellyAccess : sans minuterie (en pause écran verrouillé)
+       };
+ 
+       function fixUrl(url) {
+@@ -590,6 +582,9 @@
+ 
+       xhr.open(request.method, fixUrl(request.url), true);
+ 
++      // JellyAccess : délai compté par Android / iOS, valable écran verrouillé.
++      if (init && init.timeoutMs > 0) xhr.timeout = init.timeoutMs;
++
+       if (request.credentials === 'include') {
+         xhr.withCredentials = true;
+       } else if (request.credentials === 'omit') {
+diff --git a/node_modules/whatwg-fetch/fetch.js b/node_modules/whatwg-fetch/fetch.js
+index f39a983..26986d8 100644
+--- a/node_modules/whatwg-fetch/fetch.js
++++ b/node_modules/whatwg-fetch/fetch.js
+@@ -551,27 +551,19 @@ export function fetch(input, init) {
+       }
+       options.url = 'responseURL' in xhr ? xhr.responseURL : options.headers.get('X-Request-URL')
+       var body = 'response' in xhr ? xhr.response : xhr.responseText
+-      setTimeout(function() {
+-        resolve(new Response(body, options))
+-      }, 0)
++      resolve(new Response(body, options)) // JellyAccess : sans minuterie (en pause écran verrouillé)
+     }
+ 
+     xhr.onerror = function() {
+-      setTimeout(function() {
+-        reject(new TypeError('Network request failed'))
+-      }, 0)
++      reject(new TypeError('Network request failed')) // JellyAccess : sans minuterie (en pause écran verrouillé)
+     }
+ 
+     xhr.ontimeout = function() {
+-      setTimeout(function() {
+-        reject(new TypeError('Network request timed out'))
+-      }, 0)
++      reject(new TypeError('Network request timed out')) // JellyAccess : sans minuterie (en pause écran verrouillé)
+     }
+ 
+     xhr.onabort = function() {
+-      setTimeout(function() {
+-        reject(new DOMException('Aborted', 'AbortError'))
+-      }, 0)
++      reject(new DOMException('Aborted', 'AbortError')) // JellyAccess : sans minuterie (en pause écran verrouillé)
+     }
+ 
+     function fixUrl(url) {
+@@ -584,6 +576,9 @@ export function fetch(input, init) {
+ 
+     xhr.open(request.method, fixUrl(request.url), true)
+ 
++    // JellyAccess : délai compté par Android / iOS, valable écran verrouillé.
++    if (init && init.timeoutMs > 0) xhr.timeout = init.timeoutMs;
++
+     if (request.credentials === 'include') {
+       xhr.withCredentials = true
+     } else if (request.credentials === 'omit') {

@@ -90,6 +90,9 @@ async function requestAt(
       headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
+      // Même délai compté par le système (correctif whatwg-fetch) : les
+      // minuteries JavaScript sont en pause écran verrouillé.
+      timeoutMs,
     });
   } catch (e) {
     clearTimeout(timer);
@@ -101,7 +104,7 @@ async function requestAt(
     }
     // `offline` : le serveur n'a pas été joint (délai ou réseau). L'appelant
     // peut alors garder l'action sur le téléphone et la renvoyer plus tard.
-    if (e.name === 'AbortError') {
+    if (e.name === 'AbortError' || /timed out/i.test(e.message || '')) {
       const err = new Error(
         `Délai dépassé (${Math.round(timeoutMs / 1000)} s). Le serveur met trop de temps à répondre.`
       );
@@ -214,7 +217,10 @@ export async function fetchPublicInfo(url, timeoutMs = 6000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${normalizeServer(url)}/System/Info/Public`, { signal: controller.signal });
+    const res = await fetch(`${normalizeServer(url)}/System/Info/Public`, {
+      signal: controller.signal,
+      timeoutMs, // délai natif : valable écran verrouillé
+    });
     if (!res.ok) throw new Error(`Serveur a répondu ${res.status}.`);
     const info = await res.json();
     if (!info?.Id) throw new Error('Ce n’est pas un serveur Jellyfin.');
@@ -496,7 +502,12 @@ export function getEpisodes(server, token, userId, seriesId, seasonId) {
 export function getItem(server, token, userId, itemId, opts = {}) {
   // Chapters : chapitres ; Trickplay : vignettes d'aperçu de la barre.
   const q = new URLSearchParams({ Fields: 'Chapters,MediaStreams,Overview,Trickplay' }).toString();
-  return request(server, `/Users/${userId}/Items/${itemId}?${q}`, { token, ...opts });
+  // Nom de saison en français, comme dans les listes et les téléchargements :
+  // « Season 9 » ici et « Saison 9 » là faisaient croire à deux saisons
+  // différentes, et l'enchaînement sautait à la saison suivante.
+  return request(server, `/Users/${userId}/Items/${itemId}?${q}`, { token, ...opts }).then((it) =>
+    it?.SeasonName ? { ...it, SeasonName: frenchSeasonName(it.SeasonName) } : it
+  );
 }
 
 // Prépare le calcul des vignettes d'aperçu (trickplay) pour un élément.

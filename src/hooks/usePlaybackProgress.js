@@ -22,6 +22,7 @@ export function usePlaybackProgress({
 }) {
   const {
     authRef,
+    advancingRef,
     loadedItemIdRef,
     playSessionRef,
     playMethodRef,
@@ -43,12 +44,14 @@ export function usePlaybackProgress({
   const lastReportOkRef = useRef(null); // null : aucun rapport encore
   const saveNowLocally = useCallback(() => {
     const id = loadedItemIdRef.current;
-    if (!id) return;
+    // Pendant un changement d'épisode, le lecteur peut encore donner la position
+    // de FIN de l'épisode quitté : ne jamais la noter sur le suivant.
+    if (!id || advancingRef.current) return;
     const ticks = Math.floor(readPositionSec(id) * api.TICKS_PER_SECOND);
     if (ticks > 0) {
       saveLocalProgress(id, ticks, { pending: lastReportOkRef.current !== true, auth: authRef.current });
     }
-  }, [readPositionSec, loadedItemIdRef, authRef]);
+  }, [readPositionSec, loadedItemIdRef, advancingRef, authRef]);
   useEffect(() => {
     if (!isPlaying && ready) saveNowLocally();
   }, [isPlaying, ready, saveNowLocally]);
@@ -57,12 +60,22 @@ export function usePlaybackProgress({
   useEffect(() => {
     if (!ready || !isPlaying) return undefined;
     const first = setTimeout(saveNowLocally, 1000);
-    const every = setInterval(saveNowLocally, 5000);
+    // Minuterie ET secondes de lecture (événement natif) : écran verrouillé, les
+    // minuteries JavaScript sont en pause et rien n'était plus enregistré.
+    let last = Date.now();
+    const beat = () => {
+      if (Date.now() - last < 4500) return;
+      last = Date.now();
+      saveNowLocally();
+    };
+    const every = setInterval(beat, 5000);
+    const sub = player?.addListener('timeUpdate', beat);
     return () => {
       clearTimeout(first);
       clearInterval(every);
+      sub?.remove();
     };
-  }, [ready, isPlaying, saveNowLocally]);
+  }, [ready, isPlaying, saveNowLocally, player]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') saveNowLocally();
@@ -96,9 +109,13 @@ export function usePlaybackProgress({
     Promise.resolve(stopPromiseRef.current).then(() =>
       api.reportStart(a.server, a.token, itemId, session, method, streamsNow())
     );
-    progressReportRef.current = setInterval(() => {
+    let lastReport = Date.now();
+    const report = () => {
+      if (Date.now() - lastReport < 14500) return;
       // Le lecteur joue déjà un autre épisode : ne pas mélanger les positions.
-      if (loadedItemIdRef.current !== itemId) return;
+      if (loadedItemIdRef.current !== itemId || advancingRef.current) return;
+      if (stopReportedRef.current === itemId) return;
+      lastReport = Date.now();
       const ticks = Math.floor(readPositionSec(itemId) * api.TICKS_PER_SECOND);
       if (ticks <= 0) return;
       let paused = false;
@@ -115,9 +132,15 @@ export function usePlaybackProgress({
           lastReportOkRef.current = !!ok;
           if (ok) saveLocalProgress(itemId, ticks, { pending: false, auth: a });
         });
-    }, 15000);
+    };
+    progressReportRef.current = setInterval(report, 15000);
+    // Écran verrouillé : même rapport, cadencé par la lecture elle-même.
+    const sub = player?.addListener('timeUpdate', () => {
+      if (player.playing) report();
+    });
     return () => {
       clearInterval(progressReportRef.current);
+      sub?.remove();
       // Déjà signalé par advanceTo avec la bonne position (avant le changement de média).
       // Lu VOLONTAIREMENT au moment du nettoyage : advanceTo le renseigne juste avant.
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -142,6 +165,7 @@ export function usePlaybackProgress({
     readPositionSec,
     sessionTag,
     authRef,
+    advancingRef,
     loadedItemIdRef,
     playSessionRef,
     playMethodRef,

@@ -13,15 +13,28 @@ export function useSleepTimer(player, ready, wantsPlayRef) {
 
   useEffect(() => {
     if (sleepMinutes > 0 && ready) {
-      sleepTimerRef.current = setTimeout(() => {
+      const deadline = Date.now() + sleepMinutes * 60000;
+      let fired = false;
+      const stop = () => {
+        if (fired) return;
+        fired = true;
         // Pause VOULUE : aucun « prêt » ultérieur (re-buffering) ne la relance.
         wantsPlayRef.current = false;
         try {
           player.pause();
         } catch {}
         AccessibilityInfo.announceForAccessibility('Minuteur de sommeil : lecture en pause');
-      }, sleepMinutes * 60000);
-      return () => clearTimeout(sleepTimerRef.current);
+      };
+      sleepTimerRef.current = setTimeout(stop, sleepMinutes * 60000);
+      // Écran verrouillé, les minuteries JavaScript sont en pause : l'heure est
+      // aussi vérifiée à chaque seconde de lecture (événement natif).
+      const sub = player?.addListener('timeUpdate', () => {
+        if (Date.now() >= deadline) stop();
+      });
+      return () => {
+        clearTimeout(sleepTimerRef.current);
+        sub?.remove();
+      };
     }
   }, [sleepMinutes, ready, player, wantsPlayRef]);
 
