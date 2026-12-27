@@ -14,6 +14,7 @@ import { useLiveTV } from '../context/LiveTVContext';
 import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
 import { useActionMenu } from '../context/ActionMenuContext';
+import { rotorActions, runRotorAction } from '../utils/rotorActions';
 import { tapFeedback } from '../utils/haptics';
 import { useScreenFocus } from '../hooks/useA11yFocus';
 import * as recorder from '../api/recorder';
@@ -355,6 +356,8 @@ export default function LiveTVScreen({ navigation }) {
               setPanel((p) => (p === 'playlists' ? null : 'playlists'));
             }}
             onLongPress={() => showActionMenu('Playlists', playlistActions)}
+            accessibilityActions={rotorActions(playlistActions)}
+            onAccessibilityAction={(e) => runRotorAction(e, playlistActions)}
             android_ripple={ui.ripple}
             hitSlop={ui.hitSlop}
             accessible={true}
@@ -498,6 +501,8 @@ export default function LiveTVScreen({ navigation }) {
               navigation.navigate('LivePlayer', { index });
             }}
             onLongPress={() => showActionMenu(item.name, acts)}
+            accessibilityActions={rotorActions(acts)}
+            onAccessibilityAction={(e) => runRotorAction(e, acts)}
             android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
             accessible={true}
             accessibilityRole="button"

@@ -76,9 +76,8 @@ export const ui = {
 };
 
 // App Android : les actions secondaires d'un élément s'ouvrent par un APPUI
-// LONG, que TalkBack déclenche par « toucher deux fois et maintenir ». Les
-// actions personnalisées du menu TalkBack ne sont pas utilisées : elles
-// répondent « Action incompatible » (bug React Native #47268).
+// LONG, que TalkBack déclenche par « toucher deux fois et maintenir ». Elles
+// sont aussi dans le rotor du lecteur d'écran (utils/rotorActions).
 export const moreActionsHint = "Toucher deux fois et maintenir pour plus d'actions";
 
 export function formatDuration(ticks) {

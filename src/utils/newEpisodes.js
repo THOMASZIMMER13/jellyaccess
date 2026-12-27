@@ -67,6 +67,7 @@ export function slimEpisode(e) {
     SeriesId: e.SeriesId,
     SeriesName: e.SeriesName,
     SeasonId: e.SeasonId,
+    SeasonName: e.SeasonName, // rangement par saison dans les téléchargements
     ParentIndexNumber: e.ParentIndexNumber,
     IndexNumber: e.IndexNumber,
     DateCreated: e.DateCreated,

@@ -42,6 +42,7 @@ import { useSettings } from './SettingsContext';
 import { reconcileFromServer } from '../utils/statusStore';
 import { shouldRefresh } from '../utils/freshness';
 import { announce } from '../utils/announce';
+import { frenchSeasonName } from '../utils/mediaUtils';
 import {
   pickNext,
   isRetryable,
@@ -193,7 +194,11 @@ function slimItem(item) {
     Type: item.Type,
     SeriesId: item.SeriesId,
     SeriesName: item.SeriesName,
-    SeasonName: item.SeasonName,
+    // Même nom de saison partout (« Season 2 » → « Saison 2 ») ; tiré du numéro
+    // si le nom manque, pour le rangement par saison.
+    SeasonName:
+      frenchSeasonName(item.SeasonName) ||
+      (item.ParentIndexNumber > 0 ? `Saison ${item.ParentIndexNumber}` : undefined),
     ParentIndexNumber: item.ParentIndexNumber,
     IndexNumber: item.IndexNumber,
     RunTimeTicks: item.RunTimeTicks,

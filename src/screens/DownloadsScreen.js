@@ -4,6 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useDownloads, useAllDownloadProgress } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';
 import { useActionMenu } from '../context/ActionMenuContext';
+import { rotorActions, runRotorAction } from '../utils/rotorActions';
 import MediaCard from '../components/MediaCard';
 import { QUEUED } from '../utils/downloadQueue';
 import FolderCard from '../components/FolderCard';
@@ -215,17 +216,18 @@ export default function DownloadsScreen({ navigation }) {
               const ep = progress[id] ?? -1;
               const state = ep >= 0 ? `${Math.round(ep * 100)} %` : ep === QUEUED ? 'en attente' : 'en cours';
               const name = `${epLabel(item)}${item.Name ? `, ${item.Name}` : ''}`;
+              const acts = [
+                { name: 'Mettre en pause', onPress: () => pauseDownload(id) },
+                { name: 'Annuler le téléchargement', onPress: () => cancelDownload(id) },
+              ];
               return (
                 <Pressable
                   key={id}
                   style={({ pressed }) => [styles.epRow, pressed && ui.pressed]}
                   android_ripple={ui.ripple}
-                  onPress={() =>
-                    showActionMenu(name, () => [
-                      { name: 'Mettre en pause', onPress: () => pauseDownload(id) },
-                      { name: 'Annuler le téléchargement', onPress: () => cancelDownload(id) },
-                    ])
-                  }
+                  onPress={() => showActionMenu(name, acts)}
+                  accessibilityActions={rotorActions(acts)}
+                  onAccessibilityAction={(e) => runRotorAction(e, acts)}
                   accessible={true}
                   accessibilityRole="button"
                   accessibilityLabel={`${name}, ${ep >= 0 ? `${Math.floor(ep * 10) * 10} pour cent` : state}`}

@@ -1,3 +1,28 @@
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
+index 59f4cfc..08931a9 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
+@@ -8,6 +8,7 @@ import androidx.media3.common.Player.REPEAT_MODE_OFF
+ import androidx.media3.common.Player.REPEAT_MODE_ONE
+ import androidx.media3.common.util.UnstableApi
+ import com.facebook.react.common.annotations.UnstableReactNativeAPI
++import com.facebook.react.uimanager.ReactAccessibilityDelegate
+ import expo.modules.kotlin.Promise
+ import expo.modules.kotlin.apifeatures.EitherType
+ import expo.modules.kotlin.functions.Coroutine
+@@ -41,6 +42,12 @@ class VideoModule : Module() {
+ 
+     OnCreate {
+       VideoManager.onModuleCreated(appContext)
++      // Correctif JellyAccess : numeros FIXES pour les actions du rotor (ja_0 a
++      // ja_19, voir src/utils/rotorActions.js). Sans cela, React Native 0.81 en
++      // change a chaque relecture de l'element : « Action incompatible » (#47268).
++      for (i in 0 until 20) {
++        ReactAccessibilityDelegate.sActionIdMap["ja_$i"] = 0x3e000000 + i
++      }
+     }
+ 
+     Function("isPictureInPictureSupported") {
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
 index 8761f9c..6cea307 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt

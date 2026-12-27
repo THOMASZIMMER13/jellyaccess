@@ -2,14 +2,15 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { colors, spacing, ui, moreActionsHint } from '../theme';
 import { useActionMenu } from '../context/ActionMenuContext';
+import { rotorActions, runRotorAction } from '../utils/rotorActions';
 
 /**
  * Carte « dossier » (série ou saison) — grande zone tactile, libellé lecteur
  * d'écran clair, mène à un niveau plus bas au toucher.
  *
  * `actions` : actions secondaires ouvertes par appui long (`[{ name, onPress }]`),
- * par ex. « Supprimer toute la série ». Voir MediaCard : pas
- * d'`accessibilityActions` sur Android.
+ * par ex. « Supprimer toute la série ». Aussi dans
+ * le rotor du lecteur d'écran (utils/rotorActions).
  */
 // `ref` (React 19 : simple prop) : transmis au bouton, pour le retour du focus.
 export default function FolderCard({ ref, title, subtitle, onPress, actions }) {
@@ -21,6 +22,8 @@ export default function FolderCard({ ref, title, subtitle, onPress, actions }) {
       onPress={onPress}
       onLongPress={actions?.length ? () => showActionMenu(title, actions) : undefined}
       android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
+      accessibilityActions={rotorActions(actions)}
+      onAccessibilityAction={(e) => runRotorAction(e, actions)}
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={`${title}, dossier. ${subtitle}`}

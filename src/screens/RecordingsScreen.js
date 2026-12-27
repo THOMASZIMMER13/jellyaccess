@@ -13,6 +13,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSettings } from '../context/SettingsContext';
 import { usePrompt } from '../context/PromptContext';
 import { useActionMenu } from '../context/ActionMenuContext';
+import { rotorActions, runRotorAction } from '../utils/rotorActions';
 import ErrorView from '../components/ErrorView';
 import { useScreenFocus } from '../hooks/useA11yFocus';
 import * as recorder from '../api/recorder';
@@ -339,6 +340,8 @@ export default function RecordingsScreen({ navigation }) {
             style={({ pressed }) => [styles.card, pressed && ui.pressed]}
             onPress={onPress}
             onLongPress={() => showActionMenu(item.name, acts)}
+            accessibilityActions={rotorActions(acts)}
+            onAccessibilityAction={(e) => runRotorAction(e, acts)}
             android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
             accessible={true}
             accessibilityRole="button"

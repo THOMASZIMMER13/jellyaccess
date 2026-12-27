@@ -8,14 +8,15 @@ import { useDownloads, useItemProgress } from '../context/DownloadContext';
 import { useItemStatus } from '../hooks/useItemStatus';
 import ProgressBar from './ProgressBar';
 import { QUEUED } from '../utils/downloadQueue';
+import { rotorActions, runRotorAction } from '../utils/rotorActions';
 
 // Une ligne d'élément (film, série, épisode) — grande zone tactile, libellé TalkBack riche.
 /**
  * `actions` : actions secondaires (`[{ name, onPress }]`), ouvertes dans le
  * menu d'actions par appui long (TalkBack : toucher deux fois et maintenir).
  * Elles évitent d'ajouter des boutons visibles après chaque carte, ce qui
- * alourdirait la navigation au balayage. Pas d'`accessibilityActions` : sur
- * Android, TalkBack y répond « Action incompatible » (bug RN #47268).
+ * alourdirait la navigation au balayage. Les mêmes actions sont dans
+ * le ROTOR du lecteur d'écran (utils/rotorActions).
  */
 /**
  * `trackDownload` : la carte affiche ET annonce elle-même l'état de
@@ -144,6 +145,8 @@ function MediaCard({
         actions?.length ? () => showActionMenu(item.Name, () => actionsRef.current) : undefined
       }
       android_ripple={{ color: 'rgba(255,255,255,0.08)' }}
+      accessibilityActions={rotorActions(actions)}
+      onAccessibilityAction={(e) => runRotorAction(e, actionsRef.current)}
       accessible={true}
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}

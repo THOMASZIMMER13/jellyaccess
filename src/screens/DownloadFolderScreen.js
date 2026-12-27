@@ -11,6 +11,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useDownloads } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';
 import { useActionMenu } from '../context/ActionMenuContext';
+import { rotorActions, runRotorAction } from '../utils/rotorActions';
 import MediaCard from '../components/MediaCard';
 import { seasonNumber, frenchSeasonName } from '../utils/mediaUtils';
 import { useScreenFocus } from '../hooks/useA11yFocus';
@@ -168,6 +169,8 @@ export default function DownloadFolderScreen({ route, navigation }) {
             style={({ pressed }) => [styles.season, expanded && styles.seasonOpen, pressed && ui.pressed]}
             onPress={() => toggle(section.name)}
             onLongPress={() => showActionMenu(section.name, seasonActions)}
+            accessibilityActions={rotorActions(seasonActions)}
+            onAccessibilityAction={(e) => runRotorAction(e, seasonActions)}
             android_ripple={ui.ripple}
             hitSlop={ui.hitSlop}
             accessible={true}

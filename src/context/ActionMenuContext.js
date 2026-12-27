@@ -1,11 +1,9 @@
 /**
  * Menu d'actions accessible (Modal maison), déclenché par un APPUI LONG.
  *
- * Pourquoi : les actions d'accessibilité personnalisées de React Native
- * (accessibilityActions + onAccessibilityAction) sont cassées sur Android —
- * TalkBack/Talkforward répond « Action incompatible » (bug RN #47268, non
- * corrigé en 0.81). Ce menu, ouvert par « toucher deux fois et maintenir »,
- * est donc le SEUL accès aux actions secondaires dans l'app Android.
+ * Les mêmes actions sont proposées dans le rotor du lecteur d'écran
+ * (utils/rotorActions, qui contourne le bug RN #47268). Ce menu, ouvert par
+ * « toucher deux fois et maintenir », reste l'accès au toucher.
  *
  * Usage :
  *   const showActionMenu = useActionMenu();
