@@ -19,9 +19,10 @@ import {
   setGithubToken,
   checkForUpdate,
   downloadUpdate,
-  installUpdate,
+  openInstaller,
 } from '../utils/updater';
 import { announce } from '../utils/announce';
+import AboutSection from '../components/AboutSection';
 import { colors, spacing, isLight, ui } from '../theme';
 
 // Champs texte du service d'enregistrement, enregistrés en fin de saisie.
@@ -337,7 +338,9 @@ export default function SettingsScreen() {
         }
       });
       showUpdateMessage('Téléchargement terminé : touche Installer dans la fenêtre d’Android.');
-      await installUpdate(uri);
+      if ((await openInstaller(uri)) === 'refused') {
+        throw new Error('Android a refusé la mise à jour.');
+      }
     } catch (e) {
       showUpdateMessage(e.message || 'Mise à jour impossible.', true);
       console.warn('[mise à jour] échec', e?.message);
@@ -1037,6 +1040,11 @@ export default function SettingsScreen() {
                 isLight ? 'clair' : 'sombre'
               } (Paramètres, Affichage) ; taille du texte et d'affichage (Paramètres, Affichage, Taille de la police et Taille d'affichage) ; les gestes de TalkBack et le grossissement de l'écran fonctionnent par-dessus l'application.`}
         </Text>
+      </Section>
+
+      {/* ------- À PROPOS (toujours en dernier) ------- */}
+      <Section title="À propos" k="apropos" open={open} onToggle={toggle}>
+        <AboutSection />
       </Section>
     </ScrollView>
   );

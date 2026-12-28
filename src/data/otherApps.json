@@ -1,0 +1,35 @@
+[
+  {
+    "id": "indexnotes",
+    "name": "IndexNotes",
+    "description": "Notes en dossiers, synchronisées avec Google Drive ou WebDAV.",
+    "packageName": "fr.tzimmer.indexnotes",
+    "signer": "f27d4274941cfc8463a84af85312bbeb3d7733eea5c716e4c76adc24060af4b3",
+    "minSdk": 28,
+    "minAndroid": "9",
+    "page": "https://github.com/THOMASZIMMER13/indexnotes-android",
+    "apk": "https://github.com/THOMASZIMMER13/indexnotes-android/releases/latest/download/IndexNotes.apk"
+  },
+  {
+    "id": "xfiles",
+    "name": "XFiles",
+    "description": "Gestionnaire de fichiers avec onglets, archives et stockage en ligne.",
+    "packageName": "io.github.thomaszimmer13.xfiles",
+    "signer": "e2c44162a4d2cd48f13b9a9579dc2eb5168c980952c6cf2de3f41099db55a028",
+    "minSdk": 30,
+    "minAndroid": "11",
+    "page": "https://github.com/THOMASZIMMER13/xfiles",
+    "apk": null
+  },
+  {
+    "id": "lisio",
+    "name": "Lisio",
+    "description": "Livres audio depuis un serveur Audiobookshelf.",
+    "packageName": "org.grakovne.lissen.access.preview",
+    "signer": "51ab868e4b1bbd472fa7c6d1c3699f57fb9f2a8a0e4d6bdd6cbd60aa8a8c0c00",
+    "minSdk": 28,
+    "minAndroid": "9",
+    "page": "https://github.com/THOMASZIMMER13/lisio-android",
+    "apk": "https://github.com/THOMASZIMMER13/lisio-android/releases/latest/download/Lisio.apk"
+  }
+]

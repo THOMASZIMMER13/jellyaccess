@@ -11,13 +11,14 @@
  * disponible quand le commit de la release est différent.
  *
  * Android ne laisse jamais une app s'installer seule : l'APK est téléchargé,
- * puis l'installateur d'Android s'ouvre et il reste à toucher « Installer ».
+ * vérifié (taille, paquet, signature : voir apkCheck.js), puis l'installateur d'Android s'ouvre et il reste à toucher « Installer ».
  */
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { nativeApps, verifyApk } from './apkCheck';
 
 const REPO = 'THOMASZIMMER13/jellyaccess';
 const TAG = 'android-latest';
@@ -124,49 +125,94 @@ export async function autoCheckDue(now = Date.now()) {
   }
 }
 
-// --- Téléchargement et installation ---
+// --- Téléchargement et installation (aussi pour « Mes autres applications ») ---
 
 /**
- * Télécharge l'APK de la release. GitHub répond par une redirection vers son
- * stockage, suivie automatiquement (le jeton n'y est pas renvoyé).
+ * Télécharge un APK. GitHub répond par une redirection vers son stockage,
+ * suivie automatiquement (le jeton n'y est pas renvoyé).
+ * @param size       taille annoncée, si le serveur ne la redit pas
+ * @param onTask     (tâche) : `cancelAsync()` l'arrête
  * @param onProgress (fraction 0..1)
- * @returns chemin local de l'APK
+ * @returns chemin local de l'APK, PAS encore vérifié (voir apkCheck.js)
  */
-export async function downloadUpdate(asset, onProgress) {
-  const token = await getGithubToken();
-  if (!APK_PATH) throw new Error('Stockage du téléphone indisponible.');
-  await FileSystem.deleteAsync(APK_PATH, { idempotent: true }).catch(() => {});
-  // Avec jeton : fichier lu par l'API (marche aussi pour un dépôt privé).
-  // Sans jeton : lien public de la release.
-  const url =
-    token || !asset.url ? `https://api.github.com/repos/${REPO}/releases/assets/${asset.id}` : asset.url;
+export async function downloadApk({ url, path, size, headers = {}, onTask, onProgress }) {
+  await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
   const task = FileSystem.createDownloadResumable(
     url,
-    APK_PATH,
-    { headers: githubHeaders(token, 'application/octet-stream') },
+    path,
+    { headers },
     ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
-      const total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : asset.size;
+      const total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : size;
       if (total > 0) onProgress?.(Math.min(1, totalBytesWritten / total));
     }
   );
+  onTask?.(task);
   let result;
   try {
     result = await task.downloadAsync();
   } catch {
-    throw new Error('Téléchargement de la mise à jour interrompu.');
+    throw new Error('Téléchargement interrompu : vérifie la connexion.');
   }
-  if (!result || result.status !== 200) {
-    throw new Error(githubErrorMessage(result?.status || 0));
-  }
+  if (!result) throw new Error('Téléchargement annulé.');
+  if (result.status !== 200) throw new Error(githubErrorMessage(result.status));
   return result.uri;
 }
 
-/** Ouvre l'installateur d'Android sur l'APK téléchargé. */
-export async function installUpdate(uri) {
-  const contentUri = await FileSystem.getContentUriAsync(uri);
-  await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-    data: contentUri,
-    type: 'application/vnd.android.package-archive',
-    flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
+/**
+ * Télécharge la mise à jour et la VÉRIFIE : taille, paquet, et même signature
+ * que l'app installée. Un fichier refusé est effacé.
+ * @returns chemin local de l'APK, prêt à installer
+ */
+export async function downloadUpdate(asset, onProgress) {
+  if (!APK_PATH) throw new Error('Stockage du téléphone indisponible.');
+  const token = await getGithubToken();
+  // Avec jeton : fichier lu par l'API (marche aussi pour un dépôt privé).
+  // Sans jeton : lien public de la release.
+  const url =
+    token || !asset.url ? `https://api.github.com/repos/${REPO}/releases/assets/${asset.id}` : asset.url;
+  const uri = await downloadApk({
+    url,
+    path: APK_PATH,
+    size: asset.size,
+    headers: githubHeaders(token, 'application/octet-stream'),
+    onProgress,
   });
+  try {
+    const own = nativeApps()?.ownApp();
+    await verifyApk(uri, asset.size, {
+      packageName: own?.packageName,
+      signer: own?.signers?.[0],
+      minVersionCode: own?.versionCode,
+    });
+  } catch (e) {
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+    throw e;
+  }
+  return uri;
+}
+
+const APK_TYPE = 'application/vnd.android.package-archive';
+const GRANT_READ = 1; // FLAG_GRANT_READ_URI_PERMISSION
+
+/**
+ * Ouvre l'installateur d'Android sur un APK VÉRIFIÉ et attend sa réponse.
+ * @returns 'installed' | 'cancelled' | 'refused' | 'unknown' (pas de réponse)
+ */
+export async function openInstaller(uri) {
+  const data = await FileSystem.getContentUriAsync(uri);
+  const params = { data, type: APK_TYPE, flags: GRANT_READ };
+  let result;
+  try {
+    // INSTALL_PACKAGE sait dire comment l'installation s'est terminée.
+    result = await IntentLauncher.startActivityAsync('android.intent.action.INSTALL_PACKAGE', {
+      ...params,
+      extra: { 'android.intent.extra.RETURN_RESULT': true },
+    });
+  } catch (e) {
+    console.warn('[installation] INSTALL_PACKAGE indisponible', e?.message);
+    await IntentLauncher.startActivityAsync('android.intent.action.VIEW', params);
+    return 'unknown';
+  }
+  if (result?.resultCode === -1) return 'installed'; // RESULT_OK
+  return result?.resultCode === 0 ? 'cancelled' : 'refused';
 }
