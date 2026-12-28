@@ -1,10 +1,11 @@
 name: Build Android (APK release)
 
 # Compile un APK RELEASE : le bundle JavaScript est EMBARQUÉ (l'app fonctionne
-# hors ligne, sans serveur Metro — contrairement au debug). Il est signé avec la
-# clé de debug d'Android (release { signingConfig signingConfigs.debug } généré
-# par Expo), donc directement installable après avoir autorisé les « sources
-# inconnues ». Équivalent Android de l'IPA non signé pour iOS.
+# hors ligne, sans serveur Metro — contrairement au debug). Gradle le signe avec
+# la clé de debug générée par Expo, qui est publique ; tools/ci/signer-apk.sh le
+# signe ensuite avec la clé privée de JellyAccess (secrets RELEASE_*), en gardant
+# la mise à jour possible depuis les anciens builds (rotation de clé).
+# Installable après avoir autorisé les « sources inconnues ».
 # Déclenchement : manuel (bouton "Run workflow") ou à chaque push sur android.
 
 on:
@@ -22,6 +23,15 @@ jobs:
     steps:
       - name: Récupérer le code
         uses: actions/checkout@v4
+
+      # Avant la compilation (10 min) : arrêt immédiat si la clé manque.
+      - name: Vérifier la clé de signature
+        run: bash tools/ci/signer-apk.sh verifier
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
 
       - name: Installer Node
         uses: actions/setup-node@v4
@@ -53,12 +63,19 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Localiser l'APK
+      - name: Signer l'APK avec la clé de JellyAccess
         id: apk
         run: |
           APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -1)
           echo "Trouvé : $APK"
-          echo "path=$APK" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/apk"
+          bash tools/ci/signer-apk.sh signer "$APK" "$RUNNER_TEMP/apk/app-release.apk"
+          echo "path=$RUNNER_TEMP/apk/app-release.apk" >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
 
       # Publication en RELEASE (et non en artefact) : les assets de release
       # n'utilisent pas le quota de stockage d'artefacts (500 Mo). Tag fixe
@@ -71,6 +88,6 @@ jobs:
           gh release create android-latest "${{ steps.apk.outputs.path }}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "JellyAccess Android — dernier build" \
-            --notes "APK (signé clé debug) du commit ${GITHUB_SHA::7}. Installer via sources inconnues." \
+            --notes "APK du commit ${GITHUB_SHA::7}, signé avec la clé de JellyAccess. Android 9 ou plus récent. Installer via sources inconnues." \
             --target "$GITHUB_SHA" \
             --latest=false

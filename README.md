@@ -17,6 +17,8 @@ Projet personnel, non affilié à Jellyfin.
 
 ## Installation
 
+Android 9 ou plus récent.
+
 1. Télécharger le fichier `app-release.apk` de la
    [dernière release](https://github.com/THOMASZIMMER13/jellyaccess/releases).
 2. L'ouvrir sur le téléphone et autoriser l'installation d'applications depuis
@@ -30,9 +32,12 @@ vérifier toute seule au lancement, une fois par jour au plus. Android affiche
 toujours sa fenêtre de confirmation : il reste à toucher **Installer**. Les
 téléchargements et réglages sont conservés.
 
-> L'APK est signé avec la clé de debug générée par le build : il s'installe
-> par-dessus les versions précédentes de ce dépôt, mais pas par-dessus une app
-> signée avec une autre clé.
+> L'APK est signé avec la clé privée de JellyAccess. Empreinte SHA-256 :
+> `0c66f241989af1c936214db698ec874d883020ad430ab1c1b206e67346166453`
+> ([`signing/empreinte-sha256.txt`](signing/empreinte-sha256.txt)). Il s'installe
+> par-dessus les anciens builds (jusqu'au 72, signés avec une clé de debug
+> publique) en gardant les données ; ensuite, Android refuse tout APK signé avec
+> l'ancienne clé.
 
 ---
 
