@@ -30,7 +30,8 @@ Android 9 ou plus récent.
 *Télécharger et installer* (la progression est annoncée). L'app peut aussi
 vérifier toute seule au lancement, une fois par jour au plus. Android affiche
 toujours sa fenêtre de confirmation : il reste à toucher **Installer**. Les
-téléchargements et réglages sont conservés.
+téléchargements et réglages sont conservés. Avant d'ouvrir cette fenêtre, l'app
+vérifie la taille, le paquet et la signature du fichier reçu.
 
 > L'APK est signé avec la clé privée de JellyAccess. Empreinte SHA-256 :
 > `0c66f241989af1c936214db698ec874d883020ad430ab1c1b206e67346166453`
@@ -122,6 +123,9 @@ téléchargements et réglages sont conservés.
   administrateur) : toutes ou une seule, avec progression annoncée.
 - **Diagnostic** : journal de l'app consultable, partageable et effaçable depuis
   les Réglages (jetons masqués), y compris après une fermeture inattendue.
+- **À propos** : version, licence, lien vers le code, et installation des autres
+  applications du même auteur (IndexNotes, XFiles, Lisio). Rien n'est demandé au
+  réseau avant l'appui sur *Installer*.
 
 **Accessibilité (critère n°1)**
 - Libellés, rôles et indices sur chaque élément ; annonces des changements
@@ -153,7 +157,9 @@ téléchargements et réglages sont conservés.
 
 Le workflow `.github/workflows/build-android.yml` compile l'APK à chaque `push`
 sur `android` (ou manuellement) : `npx expo prebuild --platform android`, puis
-`./gradlew assembleRelease` (bundle JavaScript embarqué). L'APK est publié dans
+`./gradlew assembleRelease` (bundle JavaScript embarqué), puis
+`tools/ci/signer-apk.sh`, qui signe avec la clé des secrets GitHub `RELEASE_*`.
+Sans ces secrets, le build s'arrête. L'APK est publié dans
 la release **`android-latest`**, que l'app consulte pour ses mises à jour.
 
 En local :
