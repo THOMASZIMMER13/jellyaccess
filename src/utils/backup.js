@@ -9,7 +9,6 @@
  * version, ou avoir été modifié. Une valeur inconnue ou anormale est ignorée,
  * et rien ne change avant que l'utilisateur ait vu la liste des changements.
  */
-import * as IntentLauncher from 'expo-intent-launcher';
 import { normalizeServer } from '../api/jellyfin';
 import { nativeApps } from './apkCheck';
 
@@ -199,29 +198,18 @@ export function backupFileName(now = new Date()) {
 
 // --- Fichier choisi dans la fenêtre d'Android ---------------------------------------
 
-async function pick(action, params) {
-  const r = await IntentLauncher.startActivityAsync(action, {
-    category: 'android.intent.category.OPENABLE',
-    ...params,
-  });
-  return r?.resultCode === -1 && r.data ? r.data : null; // -1 : RESULT_OK
-}
-
 /** Demande où ranger le fichier et l'écrit. Faux si l'utilisateur renonce. */
 export async function saveBackupFile(text) {
-  const uri = await pick('android.intent.action.CREATE_DOCUMENT', {
-    type: 'application/json',
-    extra: { 'android.intent.extra.TITLE': backupFileName() },
-  });
+  const native = nativeApps();
+  const uri = await native.createDocument(backupFileName(), 'application/json');
   if (!uri) return false;
-  await nativeApps().writeText(uri, text);
+  await native.writeText(uri, text);
   return true;
 }
 
 /** Demande un fichier et renvoie son texte ; null si l'utilisateur renonce. */
 export async function openBackupFile() {
-  // Tous types : selon l'app de stockage, un .json n'est pas annoncé comme tel.
-  const uri = await pick('android.intent.action.OPEN_DOCUMENT', { type: '*/*' });
-  if (!uri) return null;
-  return nativeApps().readText(uri, MAX_BYTES);
+  const native = nativeApps();
+  const uri = await native.openDocument();
+  return uri ? native.readText(uri, MAX_BYTES) : null;
 }

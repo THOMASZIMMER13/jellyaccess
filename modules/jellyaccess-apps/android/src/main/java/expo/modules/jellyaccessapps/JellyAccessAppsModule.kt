@@ -1,11 +1,14 @@
 package expo.modules.jellyaccessapps
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -19,6 +22,8 @@ import java.security.MessageDigest
 private const val ARCHIVE_FLAGS =
   PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
 
+private const val PICK_DOCUMENT = 4021 // numéro de demande, propre à ce module
+
 /**
  * Ce que React Native ne sait pas dire des applications Android :
  *  - lire le paquet, la version et la signature d'un APK AVANT de l'installer ;
@@ -31,6 +36,7 @@ private const val ARCHIVE_FLAGS =
 class JellyAccessAppsModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+  private var pendingPick: Promise? = null
 
   override fun definition() = ModuleDefinition {
     Name("JellyAccessApps")
@@ -65,6 +71,27 @@ class JellyAccessAppsModule : Module() {
         ?.let { describe(it) }
     }
 
+    /**
+     * Fenêtre d'Android : où ranger un nouveau fichier. Renvoie son adresse, ou
+     * null si l'utilisateur renonce. (expo-intent-launcher ne rend pas l'adresse.)
+     */
+    AsyncFunction("createDocument") { name: String, type: String, promise: Promise ->
+      pickDocument(Intent(Intent.ACTION_CREATE_DOCUMENT).setType(type).putExtra(Intent.EXTRA_TITLE, name), promise)
+    }
+
+    /** Fenêtre d'Android : quel fichier ouvrir. Tous types proposés. */
+    AsyncFunction("openDocument") { promise: Promise ->
+      pickDocument(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), promise)
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode == PICK_DOCUMENT) {
+        val uri = if (payload.resultCode == Activity.RESULT_OK) payload.data?.data else null
+        pendingPick?.resolve(uri?.toString())
+        pendingPick = null
+      }
+    }
+
     /** Texte d'un document (content://), refusé au-delà de `maxBytes`. */
     AsyncFunction("readText") { uri: String, maxBytes: Int ->
       val input = context.contentResolver.openInputStream(Uri.parse(uri)) ?: throw IOException("Lecture impossible")
@@ -85,6 +112,18 @@ class JellyAccessAppsModule : Module() {
     AsyncFunction("writeText") { uri: String, text: String ->
       val output = context.contentResolver.openOutputStream(Uri.parse(uri), "wt") ?: throw IOException("Écriture impossible")
       output.use { it.write(text.toByteArray()) }
+    }
+  }
+
+  private fun pickDocument(intent: Intent, promise: Promise) {
+    // Une fenêtre déjà ouverte est abandonnée : jamais de réponse croisée.
+    pendingPick?.resolve(null)
+    pendingPick = promise
+    try {
+      appContext.throwingActivity.startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE), PICK_DOCUMENT)
+    } catch (e: Exception) {
+      pendingPick = null
+      promise.reject(CodedException("Aucune application pour choisir un fichier", e))
     }
   }
 

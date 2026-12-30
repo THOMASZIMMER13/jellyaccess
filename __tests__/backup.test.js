@@ -1,7 +1,10 @@
-const mockLaunch = jest.fn();
-const mockNative = { writeText: jest.fn(async () => {}), readText: jest.fn(async () => 'contenu') };
+const mockNative = {
+  createDocument: jest.fn(),
+  openDocument: jest.fn(),
+  writeText: jest.fn(async () => {}),
+  readText: jest.fn(async () => 'contenu'),
+};
 
-jest.mock('expo-intent-launcher', () => ({ startActivityAsync: (...a) => mockLaunch(...a) }));
 jest.mock('expo-secure-store', () => ({}));
 jest.mock('../src/utils/apkCheck', () => ({ nativeApps: () => mockNative }));
 
@@ -128,18 +131,18 @@ describe('changements proposés', () => {
 
 describe('fichier', () => {
   it("écrit là où l'utilisateur le demande, ou rien s'il renonce", async () => {
-    mockLaunch.mockResolvedValueOnce({ resultCode: 0 });
+    mockNative.createDocument.mockResolvedValueOnce(null);
     expect(await saveBackupFile('x')).toBe(false);
     expect(mockNative.writeText).not.toHaveBeenCalled();
-    mockLaunch.mockResolvedValueOnce({ resultCode: -1, data: 'content://drive/1' });
+    mockNative.createDocument.mockResolvedValueOnce('content://drive/1');
     expect(await saveBackupFile('x')).toBe(true);
     expect(mockNative.writeText).toHaveBeenCalledWith('content://drive/1', 'x');
   });
 
   it('lit le fichier choisi, ou rien', async () => {
-    mockLaunch.mockResolvedValueOnce({ resultCode: 0 });
+    mockNative.openDocument.mockResolvedValueOnce(null);
     expect(await openBackupFile()).toBeNull();
-    mockLaunch.mockResolvedValueOnce({ resultCode: -1, data: 'content://drive/1' });
+    mockNative.openDocument.mockResolvedValueOnce('content://drive/1');
     expect(await openBackupFile()).toBe('contenu');
   });
 });
