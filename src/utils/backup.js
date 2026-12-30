@@ -50,6 +50,9 @@ export const FIELDS = {
   preferAudioDescription: toggle('Audiodescription automatique'),
   localAudioDecoding: toggle('Décoder le son sur le téléphone'),
   autoPlayNext: toggle('Épisode suivant automatique'),
+  stillWatchingAfter: number('Tu regardes toujours ?', [0, 2, 3, 4, 6], (v) =>
+    v ? `après ${v} épisodes` : 'jamais'
+  ),
   autoDeleteWatched: toggle('Supprimer après visionnage'),
   autoDownloadNext: toggle('Télécharger le prochain épisode'),
   introduceEpisode: choice('Présenter au démarrage', { off: 'non', title: 'titre', full: 'titre et résumé' }),

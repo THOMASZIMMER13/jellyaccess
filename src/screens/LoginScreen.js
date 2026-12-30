@@ -13,6 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { tapFeedback } from '../utils/haptics';
 import { isInsecureRemote } from '../utils/network';
 import * as api from '../api/jellyfin';
+import { spokenCode, useQuickConnect } from '../hooks/useQuickConnect';
 import { colors, spacing, ui } from '../theme';
 
 // Nom d'hôte lisible pour les annonces (« jellyfin.maison » plutôt que l'URL).
@@ -23,6 +24,7 @@ function hostOf(server) {
 export default function LoginScreen() {
   const {
     login,
+    loginWithCode,
     accounts,
     switchAccount,
     expiredAccount,
@@ -76,6 +78,11 @@ export default function LoginScreen() {
   const insecureOkRef = useRef(null);
 
   function onSubmit() {
+    checkAddress(doLogin);
+  }
+
+  // Avertit avant d'envoyer quoi que ce soit en clair sur Internet.
+  function checkAddress(proceed) {
     const target = server.trim();
     if (isInsecureRemote(target) && insecureOkRef.current !== target) {
       // L'alerte est lue par TalkBack (titre, message, boutons).
@@ -91,17 +98,45 @@ export default function LoginScreen() {
             style: 'destructive',
             onPress: () => {
               insecureOkRef.current = target;
-              doLogin(target);
+              proceed(target);
             },
           },
         ]
       );
       return;
     }
-    doLogin(target);
+    proceed(target);
   }
 
-  async function doLogin(target) {
+  const doLogin = (target) =>
+    connect(target, (opts) => login(target, username.trim(), password, opts));
+
+  function fail(msg) {
+    setError(msg);
+    AccessibilityInfo.announceForAccessibility('Échec : ' + msg);
+  }
+
+  // --- Connexion par code : validé sur un appareil déjà connecté ---
+  const quick = useQuickConnect({
+    onAuthorized: (target, secret) => connect(target, (opts) => loginWithCode(target, secret, opts)),
+    onError: fail,
+  });
+
+  async function askCode(target) {
+    setError(null);
+    if (!target) {
+      fail("Saisis d'abord l'adresse du serveur.");
+      return;
+    }
+    const code = await quick.start(target);
+    if (code) {
+      AccessibilityInfo.announceForAccessibility(
+        `Ton code : ${spokenCode(code)}. Valide-le sur un appareil déjà connecté`
+      );
+    }
+  }
+
+  async function connect(target, open) {
     setError(null);
     setBusy(true);
     try {
@@ -115,16 +150,14 @@ export default function LoginScreen() {
         if (r.ok) altOpts = { altServer: alt, serverId: r.serverId };
         else altProblem = r.reason;
       }
-      await login(target, username.trim(), password, altOpts);
+      await open(altOpts);
       AccessibilityInfo.announceForAccessibility(
         altProblem
           ? `Connexion réussie. Adresse de secours non enregistrée : ${altProblem}`
           : 'Connexion réussie'
       );
     } catch (e) {
-      const msg = e.message || 'Échec de la connexion.';
-      setError(msg);
-      AccessibilityInfo.announceForAccessibility('Échec : ' + msg);
+      fail(e.message || 'Échec de la connexion.');
     } finally {
       setBusy(false);
     }
@@ -240,6 +273,52 @@ export default function LoginScreen() {
         )}
       </Pressable>
 
+      {quick.code ? (
+        <>
+          <Text style={styles.otherHeader} accessibilityRole="header">Ton code</Text>
+          <Text style={styles.code} accessibilityLabel={spokenCode(quick.code)}>
+            {quick.code}
+          </Text>
+          <Text style={styles.codeHelp}>
+            Sur un appareil déjà connecté à ton compte, ouvre JellyAccess : Réglages, Comptes,
+            « Connecter un autre appareil ». Ou, sur le site de ton serveur : ton profil, Quick
+            Connect. L'app se connecte toute seule dès que le code est validé, dans les 10 minutes.
+          </Text>
+          <Pressable
+            style={({ pressed }) => [styles.otherBtn, pressed && ui.pressed]}
+            onPress={() => {
+              tapFeedback();
+              quick.cancel();
+              AccessibilityInfo.announceForAccessibility('Connexion par code annulée');
+            }}
+            android_ripple={ui.ripple}
+            hitSlop={ui.hitSlop}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Annuler la connexion par code"
+          >
+            <Text style={styles.otherText} accessible={false}>Annuler</Text>
+          </Pressable>
+        </>
+      ) : (
+        <Pressable
+          style={({ pressed }) => [styles.otherBtn, styles.codeBtn, pressed && ui.pressed]}
+          onPress={() => {
+            tapFeedback();
+            checkAddress(askCode);
+          }}
+          disabled={busy}
+          android_ripple={ui.ripple}
+          hitSlop={ui.hitSlop}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Se connecter avec un code, sans mot de passe"
+          accessibilityState={{ disabled: busy }}
+        >
+          <Text style={styles.otherText} accessible={false}>Se connecter avec un code</Text>
+        </Pressable>
+      )}
+
       {/* Session expirée : les autres comptes sont proposés, c'est l'utilisateur qui choisit. */}
       {expired && otherAccounts.length ? (
         <>
@@ -329,4 +408,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   otherText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
+  codeBtn: { marginTop: spacing.lg, alignItems: 'center' },
+  code: { color: colors.text, fontSize: 40, fontWeight: '800', letterSpacing: 8 },
+  codeHelp: { color: colors.textDim, fontSize: 15, lineHeight: 22, marginVertical: spacing.md },
 });

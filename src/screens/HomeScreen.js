@@ -436,6 +436,15 @@ export default function HomeScreen({ navigation }) {
     );
   }
 
+  // « Prochains épisodes » : bouton sous « À suivre », sinon sous la première
+  // section du serveur. Pas hors ligne : la liste vient du serveur.
+  const upcomingAfter = offline
+    ? null
+    : (
+        shownSections.find((s) => s.kind === 'nextup') ||
+        shownSections.find((s) => s.kind !== 'newepisodes')
+      )?.key;
+
   return (
     <SectionList
       style={styles.list}
@@ -502,6 +511,19 @@ export default function HomeScreen({ navigation }) {
             <Text style={styles.offlineBtnText} accessible={false}>
               Vider la liste des nouveaux épisodes
             </Text>
+          </Pressable>
+        ) : section.key === upcomingAfter ? (
+          <Pressable
+            style={({ pressed }) => [styles.offlineBtn, pressed && ui.pressed]}
+            onPress={() => navigation.navigate('Upcoming')}
+            android_ripple={ui.ripple}
+            hitSlop={ui.hitSlop}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Prochains épisodes"
+            accessibilityHint="Dates de sortie des épisodes à venir de tes séries"
+          >
+            <Text style={styles.offlineBtnText} accessible={false}>Prochains épisodes</Text>
           </Pressable>
         ) : null
       }

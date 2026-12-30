@@ -37,6 +37,7 @@ import { usePictureInPictureLifecycle } from '../hooks/usePictureInPictureLifecy
 import { useMediaSegments } from '../hooks/useMediaSegments';
 import { usePlaybackProgress } from '../hooks/usePlaybackProgress';
 import { useSleepTimer } from '../hooks/useSleepTimer';
+import { useStillWatching } from '../hooks/useStillWatching';
 import { focusElement } from '../hooks/useA11yFocus';
 import {
   shortTime as formatTime,
@@ -50,6 +51,7 @@ import {
   pickResumeTicks,
   flushPendingProgress,
 } from '../utils/localProgress';
+import { applyRemembered, rememberTrack, rememberedTracks } from '../utils/seriesTracks';
 import { tapFeedback } from '../utils/haptics';
 import { onNetworkChange } from '../utils/connectivity';
 import { announce } from '../utils/announce';
@@ -219,6 +221,11 @@ export default function PlayerScreen({ route, navigation }) {
   // Source pour laquelle le choix a déjà été appliqué aux pistes du lecteur :
   // un re-buffering (nouveau « prêt ») ne réimpose pas le choix.
   const choiceAppliedRef = useRef(null);
+  // Change quand une piste est choisie à la main : l'épisode suivant, déjà
+  // préparé avec l'ancien choix, est préparé de nouveau.
+  const [tracksVersion, setTracksVersion] = useState(0);
+  // « Tu regardes toujours ? » : épisodes enchaînés sans aucun geste.
+  const still = useStillWatching();
   // Intention de lecture à conserver au prochain chargement (changement de
   // piste pendant une pause) ; null = lecture.
   const nextWantsPlayRef = useRef(null);
@@ -277,8 +284,9 @@ export default function PlayerScreen({ route, navigation }) {
     } catch {}
     if (statusRef.current === 'readyToPlay' && !advancingRef.current && !atEnd) {
       wantsPlayRef.current = false;
+      still.touch(); // une pause est un geste
     }
-  }, [isPlaying, player]);
+  }, [isPlaying, player, still]);
   // Dernière position connue de l'élément chargé : sert de repli quand le
   // lecteur natif n'est plus interrogeable (écran en cours de fermeture).
   const lastPosRef = useRef({ itemId: null, sec: 0 });
@@ -300,12 +308,13 @@ export default function PlayerScreen({ route, navigation }) {
       // de l'épisode quitté, à ne pas attribuer au suivant.
       if (t > 0 && !advancingRef.current) {
         lastPosRef.current = { itemId: loadedItemIdRef.current, sec: t };
+        still.tick(loadedItemIdRef.current, t, settingsRef.current.playbackSpeed);
       }
       updateSegmentAt(t);
       onTimeTickRef.current?.(t);
     });
     return () => sub.remove();
-  }, [player, updateSegmentAt]);
+  }, [player, updateSegmentAt, still]);
 
   const readPositionSec = useCallback(
     (itemId) => {
@@ -353,13 +362,17 @@ export default function PlayerScreen({ route, navigation }) {
     const metadata = buildMetadata(it);
     const startSec = (it.UserData?.PlaybackPositionTicks || 0) / api.TICKS_PER_SECOND;
     const adStream = api.findAudioDescriptionStream(it.MediaStreams);
+    // Pistes choisies à la main pour cette série : prioritaires.
+    const remembered = await rememberedTracks(a, it.SeriesId);
     if (d.isDownloaded(it.Id)) {
       // Fichier local : pas d'appel réseau bloquant (hors ligne possible). Seule
       // l'audiodescription est retenue ; elle sera appliquée aux pistes du
       // lecteur si le fichier contient bien les mêmes pistes que le serveur.
-      const choice = api.pickStreams(it.MediaStreams, null, {
-        preferAudioDescription: s.preferAudioDescription,
-      });
+      const choice = applyRemembered(
+        it.MediaStreams,
+        api.pickStreams(it.MediaStreams, null, { preferAudioDescription: s.preferAudioDescription }),
+        remembered
+      );
       return {
         source: { uri: d.localUriFor(it.Id), metadata },
         playSessionId: null,
@@ -367,15 +380,17 @@ export default function PlayerScreen({ route, navigation }) {
         mediaSourceId: null,
         startSeconds: startSec,
         adIndex: null,
-        choice: { ...NO_CHOICE, itemId: it.Id, audio: choice.audio },
+        choice: { ...NO_CHOICE, itemId: it.Id, audio: choice.audio, subtitle: choice.subtitle },
       };
     }
     // Pistes choisies d'après les flux de l'élément, les langues préférées du
     // compte Jellyfin et le réglage d'audiodescription.
     const config = await api.getUserConfiguration(a.server, a.token);
-    const choice = api.pickStreams(it.MediaStreams, config, {
-      preferAudioDescription: s.preferAudioDescription,
-    });
+    const choice = applyRemembered(
+      it.MediaStreams,
+      api.pickStreams(it.MediaStreams, config, { preferAudioDescription: s.preferAudioDescription }),
+      remembered
+    );
     if (await wantsAudioOnly()) {
       // Son seul : piste choisie (audiodescription comprise), sans vidéo.
       const pa = await api.resolveAudioOnlyPlayback(a.server, a.token, a.userId, it.Id, {
@@ -597,6 +612,9 @@ export default function PlayerScreen({ route, navigation }) {
     if (loadedSourceRef.current === source) return;
     loadedSourceRef.current = source;
     loadedItemIdRef.current = currentItemIdRef.current;
+    // Position connue dès maintenant : le point de reprise. Quitter avant la
+    // première seconde lue enverrait sinon 0 au serveur, et l'effacerait.
+    lastPosRef.current = { itemId: currentItemIdRef.current, sec: startSecondsRef.current };
     let cancelled = false;
     // Nouvelle source = lecture, sauf changement de piste demandé pendant une pause.
     wantsPlayRef.current = nextWantsPlayRef.current ?? true;
@@ -758,7 +776,7 @@ export default function PlayerScreen({ route, navigation }) {
     return () => {
       alive = false;
     };
-  }, [nextEpisode, prepareSource, markOffline]);
+  }, [nextEpisode, prepareSource, markOffline, tracksVersion]);
 
   // Serveur injoignable pendant la lecture : on vérifie s'il revient, toutes
   // les 45 s et à chaque changement de réseau (Wi-Fi, données mobiles), sans
@@ -1191,10 +1209,18 @@ export default function PlayerScreen({ route, navigation }) {
     // au flux du serveur (vidéo copiée), seul moyen d'imposer la piste.
     const stage = Math.max(currentFallbackStage(), playMethodRef.current === 'DirectPlay' ? 1 : 0);
     try {
-      await renegotiate({ stage, audio, subtitle });
+      return await renegotiate({ stage, audio, subtitle });
     } catch {
       AccessibilityInfo.announceForAccessibility('Changement de piste impossible, le serveur ne répond pas');
+      return false;
     }
+  }
+
+  // Piste choisie à la main : gardée pour les autres épisodes de la série.
+  function keepForSeries(kind, track) {
+    const seriesId = itemRef.current?.SeriesId;
+    if (!seriesId) return;
+    rememberTrack(authRef.current, seriesId, kind, track).then(() => setTracksVersion((n) => n + 1));
   }
 
   // Piste audio choisie dans le panneau. Flux du serveur (`server`) : en
@@ -1202,6 +1228,7 @@ export default function PlayerScreen({ route, navigation }) {
   // serveur prépare un flux avec cette piste. Fichier local : piste du lecteur.
   function pickAudio(track) {
     setPanel(null);
+    still.touch();
     const name = trackName(track, audioOptions.findIndex((o) => o.id === track.id));
     if (track.server) {
       const it = itemRef.current;
@@ -1218,11 +1245,14 @@ export default function PlayerScreen({ route, navigation }) {
             return;
           }
           applyChoice({ ...c, itemId: it.Id, audio: track.index });
+          keepForSeries('audio', track);
           AccessibilityInfo.announceForAccessibility(`Piste audio : ${name}`);
           return;
         }
       }
-      switchViaServer({ audio: track.index, subtitle: c.subtitle, label: `Piste audio : ${name}` });
+      switchViaServer({ audio: track.index, subtitle: c.subtitle, label: `Piste audio : ${name}` }).then(
+        (ok) => ok && keepForSeries('audio', track)
+      );
       return;
     }
     try {
@@ -1232,6 +1262,7 @@ export default function PlayerScreen({ route, navigation }) {
       trackChangeFailed(e);
       return;
     }
+    keepForSeries('audio', track);
     AccessibilityInfo.announceForAccessibility(`Piste audio : ${name}`);
   }
 
@@ -1245,6 +1276,7 @@ export default function PlayerScreen({ route, navigation }) {
   // Sous-titres choisis dans le panneau (null = aucun) : même logique que l'audio.
   function pickSubtitle(track) {
     setPanel(null);
+    still.touch();
     const name = track
       ? trackName(track, subtitleOptions.findIndex((o) => o.id === track.id))
       : null;
@@ -1267,11 +1299,14 @@ export default function PlayerScreen({ route, navigation }) {
             return;
           }
           applyChoice({ ...c, itemId: it.Id, subtitle: index });
+          keepForSeries('subtitle', track);
           AccessibilityInfo.announceForAccessibility(label);
           return;
         }
       }
-      switchViaServer({ audio: c.audio, subtitle: index, label });
+      switchViaServer({ audio: c.audio, subtitle: index, label }).then(
+        (ok) => ok && keepForSeries('subtitle', track)
+      );
       return;
     }
     try {
@@ -1281,6 +1316,7 @@ export default function PlayerScreen({ route, navigation }) {
       trackChangeFailed(e);
       return;
     }
+    keepForSeries('subtitle', track);
     AccessibilityInfo.announceForAccessibility(label);
   }
 
@@ -1451,6 +1487,7 @@ export default function PlayerScreen({ route, navigation }) {
           applyChoice(pre.choice || { ...NO_CHOICE, itemId: nextEp.Id });
           loadedSourceRef.current = pre.source;
           loadedItemIdRef.current = nextEp.Id;
+          lastPosRef.current = { itemId: nextEp.Id, sec: pre.startSeconds || 0 };
           await player.replaceAsync(pre.source);
           startPlayback(pre.startSeconds);
           preloadedRef.current = pre;
@@ -1518,6 +1555,19 @@ export default function PlayerScreen({ route, navigation }) {
       next = findNextDownloaded(d.downloads, itemRef.current);
       if (next) traceNext(`épisode suivant trouvé à la fin parmi les téléchargements : ${next.Id}`);
     }
+    if (s.autoPlayNext && next && still.episodeEnded(s.stillWatchingAfter)) {
+      // Retour 3 secondes avant la fin : « Lecture » (app, notification, casque)
+      // passe ces secondes, puis l'épisode suivant s'enchaîne normalement.
+      traceNext(`pause après ${s.stillWatchingAfter} épisodes sans geste`);
+      endedItemIdRef.current = null;
+      try {
+        player.currentTime = Math.max(0, (player.duration || 0) - 3);
+      } catch {}
+      stopNow(
+        `Tu regardes toujours ? Lecture en pause après ${s.stillWatchingAfter} épisodes. Appuie sur Lecture pour continuer`
+      );
+      return;
+    }
     if (s.autoPlayNext && next) {
       AccessibilityInfo.announceForAccessibility('Épisode suivant');
       advanceTo(next);
@@ -1526,7 +1576,7 @@ export default function PlayerScreen({ route, navigation }) {
       endWithoutNextRef.current = { itemId: curId, at: Date.now() };
       traceNext('fin sans épisode suivant connu, en attente');
     }
-  }, [advanceTo, sleepRef, stopNow]);
+  }, [advanceTo, sleepRef, stopNow, still, player]);
 
   // Suivant trouvé APRÈS la fin de l'épisode : enchaînement tout de suite, s'il
   // arrive dans les 2 minutes et que la lecture n'a pas été reprise entre-temps.
@@ -1564,6 +1614,7 @@ export default function PlayerScreen({ route, navigation }) {
   // « Épisode suivant » touché pendant un changement d'épisode déjà en cours :
   // on le dit, au lieu d'ignorer le geste sans rien annoncer.
   function requestEpisode(ep) {
+    still.touch();
     if (advancingRef.current) {
       AccessibilityInfo.announceForAccessibility("Changement d'épisode en cours");
       return;
@@ -1611,6 +1662,7 @@ export default function PlayerScreen({ route, navigation }) {
   };
 
   function togglePlay() {
+    still.touch();
     if (player.playing) {
       player.pause();
       wantsPlayRef.current = false;
@@ -1625,6 +1677,7 @@ export default function PlayerScreen({ route, navigation }) {
   // Plus d'annonce « Commandes affichées / masquées » : c'est le déplacement du
   // focus (effet plus bas) qui signale le changement, en lisant l'élément atteint.
   function toggleControls() {
+    still.touch();
     setPanel(null);
     setControlsVisible((v) => !v);
   }
@@ -1668,6 +1721,7 @@ export default function PlayerScreen({ route, navigation }) {
   // de position remonte lentement) : utilisé par les boutons ET par le balayage
   // de la barre de progression.
   function skip(seconds) {
+    still.touch();
     const target = Math.max(0, (player.currentTime || 0) + seconds);
     player.currentTime = target;
     AccessibilityInfo.announceForAccessibility(
@@ -1676,6 +1730,7 @@ export default function PlayerScreen({ route, navigation }) {
   }
 
   function seekTo(seconds) {
+    still.touch();
     try {
       player.currentTime = seconds;
     } catch {}
@@ -1712,14 +1767,16 @@ export default function PlayerScreen({ route, navigation }) {
     if (!player) return undefined;
     const sub = player.addListener('remoteCommand', (e) => {
       const r = remoteRef.current;
+      still.touch();
       console.log('[lecteur] bouton de la notification :', e?.command);
       if (e?.command === 'skipSegment') r.skipSegment();
       else if (e?.command === 'nextEpisode' && r.hasNext) r.requestNextEpisode();
     });
     return () => sub.remove();
-  }, [player]);
+  }, [player, still]);
 
   function setSpeed(rate) {
+    still.touch();
     player.playbackRate = rate;
     update({ playbackSpeed: rate });
     AccessibilityInfo.announceForAccessibility(`Vitesse ${rate}×`);

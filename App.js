@@ -31,6 +31,7 @@ import HomeScreen from './src/screens/HomeScreen';
 import LibraryScreen from './src/screens/LibraryScreen';
 import LibraryItemsScreen from './src/screens/LibraryItemsScreen';
 import DetailScreen from './src/screens/DetailScreen';
+import UpcomingScreen from './src/screens/UpcomingScreen';
 import SearchScreen from './src/screens/SearchScreen';
 import DownloadsScreen from './src/screens/DownloadsScreen';
 import DownloadFolderScreen from './src/screens/DownloadFolderScreen';
@@ -144,6 +145,7 @@ function HomeStack() {
   return (
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="HomeMain" component={HomeScreen} options={{ title: 'Accueil' }} />
+      <Stack.Screen name="Upcoming" component={UpcomingScreen} options={{ title: 'Prochains épisodes' }} />
       <Stack.Screen name="LibraryItems" component={LibraryItemsScreen} />
       <Stack.Screen name="Detail" component={DetailScreen} />
       {/* Fiche hors ligne d'une série : ses épisodes téléchargés. */}

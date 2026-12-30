@@ -17,6 +17,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import * as api from '../api/jellyfin';
+import { initDeviceId } from '../utils/deviceId';
 
 const AuthContext = createContext(null);
 const LEGACY_KEY = 'jellyaccess.auth'; // ancien format mono-compte
@@ -26,6 +27,12 @@ const ACTIVE_KEY = 'jellyaccess.activeUser';
 // Lit les comptes enregistrés. `storageError` signale un stockage chiffré (SecureStore) illisible
 // (l'utilisateur doit alors se reconnecter, et on le lui dit).
 async function loadAccounts() {
+  const loaded = await readAccounts();
+  await initDeviceId(loaded.accounts); // avant toute requête au serveur
+  return loaded;
+}
+
+async function readAccounts() {
   let storageError = false;
   try {
     const raw = await SecureStore.getItemAsync(ACCOUNTS_KEY);
@@ -123,9 +130,9 @@ export function AuthProvider({ children }) {
     if (nextActive) await SecureStore.setItemAsync(ACTIVE_KEY, nextActive);
   }, []);
 
-  const login = useCallback(
-    async (server, username, password, { altServer, serverId } = {}) => {
-      const result = await api.authenticate(server, username, password);
+  // `result` : { token, userId, userName } donné par le serveur.
+  const openSession = useCallback(
+    async (server, result, { altServer, serverId } = {}) => {
       // Nouveau compte, ou reconnexion d'un compte expiré (la marque disparaît).
       const next = { server: server.replace(/\/$/, ''), ...result };
       // Adresse de secours : la nouvelle, sinon celle déjà connue du compte.
@@ -142,6 +149,19 @@ export function AuthProvider({ children }) {
       return next;
     },
     [persist]
+  );
+
+  const login = useCallback(
+    async (server, username, password, opts) =>
+      openSession(server, await api.authenticate(server, username, password), opts),
+    [openSession]
+  );
+
+  // Connexion par code (Quick Connect), une fois le code validé ailleurs.
+  const loginWithCode = useCallback(
+    async (server, secret, opts) =>
+      openSession(server, await api.authenticateWithCode(server, secret), opts),
+    [openSession]
   );
 
   const switchAccount = useCallback(
@@ -236,6 +256,7 @@ export function AuthProvider({ children }) {
       expiredAccount,
       storageError,
       login,
+      loginWithCode,
       logout,
       switchAccount,
       beginAddAccount,
@@ -253,6 +274,7 @@ export function AuthProvider({ children }) {
       expiredAccount,
       storageError,
       login,
+      loginWithCode,
       logout,
       switchAccount,
       beginAddAccount,

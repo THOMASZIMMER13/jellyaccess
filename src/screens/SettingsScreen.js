@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings, BITRATE_OPTIONS } from '../context/SettingsContext';
 import { useA11yFocus } from '../hooks/useA11yFocus';
 import { useLibraryScan } from '../hooks/useLibraryScan';
+import { STILL_WATCHING_OPTIONS } from '../hooks/useStillWatching';
 import { requestNewEpisodesCheck } from '../utils/newEpisodes';
 import { requestSmartDownloadsRun } from '../utils/smartDownloads';
 import { requestNotificationPermission } from '../background/newEpisodesTask';
@@ -23,6 +24,7 @@ import {
 } from '../utils/updater';
 import { announce } from '../utils/announce';
 import AboutSection from '../components/AboutSection';
+import AuthorizeDevice from '../components/AuthorizeDevice';
 import BackupSection from '../components/BackupSection';
 import { colors, spacing, isLight, ui } from '../theme';
 
@@ -612,6 +614,8 @@ export default function SettingsScreen() {
           </>
         ) : null}
 
+        {auth ? <AuthorizeDevice auth={auth} /> : null}
+
         <Toggle
           label="Synchroniser mes réglages"
           hint="Partager mes réglages entre tous mes appareils, via le serveur Jellyfin"
@@ -659,6 +663,20 @@ export default function SettingsScreen() {
           value={settings.autoPlayNext}
           onValueChange={(v) => update({ autoPlayNext: v })}
         />
+        <Row
+          label="Tu regardes toujours ?"
+          hint="Met la lecture en pause après plusieurs épisodes enchaînés sans aucun geste, si tu t'endors"
+        >
+          <Chips
+            options={STILL_WATCHING_OPTIONS.map((v) => ({ value: v }))}
+            selected={settings.stillWatchingAfter || 0}
+            onSelect={(v) => update({ stillWatchingAfter: v })}
+            labelFor={(o) => (o.value ? `${o.value} épisodes` : 'Jamais')}
+            a11yFor={(o) =>
+              o.value ? `Pause après ${o.value} épisodes sans geste` : 'Ne jamais mettre en pause'
+            }
+          />
+        </Row>
         <Toggle
           label="Supprimer après visionnage"
           hint="Effacer un épisode téléchargé une fois terminé, pour libérer de l'espace"

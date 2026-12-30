@@ -10,7 +10,11 @@ const DEVICE = Platform.OS === 'ios' ? 'iPhone' : 'Android';
 // Identifiant d'appareil envoyé à Jellyfin, PROPRE à l'app Android : le serveur
 // distingue les appareils (sessions, reprise, transcodages) par cet identifiant.
 // L'ancien « jellyaccess-ios » faisait passer l'Android pour l'iPhone.
-const DEVICE_ID = 'jellyaccess-android';
+// Propre à chaque installation : voir utils/deviceId, qui le fixe au démarrage.
+let deviceId = 'jellyaccess-android';
+export function setDeviceId(id) {
+  if (id) deviceId = id;
+}
 // Version déclarée au serveur (tableau de bord Jellyfin) : celle de l'app,
 // lue dans app.json — une seule source, plus de valeur recopiée à la main.
 const VERSION = appConfig?.expo?.version || '0.0.0';
@@ -35,7 +39,7 @@ function notifyUnauthorized(token) {
 
 function authHeader(token) {
   // Jellyfin attend un en-tête d'autorisation formaté, avec le token si connecté.
-  let h = `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${DEVICE_ID}", Version="${VERSION}"`;
+  let h = `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${deviceId}", Version="${VERSION}"`;
   if (token) h += `, Token="${token}"`;
   return h;
 }
@@ -320,6 +324,53 @@ export async function authenticate(server, username, password) {
   return { token: data.AccessToken, userId: data.User.Id, userName: data.User.Name };
 }
 
+// --- Connexion par code (Quick Connect de Jellyfin) ---
+
+/** Demande un code à six chiffres. Renvoie { code, secret }. */
+export async function startQuickConnect(server) {
+  try {
+    const r = await request(server, '/QuickConnect/Initiate', { method: 'POST', timeoutMs: 10000 });
+    if (r?.Code && r.Secret) return { code: r.Code, secret: r.Secret };
+  } catch (e) {
+    if (e.offline) throw e;
+  }
+  throw new Error("Ce serveur n'accepte pas la connexion par code. Utilise ton mot de passe.");
+}
+
+/** Le code a-t-il été validé ? Lève une erreur s'il a expiré. */
+export async function quickConnectAuthorized(server, secret) {
+  const q = new URLSearchParams({ secret }).toString();
+  const r = await request(server, `/QuickConnect/Connect?${q}`, { timeoutMs: 10000 });
+  return !!r?.Authenticated;
+}
+
+/** Ouvre la session une fois le code validé (même résultat que `authenticate`). */
+export async function authenticateWithCode(server, secret) {
+  const data = await request(normalizeServer(server), '/Users/AuthenticateWithQuickConnect', {
+    method: 'POST',
+    body: { Secret: secret },
+  });
+  return { token: data.AccessToken, userId: data.User.Id, userName: data.User.Name };
+}
+
+/** Valide le code affiché par un AUTRE appareil : il se connecte à ce compte. */
+export async function authorizeQuickConnect(server, token, code) {
+  // Demandé d'abord : code désactivé et session expirée donnent la même erreur.
+  if ((await request(server, '/QuickConnect/Enabled', { timeoutMs: 10000 })) !== true) {
+    throw new Error("Ton serveur n'accepte pas la connexion par code.");
+  }
+  try {
+    const ok = await request(server, `/QuickConnect/Authorize?code=${encodeURIComponent(code)}`, {
+      method: 'POST',
+      token,
+    });
+    if (ok === true) return;
+  } catch (e) {
+    if (e.offline || e.sessionExpired) throw e;
+  }
+  throw new Error("Code inconnu ou expiré. Vérifie-le sur l'autre appareil.");
+}
+
 // Vérifie qu'un jeton est toujours accepté (avant de déclarer une session
 // expirée sur la foi d'un seul 401). Renvoie :
 //  - 'valid'       : le jeton fonctionne (401 ponctuel, on ne fait rien) ;
@@ -491,10 +542,28 @@ export function getSeasons(server, token, userId, seriesId) {
   );
 }
 
+// Épisodes qui ont un fichier. Le serveur peut aussi lister des épisodes
+// annoncés ou manquants (Jellyfin 12, extension TMDb) : rien à lire ni à
+// télécharger, ils n'ont leur place que dans « Prochains épisodes ».
+const withFile = (list) => (list || []).filter((e) => e.LocationType !== 'Virtual');
+
 export function getEpisodes(server, token, userId, seriesId, seasonId) {
   const q = new URLSearchParams({ UserId: userId, SeasonId: seasonId, Fields: 'Overview,MediaSources' }).toString();
   return request(server, `/Shows/${seriesId}/Episodes?${q}`, { token }).then((r) =>
-    (r.Items || []).map((e) => (e.SeasonName ? { ...e, SeasonName: frenchSeasonName(e.SeasonName) } : e))
+    withFile(r.Items).map((e) => (e.SeasonName ? { ...e, SeasonName: frenchSeasonName(e.SeasonName) } : e))
+  );
+}
+
+/** Épisodes à venir des séries du serveur, du plus proche au plus lointain. */
+export function getUpcoming(server, token, userId, { signal } = {}) {
+  const q = new URLSearchParams({
+    userId,
+    limit: '200',
+    enableImages: 'false',
+    enableUserData: 'false',
+  }).toString();
+  return request(server, `/Shows/Upcoming?${q}`, { token, signal }).then((r) =>
+    (r?.Items || []).filter((e) => e.SeriesId)
   );
 }
 
@@ -535,7 +604,7 @@ export function makeTrickplay(server, token, item) {
       const sheet = Math.floor(idx / perSheet);
       const cell = idx % perSheet;
       return {
-        uri: `${base}/Videos/${item.Id}/Trickplay/${width}/${sheet}.jpg?api_key=${token}`,
+        uri: `${base}/Videos/${item.Id}/Trickplay/${width}/${sheet}.jpg?ApiKey=${token}`, // « api_key » : refusé par Jellyfin 12
         col: cell % cols,
         row: Math.floor(cell / cols),
       };
@@ -759,7 +828,7 @@ export function getRecentEpisodes(server, token, userId, { limit = 100, signal }
     EnableUserData: 'true',
   }).toString();
   return request(server, `/Users/${userId}/Items?${q}`, { token, signal, timeoutMs: 15000 }).then(
-    (r) => r?.Items || []
+    (r) => withFile(r?.Items)
   );
 }
 
@@ -767,7 +836,7 @@ export function getRecentEpisodes(server, token, userId, { limit = 100, signal }
 export function getSeriesEpisodes(server, token, userId, seriesId) {
   const q = new URLSearchParams({ UserId: userId, Fields: 'MediaSources', EnableUserData: 'true' }).toString();
   return request(server, `/Shows/${seriesId}/Episodes?${q}`, { token, timeoutMs: 20000 }).then(
-    (r) => r?.Items || []
+    (r) => withFile(r?.Items)
   );
 }
 
@@ -912,6 +981,11 @@ export function findAudioDescriptionStream(streams) {
         s.Type === 'Audio' && AUDIO_DESCRIPTION_RE.test(`${s.DisplayTitle || ''} ${s.Title || ''}`)
     ) || null
   );
+}
+
+/** Ce nom de piste désigne-t-il une audiodescription ? */
+export function isAudioDescription(name) {
+  return AUDIO_DESCRIPTION_RE.test(name || '');
 }
 
 /**
@@ -1117,7 +1191,7 @@ const AUDIO_ONLY_BITRATE = 128000;
 /** Flux HLS « son seul » (lecture en ligne, avec avance et recul). */
 export function audioOnlyStreamUrl(server, itemId, { mediaSourceId, playSessionId, audioStreamIndex } = {}) {
   const p = new URLSearchParams({
-    DeviceId: DEVICE_ID,
+    DeviceId: deviceId,
     MediaSourceId: mediaSourceId || itemId,
     AudioCodec: 'aac',
     AudioBitRate: String(AUDIO_ONLY_BITRATE),
@@ -1162,7 +1236,7 @@ export async function resolveAudioOnlyPlayback(server, token, userId, itemId, { 
 /** Téléchargement « son seul » : MP3 stéréo 128 kb/s (avance et recul fiables). */
 export function audioOnlyDownloadUrl(server, itemId, { audioStreamIndex = null } = {}) {
   const p = new URLSearchParams({
-    DeviceId: DEVICE_ID,
+    DeviceId: deviceId,
     AudioCodec: 'mp3',
     AudioBitRate: String(AUDIO_ONLY_BITRATE),
     MaxAudioChannels: '2',
@@ -1197,7 +1271,7 @@ export function downloadUrl(
     return `${base}/Videos/${itemId}/stream?static=true`;
   }
   const params = new URLSearchParams({
-    DeviceId: DEVICE_ID,
+    DeviceId: deviceId,
     VideoCodec: 'hevc,h264',
     AudioCodec: 'aac,mp3',
     AllowVideoStreamCopy: 'true',
@@ -1266,7 +1340,7 @@ export function reportProgress(
 // Transcode) — en lecture directe, il n'y a aucun ffmpeg à arrêter.
 export function stopActiveEncoding(server, token, playSessionId) {
   if (!playSessionId) return Promise.resolve(false);
-  const q = new URLSearchParams({ deviceId: DEVICE_ID, playSessionId }).toString();
+  const q = new URLSearchParams({ deviceId, playSessionId }).toString();
   return request(server, `/Videos/ActiveEncodings?${q}`, { method: 'DELETE', token })
     .then(() => true)
     .catch(() => false);

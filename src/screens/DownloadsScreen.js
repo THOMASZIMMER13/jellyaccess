@@ -1,12 +1,13 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, SectionList, Pressable, StyleSheet, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { useDownloads, useAllDownloadProgress } from '../context/DownloadContext';
+import { useDownloads, useAllDownloadProgress, useDownloadRate } from '../context/DownloadContext';
 import { useItemActions } from '../hooks/useItemActions';
 import { useActionMenu } from '../context/ActionMenuContext';
 import { rotorActions, runRotorAction } from '../utils/rotorActions';
 import MediaCard from '../components/MediaCard';
 import { QUEUED } from '../utils/downloadQueue';
+import { etaText, secondsLeft } from '../utils/downloadEta';
 import FolderCard from '../components/FolderCard';
 import ProgressBar from '../components/ProgressBar';
 import { useScreenFocus } from '../hooks/useA11yFocus';
@@ -63,6 +64,10 @@ export default function DownloadsScreen({ navigation }) {
   } = useDownloads();
   // Seul écran qui suit TOUTES les progressions (bridées à 1 fois par seconde).
   const progress = useAllDownloadProgress();
+  const rateOf = useDownloadRate();
+  // « encore 4 minutes » pour ces téléchargements réunis ; '' si on ne sait pas.
+  const timeLeft = (ids) =>
+    etaText(secondsLeft(ids.map((id) => progress[id] ?? -1), ids.map((id) => rateOf(id))));
   // Focus TalkBack : ligne « Stockage utilisé » à l'ouverture, carte ouverte au retour.
   const { titleRef, refFor, markOpened, focusCard } = useScreenFocus();
   // « Marquer comme vu / non vu » sur les films (hors ligne : gardé sur le téléphone).
@@ -135,7 +140,9 @@ export default function DownloadsScreen({ navigation }) {
   function renderActiveSingle(id) {
     const p = progress[id] ?? -1;
     const waiting = p === QUEUED;
-    const pctText = p >= 0 ? `${Math.round(p * 100)} %` : waiting ? 'En attente' : 'En cours…';
+    const left = p >= 0 ? timeLeft([id]) : '';
+    const pctText =
+      p >= 0 ? `${Math.round(p * 100)} %${left ? `, ${left}` : ''}` : waiting ? 'En attente' : 'En cours…';
     const name = displayName(activeItems[id]);
     return (
       <View key={id} style={styles.activeItem}>
@@ -149,7 +156,11 @@ export default function DownloadsScreen({ navigation }) {
           // Version LUE par paliers de 10 % (comme les cartes) : TalkBack ne
           // relit pas la ligne focalisée à chaque point.
           accessibilityLabel={`${name || 'Téléchargement'} : ${
-            p >= 0 ? `${Math.floor(p * 10) * 10} pour cent` : waiting ? 'en attente' : 'en cours'
+            p >= 0
+              ? `${Math.floor(p * 10) * 10} pour cent${left ? `, ${left}` : ''}`
+              : waiting
+                ? 'en attente'
+                : 'en cours'
           }`}
         >
           {pctText}
@@ -182,8 +193,11 @@ export default function DownloadsScreen({ navigation }) {
       n > 1 ? 's' : ''
     }`;
     const what = p === QUEUED ? 'En attente' : 'En cours';
-    const visible = `${g.series} : ${restants}\n${what} : ${epLabel(current.item)}${p >= 0 ? `, ${Math.round(p * 100)} %` : ''}`;
-    const a11y = `${g.series} : ${restants}. ${what} : ${epLabel(current.item)}${
+    // Pour TOUS les épisodes de la file, supposés de taille voisine.
+    const eta = timeLeft(ids);
+    const left = eta ? `, ${eta}${n > 1 ? ' en tout' : ''}` : '';
+    const visible = `${g.series} : ${restants}${left}\n${what} : ${epLabel(current.item)}${p >= 0 ? `, ${Math.round(p * 100)} %` : ''}`;
+    const a11y = `${g.series} : ${restants}${left}. ${what} : ${epLabel(current.item)}${
       p >= 0 ? `, ${Math.floor(p * 10) * 10} pour cent` : ''
     }`;
     const open = !!openGroups[g.key];

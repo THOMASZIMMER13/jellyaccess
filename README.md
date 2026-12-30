@@ -69,6 +69,10 @@ vérifie la taille, le paquet et la signature du fichier reçu.
   possible (hors ligne compris).
 - **Son seul, sans image** : en lecture (toujours, ou hors Wi-Fi) et en
   téléchargement (MP3 d'environ 20 Mo par épisode de 20 minutes).
+- **Piste gardée par série** : l'audio ou les sous-titres choisis à la main sont
+  repris aux épisodes suivants.
+- **Tu regardes toujours ?** (réglable, désactivé au départ) : pause après
+  plusieurs épisodes enchaînés sans aucun geste.
 - **Présentation au démarrage** : titre, reprise (« reprise à 4 min 37 ») et,
   au choix, résumé, annoncés quand la lecture commence.
 - **Notification et écran verrouillé** : Passer l'intro, Épisode suivant,
@@ -92,9 +96,14 @@ vérifie la taille, le paquet et la signature du fichier reçu.
   heures selon Android) et téléchargement automatique des nouveaux épisodes des
   séries favorites, en Wi-Fi.
 
+**Prochains épisodes**
+- Dates de sortie des épisodes à venir, jour par jour (bouton sous « À suivre »),
+  si le serveur les connaît. Avec Jellyfin 12 : extension TMDb, option « Create
+  unaired (upcoming) episodes ».
+
 **Téléchargements hors ligne**
 - Par épisode, saison ou série entière, avec progression (bouton, carte,
-  onglet Téléchargements, « 3 sur 15 épisodes téléchargés »).
+  onglet Téléchargements, « 3 sur 15 épisodes téléchargés ») et temps restant.
 - File d'attente gérée par l'app : de 1 à 4 téléchargements simultanés
   (réglage), démarrages espacés pour ménager le serveur, nouvel essai
   automatique après une erreur passagère, file conservée après fermeture.
@@ -115,6 +124,8 @@ vérifie la taille, le paquet et la signature du fichier reçu.
 
 **Comptes, réseau et réglages**
 - Plusieurs comptes mémorisés (jetons chiffrés), bascule instantanée.
+- **Connexion par code** (Quick Connect), sans mot de passe ; et validation du code
+  d'un autre appareil depuis les Réglages.
 - **Adresse de secours** du serveur (par exemple l'adresse locale) : l'app
   choisit seule celle qui répond, en préférant l'adresse locale, et vérifie que
   c'est bien le même serveur Jellyfin.

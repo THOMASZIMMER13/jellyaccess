@@ -42,6 +42,8 @@ import { useSettings } from './SettingsContext';
 import { reconcileFromServer } from '../utils/statusStore';
 import { shouldRefresh } from '../utils/freshness';
 import { announce } from '../utils/announce';
+import { createEta } from '../utils/downloadEta';
+import { applyRemembered, rememberedTracks } from '../utils/seriesTracks';
 import { frenchSeasonName } from '../utils/mediaUtils';
 import {
   pickNext,
@@ -73,18 +75,23 @@ function logWarn(what, e) {
 // Mises à jour immuables (nouvel objet à chaque changement) pour que
 // useSyncExternalStore détecte les changements par simple comparaison.
 function createProgressStore() {
+  const eta = createEta(); // vitesses, pour le temps restant
   let values = {};
   const listeners = new Set();
   const notify = () => listeners.forEach((l) => l());
   return {
     get: (id) => values[id],
     getAll: () => values,
+    sample: eta.update, // chaque mesure, sans le bridage de l'affichage
+    rate: eta.rate,
     set(id, v) {
+      if (!(v >= 0)) eta.remove(id); // en attente, ou taille inconnue
       if (values[id] === v) return;
       values = { ...values, [id]: v };
       notify();
     },
     remove(id) {
+      eta.remove(id);
       if (!(id in values)) return;
       const next = { ...values };
       delete next[id];
@@ -414,6 +421,7 @@ export function DownloadProvider({ children }) {
           const v = bytesTotal > 0 ? bytesDownloaded / bytesTotal : -1;
           const last = lastPubRef.current.get(id);
           const now = Date.now();
+          store.sample(id, v, now);
           if (last) {
             if (v < 0 && last.v < 0) return;
             if (v >= 0 && last.v >= 0 && (Math.abs(v - last.v) < MIN_STEP || now - last.at < MIN_INTERVAL_MS)) {
@@ -809,9 +817,12 @@ export function DownloadProvider({ children }) {
         if (!keepOriginal) {
           const config = await api.getUserConfiguration(auth.server, auth.token);
           const streams = source.MediaSources?.[0]?.MediaStreams || source.MediaStreams || [];
-          audioStreamIndex = api.pickDownloadAudio(streams, config, {
+          const auto = api.pickDownloadAudio(streams, config, {
             preferAudioDescription: adRef.current,
           });
+          // Piste choisie à la main pour cette série : prioritaire.
+          const remembered = await rememberedTracks(auth, item.SeriesId);
+          audioStreamIndex = applyRemembered(streams, { audio: auto, subtitle: null }, remembered).audio;
           console.log('[téléchargement] conversion, piste audio', item.Id, audioStreamIndex);
         }
         const url = audioOnly
@@ -1230,6 +1241,11 @@ export function useItemProgress(itemId) {
   const store = useContext(DownloadProgressContext);
   const getSnapshot = useCallback(() => (itemId ? store.get(itemId) : undefined), [store, itemId]);
   return useSyncExternalStore(store.subscribe, getSnapshot);
+}
+
+/** Vitesse d'un téléchargement (id) → part du fichier par seconde, 0 si inconnue. */
+export function useDownloadRate() {
+  return useContext(DownloadProgressContext).rate;
 }
 
 /** Toutes les progressions en cours ({ [itemId]: valeur }) — onglet Téléchargements. */

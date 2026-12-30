@@ -24,6 +24,7 @@ const RECORDER_TOKEN_KEY = 'jellyaccess.recorderToken';
 export const DEFAULTS = {
   playbackSpeed: 1.0,
   autoPlayNext: true, // enchaîner l'épisode suivant automatiquement
+  stillWatchingAfter: 0, // « Tu regardes toujours ? » après N épisodes sans geste (0 = jamais)
   preferAudioDescription: true, // choisir une piste « audiodescription » si présente
   skipForwardSeconds: 30,
   skipBackwardSeconds: 15,
