@@ -32,6 +32,8 @@ export default function AuthorizeDevice({ auth }) {
       setCode('');
       say(`Appareil connecté au compte ${auth.userName}`);
     } catch (e) {
+      // Code refusé : champ vidé, prêt pour une nouvelle saisie. Réseau coupé : gardé.
+      if (!e.offline) setCode('');
       say(e.message, true);
     } finally {
       setBusy(false);
