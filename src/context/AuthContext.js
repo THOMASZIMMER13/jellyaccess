@@ -169,20 +169,30 @@ export function AuthProvider({ children }) {
     [accounts, activeId, persist]
   );
 
-  // Adresse de secours d'un compte (vide = retirée). `serverId` : identifiant
-  // du serveur vérifié (checkSameServer).
-  const setAltServer = useCallback(
-    async (userId, altServer, serverId) => {
+  // Adresses de secours de plusieurs comptes, en UNE écriture (import d'une
+  // sauvegarde) : [{ userId, altServer, serverId }].
+  const setAltServers = useCallback(
+    async (entries) => {
       const next = accountsRef.current.map((a) => {
-        if (a.userId !== userId) return a;
+        const e = entries.find((x) => x.userId === a.userId);
+        if (!e) return a;
         const rest = { ...a };
         delete rest.altServer;
         delete rest.serverId;
-        return altServer ? { ...rest, altServer, serverId: serverId || a.serverId || null } : rest;
+        return e.altServer
+          ? { ...rest, altServer: e.altServer, serverId: e.serverId || a.serverId || null }
+          : rest;
       });
       await persist(next, activeIdRef.current);
     },
     [persist]
+  );
+
+  // Adresse de secours d'un compte (vide = retirée). `serverId` : identifiant
+  // du serveur vérifié (checkSameServer).
+  const setAltServer = useCallback(
+    (userId, altServer, serverId) => setAltServers([{ userId, altServer, serverId }]),
+    [setAltServers]
   );
 
   // « Se déconnecter » = retirer le compte actif.
@@ -232,6 +242,7 @@ export function AuthProvider({ children }) {
       cancelAddAccount,
       removeAccount,
       setAltServer,
+      setAltServers,
       handleExpiredSession,
     }),
     [
@@ -248,6 +259,7 @@ export function AuthProvider({ children }) {
       cancelAddAccount,
       removeAccount,
       setAltServer,
+      setAltServers,
       handleExpiredSession,
     ]
   );

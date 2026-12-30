@@ -9,6 +9,8 @@ import android.os.Build
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 
 // GET_SIGNATURES en plus : sans lui, Android 9 ne lit pas la signature d'un
@@ -21,6 +23,8 @@ private const val ARCHIVE_FLAGS =
  * Ce que React Native ne sait pas dire des applications Android :
  *  - lire le paquet, la version et la signature d'un APK AVANT de l'installer ;
  *  - savoir si une application est installée, et l'ouvrir.
+ * Et lire ou écrire un fichier texte choisi dans la fenêtre d'Android, où qu'il
+ * soit : expo-file-system refuse Drive et les autres apps de stockage.
  * Ce module ne télécharge et n'installe rien. Les règles (quelle signature est
  * acceptée) sont dans src/utils/apkCheck.js, avec leurs tests.
  */
@@ -59,6 +63,28 @@ class JellyAccessAppsModule : Module() {
       path
         ?.let { context.packageManager.getPackageArchiveInfo(it, ARCHIVE_FLAGS) }
         ?.let { describe(it) }
+    }
+
+    /** Texte d'un document (content://), refusé au-delà de `maxBytes`. */
+    AsyncFunction("readText") { uri: String, maxBytes: Int ->
+      val input = context.contentResolver.openInputStream(Uri.parse(uri)) ?: throw IOException("Lecture impossible")
+      input.use {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+          val count = it.read(buffer)
+          if (count < 0) break
+          out.write(buffer, 0, count)
+          if (out.size() > maxBytes) throw IOException("Fichier trop gros")
+        }
+        out.toString("UTF-8")
+      }
+    }
+
+    /** Remplace le contenu d'un document (content://) par ce texte. */
+    AsyncFunction("writeText") { uri: String, text: String ->
+      val output = context.contentResolver.openOutputStream(Uri.parse(uri), "wt") ?: throw IOException("Écriture impossible")
+      output.use { it.write(text.toByteArray()) }
     }
   }
 

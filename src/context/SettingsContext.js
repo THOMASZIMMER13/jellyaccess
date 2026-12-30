@@ -21,7 +21,7 @@ const KEY = 'jellyaccess.settings';
 // (SecureStore), jamais dans le blob AsyncStorage en clair ni sur le serveur.
 const RECORDER_TOKEN_KEY = 'jellyaccess.recorderToken';
 
-const DEFAULTS = {
+export const DEFAULTS = {
   playbackSpeed: 1.0,
   autoPlayNext: true, // enchaîner l'épisode suivant automatiquement
   preferAudioDescription: true, // choisir une piste « audiodescription » si présente

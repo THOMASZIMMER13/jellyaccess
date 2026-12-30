@@ -119,6 +119,9 @@ vérifie la taille, le paquet et la signature du fichier reçu.
   choisit seule celle qui répond, en préférant l'adresse locale, et vérifie que
   c'est bien le même serveur Jellyfin.
 - Synchronisation des réglages entre appareils via le serveur.
+- **Sauvegarde** : réglages, adresses de secours et, au choix, playlists TV exportés
+  dans un fichier, puis importés après lecture des changements. Jamais de mot de
+  passe ni de jeton dans ce fichier.
 - **Actualisation des médiathèques** du serveur depuis les Réglages (compte
   administrateur) : toutes ou une seule, avec progression annoncée.
 - **Diagnostic** : journal de l'app consultable, partageable et effaçable depuis

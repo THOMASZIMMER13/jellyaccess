@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AccessibilityInfo } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
+import { nativeApps } from '../utils/apkCheck';
 
 const LiveTVContext = createContext(null);
 // Anciennes clés AsyncStorage : lues UNE fois pour la migration vers les fichiers.
@@ -23,6 +24,7 @@ const EPG_FILE = `${DIR}epg.json`;
 // Délais maximaux d'import (téléchargement ET lecture du contenu).
 const PLAYLIST_TIMEOUT_MS = 20000;
 const EPG_TIMEOUT_MS = 40000; // un guide XMLTV pèse souvent des dizaines de Mo
+const MAX_PLAYLIST_BYTES = 50 * 1024 * 1024; // fichier ouvert avec JellyAccess
 
 // Fenêtre utile du guide : programmes finissant après « maintenant − 2 h » et
 // commençant avant « maintenant + 48 h ». Le reste n'est jamais affiché.
@@ -342,10 +344,14 @@ export function LiveTVProvider({ children }) {
   );
 
   // Fichier local : file:// ou content:// (fichier ouvert depuis une autre app
-  // Android), tous deux lisibles par expo-file-system.
+  // Android). expo-file-system ne lit que les content:// du stockage du
+  // téléphone, pas ceux de Drive, d'un mail… : module natif pour ceux-là.
   const importFromUri = useCallback(
     async (uri, name) => {
-      const text = await FileSystem.readAsStringAsync(uri);
+      const native = uri.startsWith('content://') ? nativeApps() : null;
+      const text = native
+        ? await native.readText(uri, MAX_PLAYLIST_BYTES)
+        : await FileSystem.readAsStringAsync(uri);
       return importText(text, name || 'Fichier M3U');
     },
     [importText]
@@ -358,6 +364,18 @@ export function LiveTVProvider({ children }) {
       return importText(text, name);
     },
     [importText]
+  );
+
+  // Playlists d'une sauvegarde ([{ name, channels }], déjà vérifiées par
+  // utils/backup) : ajoutées, sans changer celle qui est affichée.
+  const addPlaylists = useCallback(
+    (list) => {
+      const added = list.map((p) => ({ id: newId(), name: p.name, channels: p.channels }));
+      const next = [...playlistsRef.current, ...added];
+      playlistsRef.current = next;
+      persist(next, activeId || next[0]?.id || null);
+    },
+    [activeId, persist]
   );
 
   const switchPlaylist = useCallback(
@@ -481,6 +499,7 @@ export function LiveTVProvider({ children }) {
       importText,
       importFromUri,
       importFromUrl,
+      addPlaylists,
       switchPlaylist,
       removePlaylist,
       importEpg,
@@ -499,6 +518,7 @@ export function LiveTVProvider({ children }) {
       ready,
       importText,
       importFromUri,
+      addPlaylists,
       switchPlaylist,
       removePlaylist,
       importEpg,

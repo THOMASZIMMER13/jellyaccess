@@ -23,6 +23,7 @@ import {
 } from '../utils/updater';
 import { announce } from '../utils/announce';
 import AboutSection from '../components/AboutSection';
+import BackupSection from '../components/BackupSection';
 import { colors, spacing, isLight, ui } from '../theme';
 
 // Champs texte du service d'enregistrement, enregistrés en fin de saisie.
@@ -941,6 +942,13 @@ export default function SettingsScreen() {
           {libScan.message ? (
             <Text style={[styles.displayInfo, libScan.error && styles.warn]}>{libScan.message}</Text>
           ) : null}
+        </Section>
+      ) : null}
+
+      {/* ------- SAUVEGARDE ------- */}
+      {Platform.OS === 'android' ? (
+        <Section title="Sauvegarde" k="sauvegarde" open={open} onToggle={toggle}>
+          <BackupSection />
         </Section>
       ) : null}
 
