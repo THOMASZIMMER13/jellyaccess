@@ -124,6 +124,8 @@ vérifie la taille, le paquet et la signature du fichier reçu.
 
 **Comptes, réseau et réglages**
 - Plusieurs comptes mémorisés (jetons chiffrés), bascule instantanée.
+- **Chercher mon serveur** : trouve le serveur Jellyfin du réseau local et remplit
+  son adresse, même s'il tourne dans Docker.
 - **Connexion par code** (Quick Connect), sans mot de passe ; et validation du code
   d'un autre appareil depuis les Réglages.
 - **Adresse de secours** du serveur (par exemple l'adresse locale) : l'app

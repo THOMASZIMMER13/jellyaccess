@@ -30,6 +30,7 @@ private const val PICK_DOCUMENT = 4021 // numéro de demande, propre à ce modul
  *  - savoir si une application est installée, et l'ouvrir.
  * Et lire ou écrire un fichier texte choisi dans la fenêtre d'Android, où qu'il
  * soit : expo-file-system refuse Drive et les autres apps de stockage.
+ * Et chercher un serveur sur le réseau local (ServerSearch.kt).
  * Ce module ne télécharge et n'installe rien. Les règles (quelle signature est
  * acceptée) sont dans src/utils/apkCheck.js, avec leurs tests.
  */
@@ -106,6 +107,21 @@ class JellyAccessAppsModule : Module() {
         }
         out.toString("UTF-8")
       }
+    }
+
+    /**
+     * Qui, sur le réseau local, pourrait être un serveur Jellyfin. Dure quelques
+     * secondes : sur son propre fil, pour ne pas bloquer les autres modules.
+     */
+    AsyncFunction("searchServers") { port: Int, promise: Promise ->
+      val app = context
+      Thread {
+        try {
+          promise.resolve(ServerSearch.run(app, port))
+        } catch (e: Exception) {
+          promise.reject(CodedException("Recherche impossible", e))
+        }
+      }.start()
     }
 
     /** Remplace le contenu d'un document (content://) par ce texte. */

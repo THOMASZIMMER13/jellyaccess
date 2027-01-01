@@ -14,6 +14,7 @@ import { tapFeedback } from '../utils/haptics';
 import { isInsecureRemote } from '../utils/network';
 import * as api from '../api/jellyfin';
 import { spokenCode, useQuickConnect } from '../hooks/useQuickConnect';
+import FindServer from '../components/FindServer';
 import { colors, spacing, ui } from '../theme';
 
 // Nom d'hôte lisible pour les annonces (« jellyfin.maison » plutôt que l'URL).
@@ -188,6 +189,14 @@ export default function LoginScreen() {
           Les comptes enregistrés sont illisibles. Reconnecte-toi à ton serveur.
         </Text>
       ) : null}
+
+      <FindServer
+        disabled={busy}
+        onPick={(address) => {
+          setServer(address);
+          setError(null);
+        }}
+      />
 
       <Text style={styles.label} nativeID="lbl-server">
         Adresse du serveur
